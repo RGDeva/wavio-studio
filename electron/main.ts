@@ -8,6 +8,7 @@ import { classifyFile } from './classifier';
 import crypto from 'crypto';
 import { WatcherManager } from './watcher';
 import { SyncAgent } from './syncAgent';
+import { AmxBridgeAgent } from './amxBridgeAgent';
 import Store from 'electron-store';
 import * as Sentry from '@sentry/electron/main';
 
@@ -22,6 +23,7 @@ const store = new Store();
 let mainWindow: BrowserWindow | null = null;
 let watcherManager: WatcherManager | null = null;
 let syncAgent: SyncAgent | null = null;
+let amxBridgeAgent: AmxBridgeAgent | null = null;
 let tray: Tray | null = null;
 
 const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -116,8 +118,20 @@ app.whenReady().then(async () => {
     }
   }
 
-  // Start background sync agent
+  // Start background sync agent + AMXOS verbal bridge agent
   syncAgent.start();
+  amxBridgeAgent = new AmxBridgeAgent();
+  const savedRaw = store.get('authToken', null) as string | null;
+  if (savedRaw) {
+    try {
+      const dec = safeStorage.isEncryptionAvailable()
+        ? safeStorage.decryptString(Buffer.from(savedRaw, 'base64'))
+        : savedRaw;
+      syncAgent.setAuthToken(dec);
+      amxBridgeAgent.setAuthToken(dec);
+    } catch { /* ignore stale encrypted token */ }
+  }
+  amxBridgeAgent.start();
 
   // System tray
   createTray();
@@ -144,6 +158,7 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') {
     syncAgent?.stop();
+    amxBridgeAgent?.stop();
     watcherManager?.stopAll();
     app.quit();
   }
@@ -236,6 +251,7 @@ function handleDeepLink(url: string) {
           : token;
         store.set('authToken', toStore);
         syncAgent?.setAuthToken(token);
+        amxBridgeAgent?.setAuthToken(token);
         mainWindow?.webContents.send('auth:token-received', token);
         rebuildTrayMenu();
       }
@@ -431,10 +447,12 @@ ipcMain.handle('auth:setToken', (_e, token: string) => {
     : token;
   store.set('authToken', toStore);
   syncAgent?.setAuthToken(token);
+  amxBridgeAgent?.setAuthToken(token);
 });
 ipcMain.handle('auth:clearToken', () => {
   store.delete('authToken');
   syncAgent?.setAuthToken(null);
+  amxBridgeAgent?.setAuthToken(null);
 });
 
 // Folders
