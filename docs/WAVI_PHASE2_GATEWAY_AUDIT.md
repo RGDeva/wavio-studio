@@ -171,3 +171,79 @@ No code from Jack's PRs has been merged or ported yet — this phase decided
 *where* it can safely land and fixed the collision that blocked it. No gateway,
 no Ableton control, no AMXOS provider, no demonstration. Nothing was deployed
 and no credential was touched.
+
+---
+
+# Phase 2 against protocol 1.0 HTTP binding (2026-11-28)
+
+Implemented against `wavio@333abf75`. Codex owns the cloud; nothing here
+duplicates it and the protocol was not changed.
+
+## Verified at runtime
+
+| Check | Result | Evidence |
+|---|---|---|
+| Keychain startup hang | **FIXED** | undecryptable token seeded; window 1, Keychain touched 5.1s *after* DB init, bad token discarded |
+| Cross-application auth (WaviAgent ↔ Studio) | **PASS** | token mode 600; `/health` 200 unauthenticated; `/project-context` 200 with token, **401** without |
+| `/run-command` dead on the live server | **PASS** | **410** from the running bridge |
+| Proof signatures accepted by the cloud's verifier | **PASS** | every device + registration proof verified with `validWorkstationSignature` from `api/_lib/workstation-proof.ts`, vendored verbatim |
+| Deterministic output accepted by the cloud's WAV verifier | **PASS** | sample rate, channels, duration, bytes and SHA-256 agree with `readVerifiedWave` |
+
+## Not verified, and why
+
+- **Authenticated staging acceptance.** Needs a staging Privy token, Preview
+  deployment access and the staging Supabase project. No credentials here.
+  Local integration against the real service is not feasible for the same
+  reason — the API depends on Supabase and Privy, not just an HTTP listener.
+- **Desktop sign-in.** Same blocker. The *mechanism* is exercised (protocol
+  registration logs on boot, token storage, lazy Keychain restore), an actual
+  Privy sign-in is not.
+- **Native Ableton control.** See below.
+
+## Ableton — required GUI step
+
+Everything is staged. `ahujasid/ableton-mcp` (MIT) is installed at
+`~/Music/Ableton/User Library/Remote Scripts/AbletonMCP/`, which both Live 12
+Suite and Live 12 Beta scan at startup. Only its Remote Script is used; Wavi
+speaks the socket protocol directly.
+
+**One step cannot be automated from here** — it is a GUI toggle inside Live:
+
+1. Quit Live if it is open (it loads Remote Scripts at startup).
+2. Start **Ableton Live 12 Suite**.
+3. **Settings → Link/Tempo/MIDI → Control Surface →** choose **AbletonMCP**.
+4. Open any disposable project.
+5. `npm run validate:ableton`
+
+The validator reads session state, plays, stops, sets one track's volume and
+**restores the original volume**, printing what Live reported at each step. It
+changes no project file and saves nothing. With Live closed it prints
+`RESULT: NOT RUN` rather than a false pass — which is what it prints today.
+
+Note on that socket: the remote script's listener on 9877 is
+**unauthenticated**, by its own source. Wavi treats it as an actuator, never a
+trust boundary — approval happens in the gateway before anything reaches the
+adapter, and Wavi must never proxy arbitrary commands into it.
+
+## Correction: `run_command` was never shipped in WaviAgent
+
+I previously reported that WaviAgent's model-authored shell chain "was
+shipping". That was wrong, and the distinction matters.
+
+`run_command` appears **nowhere in `wavi-agent`'s history** — not at HEAD, and
+not in Jack's PR #1, which adds A/B monitor tools and zero `run_command`
+lines. It existed only in an uncommitted local working tree.
+
+What *was* committed and shipped is the Studio side: `POST /run-command`
+executing `/bin/sh -c`. Removing that was correct and remains so. But the
+Swift client that would have called it was never released, so the live
+exposure was narrower than I described.
+
+All `run_command` surfaces are now removed from the Swift working tree
+(allowlist, dispatch, both prompt vocabularies, and the bridge client method).
+Only `WaviToolParser.swift` was committed — its diff against HEAD is purely the
+explanatory guard — so the substantial unrelated WIP in `CompanionManager.swift`
+and `WaviStudioBridge.swift` stays uncommitted and yours.
+
+Not compiled: that repo's CLAUDE.md forbids `xcodebuild` because it invalidates
+TCC permissions.
