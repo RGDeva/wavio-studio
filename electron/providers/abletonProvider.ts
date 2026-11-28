@@ -82,9 +82,31 @@ export class SocketTransport implements AbletonTransport {
 
 /** Verbs this provider implements — the closed set, nothing more. */
 const VERBS: readonly GatewayVerb[] = [
-  'session.read', 'transport.play', 'transport.stop',
-  'transport.loop.set', 'track.volume.set',
+  'session.read', 'session.state.read', 'transport.play', 'transport.stop',
+  'transport.loop', 'track.volume.set',
 ];
+
+/**
+ * Track identity, as the contract requires.
+ *
+ * "Session state and track IDs come from that adapter." The cloud treats a
+ * trackId as opaque, so the adapter mints one it can resolve later. Ableton
+ * addresses tracks positionally, so the id carries the index — but it is
+ * parsed back through this function rather than `Number(trackId)` anywhere,
+ * so a cloud that echoes a malformed id cannot be turned into an index by
+ * accident.
+ */
+export function abletonTrackId(index: number): string {
+  return `ableton:track:${index}`;
+}
+
+export function parseAbletonTrackId(trackId: unknown): number | null {
+  if (typeof trackId !== 'string') return null;
+  const m = trackId.match(/^ableton:track:(\d+)$/);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+}
 
 export class AbletonProvider implements LocalProvider {
   readonly id = 'ableton';
@@ -112,35 +134,57 @@ export class AbletonProvider implements LocalProvider {
         case 'session.read':
           return this.unwrap(await this.transport.send({ type: 'get_session_info' }, COMMAND_TIMEOUT_MS));
 
+        case 'session.state.read': {
+          // Shaped as the contract's ObservedState so a receipt can carry it
+          // without the gateway reinterpreting a DAW-specific payload.
+          const raw = this.unwrap(await this.transport.send({ type: 'get_session_info' }, COMMAND_TIMEOUT_MS));
+          if (!raw.ok) return raw;
+          const info = (raw.data ?? {}) as Record<string, unknown>;
+          return {
+            ok: true,
+            data: {
+              playing: info.is_playing === true,
+              loopEnabled: info.loop === true,
+              tempo: typeof info.tempo === 'number' ? info.tempo : null,
+            },
+          };
+        }
+
         case 'transport.play':
           return this.unwrap(await this.transport.send({ type: 'start_playback' }, COMMAND_TIMEOUT_MS));
 
         case 'transport.stop':
           return this.unwrap(await this.transport.send({ type: 'stop_playback' }, COMMAND_TIMEOUT_MS));
 
-        case 'transport.loop.set': {
+        case 'transport.loop': {
           if (typeof args.enabled !== 'boolean') {
-            return { ok: false, error: 'transport.loop.set needs enabled: boolean.' };
+            return { ok: false, error: 'transport.loop needs enabled: boolean.' };
           }
           return this.unwrap(await this.transport.send(
             { type: 'set_song_settings', params: { loop: args.enabled } }, COMMAND_TIMEOUT_MS));
         }
 
         case 'track.volume.set': {
-          // The track is named explicitly by index. There is no "the selected
-          // track" — a remote instruction must not depend on where the user's
-          // mouse happens to be.
-          const trackIndex = args.trackIndex;
-          const volume = args.volume;
-          if (typeof trackIndex !== 'number' || !Number.isInteger(trackIndex) || trackIndex < 0) {
-            return { ok: false, error: 'track.volume.set needs trackIndex: a non-negative integer.' };
+          // The track is named explicitly, never "the selected track" — a
+          // remote instruction must not depend on where the user's mouse is.
+          const trackIndex = parseAbletonTrackId(args.trackId);
+          if (trackIndex === null) {
+            return { ok: false, error: 'track.volume.set needs a trackId this adapter issued.' };
           }
-          if (typeof volume !== 'number' || volume < 0 || volume > 1) {
-            return { ok: false, error: 'track.volume.set needs volume between 0 and 1.' };
+          // ABSOLUTE dB, per the contract. Live's remote script accepts
+          // volume_db directly, so there is no normalised-fader conversion to
+          // get wrong — and a relative or 0..1 value means something
+          // different on every DAW.
+          const gainDb = args.gainDb;
+          if (typeof gainDb !== 'number' || !Number.isFinite(gainDb)) {
+            return { ok: false, error: 'track.volume.set needs a finite gainDb.' };
           }
-          const params: Record<string, unknown> = { track_index: trackIndex, volume };
-          // Optional guard: when the caller states which track it believes it
-          // is addressing, the script verifies the name before moving a fader.
+          if (gainDb > 6 || gainDb < -70) {
+            // Live's fader runs to +6 dB; beyond it the request is a mistake
+            // rather than an instruction, and clamping silently would hide it.
+            return { ok: false, error: 'gainDb must be between -70 and +6.' };
+          }
+          const params: Record<string, unknown> = { track_index: trackIndex, volume_db: gainDb };
           if (typeof args.expectedTrackName === 'string' && args.expectedTrackName) {
             params.expected_track_name = args.expectedTrackName;
           }

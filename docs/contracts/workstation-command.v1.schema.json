@@ -1,0 +1,932 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://wavi.stream/contracts/workstation-command.v1.schema.json",
+  "title": "Wavi workstation command protocol v1",
+  "anyOf": [
+    {
+      "$ref": "#/definitions/CommandRequest"
+    },
+    {
+      "$ref": "#/definitions/IssuedCommand"
+    },
+    {
+      "$ref": "#/definitions/Claim"
+    },
+    {
+      "$ref": "#/definitions/ApprovalDecision"
+    },
+    {
+      "$ref": "#/definitions/WorkstationStatus"
+    },
+    {
+      "$ref": "#/definitions/ExecutionReceipt"
+    },
+    {
+      "$ref": "#/definitions/AudioRevision"
+    },
+    {
+      "$ref": "#/definitions/JobSnapshot"
+    }
+  ],
+  "definitions": {
+    "Id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+    },
+    "UtcInstant": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "Verb": {
+      "enum": [
+        "session.read",
+        "session.state.read",
+        "transport.play",
+        "transport.stop",
+        "transport.loop",
+        "track.volume.set",
+        "audio.revision.render"
+      ]
+    },
+    "Provider": {
+      "enum": [
+        "ableton",
+        "fl-studio",
+        "amxos",
+        "deterministic-test"
+      ]
+    },
+    "Target": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectId": {
+          "$ref": "#/definitions/Id"
+        },
+        "sessionId": {
+          "$ref": "#/definitions/Id"
+        },
+        "workstationId": {
+          "$ref": "#/definitions/Id"
+        },
+        "assetId": {
+          "$ref": "#/definitions/Id"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "workstationId"
+      ]
+    },
+    "SourceVersion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "assetVersionId": {
+          "$ref": "#/definitions/Id"
+        },
+        "sha256": {
+          "$ref": "#/definitions/Sha256"
+        }
+      },
+      "required": [
+        "assetVersionId",
+        "sha256"
+      ]
+    },
+    "ExpectedState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectStateRevision": {
+          "$ref": "#/definitions/Id"
+        },
+        "source": {
+          "$ref": "#/definitions/SourceVersion"
+        }
+      },
+      "required": [
+        "projectStateRevision"
+      ]
+    },
+    "Operation": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "session.read"
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          },
+          "required": [
+            "verb",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "session.state.read"
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          },
+          "required": [
+            "verb",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "transport.play"
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          },
+          "required": [
+            "verb",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "transport.stop"
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {},
+              "required": []
+            }
+          },
+          "required": [
+            "verb",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "transport.loop"
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "enabled"
+              ]
+            }
+          },
+          "required": [
+            "verb",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "track.volume.set"
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "trackId": {
+                  "$ref": "#/definitions/Id"
+                },
+                "gainDb": {
+                  "type": "number",
+                  "minimum": -60,
+                  "maximum": 6
+                }
+              },
+              "required": [
+                "trackId",
+                "gainDb"
+              ]
+            }
+          },
+          "required": [
+            "verb",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "verb": {
+              "const": "audio.revision.render"
+            },
+            "arguments": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "operation": {
+                  "const": "transpose"
+                },
+                "semitones": {
+                  "allOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -12,
+                      "maximum": 12
+                    },
+                    {
+                      "not": {
+                        "const": 0
+                      }
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "operation",
+                "semitones"
+              ]
+            }
+          },
+          "required": [
+            "verb",
+            "arguments"
+          ]
+        }
+      ]
+    },
+    "CommandRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "commandId": {
+          "$ref": "#/definitions/Id"
+        },
+        "target": {
+          "$ref": "#/definitions/Target"
+        },
+        "expected": {
+          "$ref": "#/definitions/ExpectedState"
+        },
+        "operation": {
+          "$ref": "#/definitions/Operation"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "commandId",
+        "target",
+        "expected",
+        "operation"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "properties": {
+                  "verb": {
+                    "const": "audio.revision.render"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target": {
+                "required": [
+                  "assetId"
+                ]
+              },
+              "expected": {
+                "required": [
+                  "source"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "IssuedCommand": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "commandId": {
+          "$ref": "#/definitions/Id"
+        },
+        "target": {
+          "$ref": "#/definitions/Target"
+        },
+        "expected": {
+          "$ref": "#/definitions/ExpectedState"
+        },
+        "operation": {
+          "$ref": "#/definitions/Operation"
+        },
+        "requesterUserId": {
+          "$ref": "#/definitions/Id"
+        },
+        "issuedAt": {
+          "$ref": "#/definitions/UtcInstant"
+        },
+        "expiresAt": {
+          "$ref": "#/definitions/UtcInstant"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "commandId",
+        "target",
+        "expected",
+        "operation",
+        "requesterUserId",
+        "issuedAt",
+        "expiresAt"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "properties": {
+                  "verb": {
+                    "const": "audio.revision.render"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "target": {
+                "required": [
+                  "assetId"
+                ]
+              },
+              "expected": {
+                "required": [
+                  "source"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "commandId": {
+          "$ref": "#/definitions/Id"
+        },
+        "workstationId": {
+          "$ref": "#/definitions/Id"
+        },
+        "leaseId": {
+          "$ref": "#/definitions/Id"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "leaseExpiresAt": {
+          "$ref": "#/definitions/UtcInstant"
+        },
+        "purpose": {
+          "enum": [
+            "execution",
+            "receipt-recovery"
+          ]
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "commandId",
+        "workstationId",
+        "leaseId",
+        "attempt",
+        "leaseExpiresAt",
+        "purpose"
+      ]
+    },
+    "ApprovalDecision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "not-required",
+            "required",
+            "approved",
+            "denied"
+          ]
+        },
+        "policyRevision": {
+          "$ref": "#/definitions/Id"
+        },
+        "decidedAt": {
+          "$ref": "#/definitions/UtcInstant"
+        },
+        "localDecisionId": {
+          "$ref": "#/definitions/Id"
+        }
+      },
+      "required": [
+        "status",
+        "policyRevision",
+        "decidedAt",
+        "localDecisionId"
+      ]
+    },
+    "Capability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "verb": {
+          "$ref": "#/definitions/Verb"
+        },
+        "provider": {
+          "$ref": "#/definitions/Provider"
+        },
+        "requiresLocalApproval": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "verb",
+        "provider",
+        "requiresLocalApproval"
+      ]
+    },
+    "WorkstationStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "workstationId": {
+          "$ref": "#/definitions/Id"
+        },
+        "heartbeatAt": {
+          "$ref": "#/definitions/UtcInstant"
+        },
+        "availability": {
+          "enum": [
+            "ready",
+            "busy",
+            "unavailable"
+          ]
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sessionId": {
+                "$ref": "#/definitions/Id"
+              },
+              "projectId": {
+                "$ref": "#/definitions/Id"
+              },
+              "projectStateRevision": {
+                "$ref": "#/definitions/Id"
+              },
+              "capabilities": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/Capability"
+                },
+                "maxItems": 32
+              }
+            },
+            "required": [
+              "sessionId",
+              "projectId",
+              "projectStateRevision",
+              "capabilities"
+            ]
+          },
+          "maxItems": 32
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "workstationId",
+        "heartbeatAt",
+        "availability",
+        "sessions"
+      ]
+    },
+    "AudioRevision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "assetId": {
+          "$ref": "#/definitions/Id"
+        },
+        "parentVersionId": {
+          "$ref": "#/definitions/Id"
+        },
+        "revisionVersionId": {
+          "$ref": "#/definitions/Id"
+        },
+        "parentSha256": {
+          "$ref": "#/definitions/Sha256"
+        },
+        "sha256": {
+          "$ref": "#/definitions/Sha256"
+        },
+        "outputId": {
+          "$ref": "#/definitions/Id"
+        },
+        "mediaType": {
+          "enum": [
+            "audio/wav",
+            "audio/mpeg",
+            "audio/flac"
+          ]
+        },
+        "durationMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400000
+        },
+        "sampleRateHz": {
+          "type": "integer",
+          "minimum": 8000,
+          "maximum": 384000
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "integratedLufs": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 10
+        },
+        "truePeakDbtp": {
+          "type": "number",
+          "minimum": -120,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "assetId",
+        "parentVersionId",
+        "revisionVersionId",
+        "parentSha256",
+        "sha256",
+        "outputId",
+        "mediaType",
+        "durationMs",
+        "sampleRateHz",
+        "channels",
+        "byteLength"
+      ]
+    },
+    "ObservedState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectStateRevision": {
+          "$ref": "#/definitions/Id"
+        },
+        "playing": {
+          "type": "boolean"
+        },
+        "loopEnabled": {
+          "type": "boolean"
+        },
+        "trackLevels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "trackId": {
+                "$ref": "#/definitions/Id"
+              },
+              "gainDb": {
+                "type": "number",
+                "minimum": -150,
+                "maximum": 60
+              }
+            },
+            "required": [
+              "trackId",
+              "gainDb"
+            ]
+          },
+          "maxItems": 256
+        }
+      },
+      "required": [
+        "projectStateRevision"
+      ]
+    },
+    "ExecutionReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protocolVersion": {
+          "const": "1.0"
+        },
+        "commandId": {
+          "$ref": "#/definitions/Id"
+        },
+        "workstationId": {
+          "$ref": "#/definitions/Id"
+        },
+        "leaseId": {
+          "$ref": "#/definitions/Id"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3
+        },
+        "verb": {
+          "$ref": "#/definitions/Verb"
+        },
+        "completedAt": {
+          "$ref": "#/definitions/UtcInstant"
+        },
+        "provider": {
+          "$ref": "#/definitions/Provider"
+        },
+        "mode": {
+          "enum": [
+            "simulated",
+            "actual"
+          ]
+        },
+        "approval": {
+          "$ref": "#/definitions/ApprovalDecision"
+        },
+        "outcome": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "status": {
+                  "const": "completed"
+                },
+                "observedState": {
+                  "$ref": "#/definitions/ObservedState"
+                }
+              },
+              "required": [
+                "status",
+                "observedState"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "status": {
+                  "const": "review-required"
+                },
+                "revision": {
+                  "$ref": "#/definitions/AudioRevision"
+                }
+              },
+              "required": [
+                "status",
+                "revision"
+              ]
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "status": {
+                  "const": "failed"
+                },
+                "code": {
+                  "enum": [
+                    "unsupported",
+                    "state-mismatch",
+                    "approval-denied",
+                    "expired",
+                    "execution-error",
+                    "execution-unknown"
+                  ]
+                }
+              },
+              "required": [
+                "status",
+                "code"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "commandId",
+        "workstationId",
+        "leaseId",
+        "attempt",
+        "verb",
+        "completedAt",
+        "provider",
+        "mode",
+        "approval",
+        "outcome"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "deterministic-test"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "mode": {
+                "const": "simulated"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "mode": {
+                "const": "actual"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "status": {
+                    "const": "review-required"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "verb": {
+                "const": "audio.revision.render"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verb": {
+                "const": "audio.revision.render"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "review-required",
+                      "failed"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "completed",
+                      "review-required"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "approval": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "approved",
+                      "not-required"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "JobStatus": {
+      "enum": [
+        "queued",
+        "running",
+        "completed",
+        "review-required",
+        "failed"
+      ]
+    },
+    "JobSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "command": {
+          "$ref": "#/definitions/IssuedCommand"
+        },
+        "status": {
+          "$ref": "#/definitions/JobStatus"
+        },
+        "updatedAt": {
+          "$ref": "#/definitions/UtcInstant"
+        },
+        "approval": {
+          "$ref": "#/definitions/ApprovalDecision"
+        },
+        "receipt": {
+          "$ref": "#/definitions/ExecutionReceipt"
+        }
+      },
+      "required": [
+        "command",
+        "status",
+        "updatedAt"
+      ]
+    }
+  }
+}

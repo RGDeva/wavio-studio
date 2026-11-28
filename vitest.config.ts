@@ -17,6 +17,8 @@ export default defineConfig({
       'electron/launchSecurity.test.ts',
       'electron/amxosEndpoint.test.ts',
       'electron/providers/providers.test.ts',
+      'electron/gateway/contract.test.ts',
+      'electron/gateway/journal.test.ts',
       'electron/db.maintenance.test.ts',
       'electron/fs.benchmark.test.ts',
       'electron/association.test.ts',

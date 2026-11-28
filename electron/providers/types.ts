@@ -22,26 +22,30 @@
  * Pure types plus a registry; no I/O here.
  */
 
-/** Verbs the gateway may route. Deliberately small and closed. */
-export const GATEWAY_VERBS = [
-  'session.read',
-  'transport.play',
-  'transport.stop',
-  'transport.loop.set',
-  'track.volume.set',
-  'render.revision',
-] as const;
+/**
+ * The verb vocabulary is the CONTRACT's, not ours.
+ *
+ * An earlier draft invented `transport.loop.set` and `render.revision`, and a
+ * `track.volume.set` taking a 0..1 fader position. Protocol 1.0 settles all
+ * three differently — `transport.loop`, `audio.revision.render`, and a track
+ * named by session-scoped `trackId` with an absolute `gainDb`. Re-exporting
+ * rather than redeclaring means a future contract change breaks compilation
+ * here instead of drifting quietly.
+ */
+import { VERBS } from '../gateway/contract';
+import type { Verb } from '../gateway/protocolTypes';
 
-export type GatewayVerb = (typeof GATEWAY_VERBS)[number];
+export { VERBS as GATEWAY_VERBS };
+export type GatewayVerb = Verb;
 
 export function isGatewayVerb(v: unknown): v is GatewayVerb {
-  return typeof v === 'string' && (GATEWAY_VERBS as readonly string[]).includes(v);
+  return typeof v === 'string' && (VERBS as readonly string[]).includes(v);
 }
 
 /** Whether a verb changes anything the user would care about. */
 export const MUTATING_VERBS: ReadonlySet<GatewayVerb> = new Set<GatewayVerb>([
-  'transport.play', 'transport.stop', 'transport.loop.set',
-  'track.volume.set', 'render.revision',
+  'transport.play', 'transport.stop', 'transport.loop',
+  'track.volume.set', 'audio.revision.render',
 ]);
 
 export interface ProviderDescription {

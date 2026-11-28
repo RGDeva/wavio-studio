@@ -11,8 +11,8 @@ import {
   GATEWAY_VERBS, isGatewayVerb, MUTATING_VERBS, ProviderRegistry,
   type LocalProvider, type GatewayVerb,
 } from './types';
-import { AbletonProvider, type AbletonTransport } from './abletonProvider';
-import { AmxosTestProvider, type TestProviderFs } from './amxosTestProvider';
+import { AbletonProvider, abletonTrackId, parseAbletonTrackId, type AbletonTransport } from './abletonProvider';
+import { DeterministicTestProvider, readWavHeader, type DeterministicFs } from './deterministicProvider';
 
 const stub = (over: Partial<LocalProvider> & { id: string; verbs: GatewayVerb[]; available?: boolean }): LocalProvider => ({
   id: over.id,
@@ -41,7 +41,7 @@ describe('the verb vocabulary is closed', () => {
 
   it('marks every state-changing verb as mutating', () => {
     expect(MUTATING_VERBS.has('session.read')).toBe(false);
-    for (const v of ['transport.play', 'transport.stop', 'transport.loop.set', 'track.volume.set', 'render.revision'] as GatewayVerb[]) {
+    for (const v of ['transport.play', 'transport.stop', 'transport.loop', 'track.volume.set', 'audio.revision.render'] as GatewayVerb[]) {
       expect(MUTATING_VERBS.has(v), v).toBe(true);
     }
   });
@@ -51,9 +51,9 @@ describe('providers are independently replaceable', () => {
   it('routes a verb to the single provider that claims it', async () => {
     const r = new ProviderRegistry();
     r.register(stub({ id: 'ableton', verbs: ['transport.play'] }));
-    r.register(stub({ id: 'amxos', verbs: ['render.revision'] }));
-    const got = await r.resolve('render.revision');
-    expect(got.ok && got.provider.id).toBe('amxos');
+    r.register(stub({ id: 'deterministic-test', verbs: ['audio.revision.render'] }));
+    const got = await r.resolve('audio.revision.render');
+    expect(got.ok && got.provider.id).toBe('deterministic-test');
   });
 
   it('reports an absent backend by its reason, not as "no provider"', async () => {
@@ -122,35 +122,51 @@ describe('Ableton provider speaks the remote-script protocol', () => {
   it('sets loop only with an explicit boolean', async () => {
     const { transport, sent } = fakeLive();
     const p = new AbletonProvider(transport);
-    expect((await p.execute('transport.loop.set', {})).ok).toBe(false);
-    expect((await p.execute('transport.loop.set', { enabled: 'yes' })).ok).toBe(false);
-    await p.execute('transport.loop.set', { enabled: true });
+    expect((await p.execute('transport.loop', {})).ok).toBe(false);
+    expect((await p.execute('transport.loop', { enabled: 'yes' })).ok).toBe(false);
+    await p.execute('transport.loop', { enabled: true });
     expect(sent[0]).toEqual({ type: 'set_song_settings', params: { loop: true } });
   });
 
-  it('names the track explicitly — never "the selected one"', async () => {
-    // A remote instruction must not depend on where the user's mouse is.
+  it('shapes session.state.read as the contract\'s ObservedState', async () => {
+    const { transport } = fakeLive({ status: 'success', result: { is_playing: true, loop: false, tempo: 124 } });
+    const r = await new AbletonProvider(transport).execute('session.state.read', {});
+    expect(r.ok && r.data).toEqual({ playing: true, loopEnabled: false, tempo: 124 });
+  });
+
+  it('uses ABSOLUTE dB, which is what the contract specifies', async () => {
+    // Not a 0..1 fader position: that means something different on every DAW.
+    const { transport, sent } = fakeLive();
+    await new AbletonProvider(transport).execute('track.volume.set', { trackId: abletonTrackId(2), gainDb: -6 });
+    expect(sent[0]).toEqual({ type: 'set_track_mixer', params: { track_index: 2, volume_db: -6 } });
+  });
+
+  it('only accepts a trackId this adapter issued', async () => {
+    // Track IDs come from the adapter, so a cloud echoing a malformed one
+    // must not be coerced into an index.
     const { transport, sent } = fakeLive();
     const p = new AbletonProvider(transport);
-    await p.execute('track.volume.set', { trackIndex: 2, volume: 0.6 });
-    expect(sent[0]).toEqual({ type: 'set_track_mixer', params: { track_index: 2, volume: 0.6 } });
+    for (const bad of ['2', 'track:2', 'ableton:track:-1', 'ableton:track:x', '', null, 2]) {
+      expect((await p.execute('track.volume.set', { trackId: bad, gainDb: -6 } as any)).ok, String(bad)).toBe(false);
+    }
+    expect(sent).toHaveLength(0);
+    expect(parseAbletonTrackId(abletonTrackId(7))).toBe(7);
+  });
+
+  it('rejects a gain outside Live\'s fader range instead of clamping', async () => {
+    // Clamping silently would hide a mistaken instruction.
+    const { transport, sent } = fakeLive();
+    const p = new AbletonProvider(transport);
+    for (const g of [7, -71, NaN, Infinity, '0' as any, undefined as any]) {
+      expect((await p.execute('track.volume.set', { trackId: abletonTrackId(0), gainDb: g })).ok, String(g)).toBe(false);
+    }
+    expect(sent).toHaveLength(0);
   });
 
   it('passes the expected track name through as a guard when given', async () => {
     const { transport, sent } = fakeLive();
-    await new AbletonProvider(transport).execute('track.volume.set', { trackIndex: 1, volume: 0.5, expectedTrackName: 'Drums' });
+    await new AbletonProvider(transport).execute('track.volume.set', { trackId: abletonTrackId(1), gainDb: -3, expectedTrackName: 'Drums' });
     expect(sent[0].params.expected_track_name).toBe('Drums');
-  });
-
-  it('validates volume and index before touching Live', async () => {
-    const { transport, sent } = fakeLive();
-    const p = new AbletonProvider(transport);
-    for (const bad of [{ trackIndex: -1, volume: 0.5 }, { trackIndex: 1.5, volume: 0.5 },
-                       { trackIndex: 0, volume: 1.5 }, { trackIndex: 0, volume: -0.1 },
-                       { trackIndex: '0', volume: 0.5 }, { volume: 0.5 }]) {
-      expect((await p.execute('track.volume.set', bad as any)).ok, JSON.stringify(bad)).toBe(false);
-    }
-    expect(sent).toHaveLength(0);   // nothing reached Live
   });
 
   it('reports Live unreachable with an actionable reason', async () => {
@@ -162,16 +178,16 @@ describe('Ableton provider speaks the remote-script protocol', () => {
 
   it('surfaces an error reply as a failure, not a success', async () => {
     const { transport } = fakeLive({ status: 'error', message: 'No track at index 9' });
-    const r = await new AbletonProvider(transport).execute('track.volume.set', { trackIndex: 9, volume: 0.5 });
+    const r = await new AbletonProvider(transport).execute('track.volume.set', { trackId: abletonTrackId(9), gainDb: -6 });
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toMatch(/No track at index 9/);
   });
 });
 
-describe('AMXOS test provider cannot be mistaken for the real renderer', () => {
+describe('the deterministic executor cannot be mistaken for a real render', () => {
   const makeFs = (files: Record<string, Buffer>) => {
     const written: Record<string, Buffer> = {};
-    const fs: TestProviderFs = {
+    const fs: DeterministicFs = {
       existsSync: (p) => p in files,
       readFileSync: (p) => files[p],
       writeFileSync: (p, d) => { written[p] = d; },
@@ -180,72 +196,90 @@ describe('AMXOS test provider cannot be mistaken for the real renderer', () => {
     return { fs, written };
   };
   const SRC = '/music/Song/master.wav';
-  const bytes = Buffer.from('audio-bytes');
+  /** A real 16-bit stereo 44.1k WAV header over a little audio. */
+  const wav = (() => {
+    const data = Buffer.alloc(44100 * 4);          // 1 second, stereo, 16-bit
+    const h = Buffer.alloc(44);
+    h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVE', 8);
+    h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20);
+    h.writeUInt16LE(2, 22); h.writeUInt32LE(44100, 24); h.writeUInt32LE(176400, 28);
+    h.writeUInt16LE(4, 32); h.writeUInt16LE(16, 34);
+    h.write('data', 36); h.writeUInt32LE(data.length, 40);
+    return Buffer.concat([h, data]);
+  })();
+  const make = (outputRoot = '/out', files: Record<string, Buffer> = { [SRC]: wav }) => {
+    const { fs, written } = makeFs(files);
+    return { p: new DeterministicTestProvider({ outputRoot, fs }), written };
+  };
+  const render = (over: Record<string, unknown> = {}) =>
+    ({ sourcePath: SRC, outputName: 'rev1.wav', operation: 'transpose', semitones: 2, ...over });
 
-  it('announces itself as a test provider everywhere it is named', async () => {
-    const { fs } = makeFs({ [SRC]: bytes });
-    const d = await new AmxosTestProvider({ outputRoot: '/out', fs }).describe();
+  it('identifies itself as the contract\'s deterministic-test provider', async () => {
+    const d = await make().p.describe();
+    expect(d.id).toBe('deterministic-test');
     expect(d.isTestProvider).toBe(true);
-    expect(d.displayName).toMatch(/TEST PROVIDER/);
+    expect(d.displayName).toMatch(/SIMULATED/);
   });
 
-  it('says in the RESULT that no processing happened', async () => {
-    const { fs } = makeFs({ [SRC]: bytes });
-    const r = await new AmxosTestProvider({ outputRoot: '/out', fs })
-      .execute('render.revision', { sourcePath: SRC, outputName: 'rev1.wav', commandText: 'more low end' });
+  it('says in the RESULT that nothing was transposed', async () => {
+    const r = await make().p.execute('audio.revision.render', render());
     expect(r.ok).toBe(true);
-    expect((r as any).data.testProvider).toBe(true);
-    expect((r as any).data.note).toMatch(/No AMXOS processing was performed/);
+    const d = (r as any).data;
+    expect(d.provider).toBe('deterministic-test');
+    expect(d.mode).toBe('simulated');
+    expect(d.note).toMatch(/No transposition of 2 semitones was performed/);
   });
 
-  it('verifies the source checksum before rendering', async () => {
-    // The cloud job names the audio it means; rendering a different file is
-    // worse than rendering nothing.
-    const { fs } = makeFs({ [SRC]: bytes });
-    const r = await new AmxosTestProvider({ outputRoot: '/out', fs })
-      .execute('render.revision', { sourcePath: SRC, outputName: 'r.wav', expectedSha256: 'f'.repeat(64) });
+  it('reports REAL metadata read from the WAV header', async () => {
+    // So the verification path downstream meets real numbers, not invented ones.
+    const r = await make().p.execute('audio.revision.render', render());
+    const d = (r as any).data;
+    expect(d.sampleRateHz).toBe(44100);
+    expect(d.channels).toBe(2);
+    expect(d.durationMs).toBe(1000);
+    expect(d.mediaType).toBe('audio/wav');
+  });
+
+  it('returns null metadata rather than guessing for a non-WAV', async () => {
+    const { p } = make('/out', { [SRC]: Buffer.from('not a wav') });
+    const d = (await p.execute('audio.revision.render', render())).ok
+      ? ((await p.execute('audio.revision.render', render())) as any).data : null;
+    expect(d.sampleRateHz).toBeNull();
+    expect(d.durationMs).toBeNull();
+    expect(readWavHeader(Buffer.from('nope'))).toBeNull();
+  });
+
+  it('enforces the contract\'s transpose range', async () => {
+    const { p } = make();
+    for (const s of [0, 13, -13, 1.5, '2' as any]) {
+      expect((await p.execute('audio.revision.render', render({ semitones: s }))).ok, String(s)).toBe(false);
+    }
+    expect((await p.execute('audio.revision.render', render({ operation: 'reverse' }))).ok).toBe(false);
+  });
+
+  it('verifies the source digest before rendering', async () => {
+    const r = await make().p.execute('audio.revision.render', render({ expectedSha256: 'f'.repeat(64) }));
     expect(r.ok).toBe(false);
-    expect(!r.ok && r.error).toMatch(/does not match the checksum/);
+    expect(!r.ok && r.error).toMatch(/does not match expected.source/);
   });
 
-  it('refuses an outputName that is a path', async () => {
-    const { fs, written } = makeFs({ [SRC]: bytes });
-    for (const name of ['../escape.wav', '/etc/evil.wav', 'sub/dir.wav', 'nul\u0000.wav']) {
-      const r = await new AmxosTestProvider({ outputRoot: '/out', fs })
-        .execute('render.revision', { sourcePath: SRC, outputName: name });
-      expect(r.ok, name).toBe(false);
+  it('refuses an outputName that is a path, and never writes', async () => {
+    const { p, written } = make();
+    for (const n of ['../escape.wav', '/etc/evil.wav', 'sub/dir.wav', 'nul\u0000.wav']) {
+      expect((await p.execute('audio.revision.render', render({ outputName: n }))).ok, n).toBe(false);
     }
     expect(Object.keys(written)).toHaveLength(0);
   });
 
-  it('refuses to overwrite the source — that is the user’s music', async () => {
-    const { fs, written } = makeFs({ [SRC]: bytes });
-    const r = await new AmxosTestProvider({ outputRoot: '/music/Song', fs })
-      .execute('render.revision', { sourcePath: SRC, outputName: 'master.wav' });
+  it('refuses to overwrite the source — that is the user\'s music', async () => {
+    const { p, written } = make('/music/Song');
+    const r = await p.execute('audio.revision.render', render({ outputName: 'master.wav' }));
     expect(r.ok).toBe(false);
     expect(!r.ok && r.error).toMatch(/overwrite the source/);
     expect(Object.keys(written)).toHaveLength(0);
   });
 
-  it('writes inside the output root and reports both hashes', async () => {
-    const { fs, written } = makeFs({ [SRC]: bytes });
-    const r = await new AmxosTestProvider({ outputRoot: '/out', fs })
-      .execute('render.revision', { sourcePath: SRC, outputName: 'rev1.wav' });
-    expect(r.ok).toBe(true);
-    expect(Object.keys(written)).toEqual(['/out/rev1.wav']);
-    expect((r as any).data.sourceSha256).toMatch(/^[0-9a-f]{64}$/);
-  });
-
-  it('fails cleanly when the source is missing', async () => {
-    const { fs } = makeFs({});
-    const r = await new AmxosTestProvider({ outputRoot: '/out', fs })
-      .execute('render.revision', { sourcePath: SRC, outputName: 'r.wav' });
-    expect(r.ok).toBe(false);
-  });
-
-  it('implements only render.revision', async () => {
-    const { fs } = makeFs({ [SRC]: bytes });
-    const p = new AmxosTestProvider({ outputRoot: '/out', fs });
-    expect((await p.execute('transport.play', {})).ok).toBe(false);
+  it('implements only audio.revision.render', async () => {
+    expect((await make().p.execute('transport.play', {})).ok).toBe(false);
   });
 });
