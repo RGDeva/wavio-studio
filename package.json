@@ -25,7 +25,8 @@
     "release:preflight": "node scripts/release-preflight.mjs",
     "release:mac:unsigned": "node scripts/release-mac.mjs --unsigned",
     "verify:release:unsigned": "node scripts/verify-release.mjs --unsigned",
-    "icon:generate": "node scripts/make-icon.mjs public/icon.png"
+    "icon:generate": "node scripts/make-icon.mjs public/icon.png",
+    "validate:ableton": "node scripts/validate-ableton.mjs"
   },
   "engines": {
     "node": ">=22.0.0 <23.0.0"

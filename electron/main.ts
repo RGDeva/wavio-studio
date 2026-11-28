@@ -572,21 +572,6 @@ app.whenReady().then(async () => {
   store.set('autoStart', loginSettings.openAtLogin);
 
   // Restore auth token from encrypted store so sync agent can operate immediately
-  const storedToken = store.get('authToken', null) as string | null;
-  if (storedToken) {
-    try {
-      if (safeStorage.isEncryptionAvailable()) {
-        const token = safeStorage.decryptString(Buffer.from(storedToken, 'base64'));
-        syncAgent.setAuthToken(token);
-      } else {
-        // In dev without encryption, still allow token
-        syncAgent.setAuthToken(storedToken);
-      }
-    } catch (e) {
-      console.error('[main] Token restore failed:', e);
-      // Token corrupt — user will re-auth
-    }
-  }
 
   // Step 4 (cont): Start services — all folder scanning deferred below
   const storedMaxConcurrent = store.get('maxConcurrent', 2) as number;
@@ -883,6 +868,41 @@ app.whenReady().then(async () => {
   // where renderer fires projects:getAll before initDatabase() completed.
   createTray();
   createWindow();
+
+  // Installed only now, with the window already on screen. The resolver
+  // calls safeStorage, which can block the main thread indefinitely when
+  // macOS gates the Keychain item; registering it earlier would let a tick
+  // reach the Keychain before there is any UI to freeze, which is exactly
+  // the failure this replaces.
+  // Restore the saved token LAZILY. Decrypting here used to block startup
+  // forever: safeStorage.decryptString() is synchronous, and macOS gates the
+  // Keychain item whenever the blob was encrypted under a different code
+  // signature — after an OS reinstall, a restore from backup, or a change of
+  // signing identity. The call never returns, so no try/catch and no timeout
+  // helps, and the app launched to no window and no error.
+  //
+  // Boot now never touches the Keychain. The first sync that needs a token
+  // pays the cost, where a stall is visible instead of fatal.
+  const storedToken = store.get('authToken', null) as string | null;
+  if (storedToken) {
+    syncAgent.setAuthTokenResolver(() => {
+      mainLog('[auth] restoring stored token (first use)');
+      try {
+        if (!safeStorage.isEncryptionAvailable()) return storedToken;
+        const token = safeStorage.decryptString(Buffer.from(storedToken, 'base64'));
+        mainLog('[auth] stored token restored');
+        return token;
+      } catch (e: any) {
+        // Undecryptable means the Keychain will never hand it back. Discard it
+        // so the next launch starts clean and the user simply signs in again,
+        // rather than carrying a credential that can only fail.
+        mainLog(`[auth] stored token unusable, discarding: ${e?.message ?? 'unknown'}`);
+        try { store.delete('authToken'); } catch { /* non-fatal */ }
+        return null;
+      }
+    });
+  }
+
   // Notify renderer once the page finishes loading (DB is already initialized above)
   mainWindow?.webContents.once('did-finish-load', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {

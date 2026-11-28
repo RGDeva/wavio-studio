@@ -92,6 +92,8 @@ export class SyncAgent {
   private db: Database.Database;
   private onProgress: (progress: SyncProgress) => void;
   private authToken: string | null = null;
+  private authTokenResolver: (() => string | null) | null = null;
+  private authResolveAttempted = false;
   private running = false;
   // null = not paused. 'user' = explicit Pause Sync button (resumable any time).
   // 'auth'/'limit' = system-triggered pauses that need re-auth/upgrade to clear.
@@ -110,6 +112,45 @@ export class SyncAgent {
   setAuthToken(token: string | null) {
     this.authToken = token;
     if (token && this.pausedReason === 'auth') this.pausedReason = null; // resume on new token
+  }
+
+  /**
+   * Supply a token LAZILY, on first use.
+   *
+   * Restoring the saved token at startup meant calling
+   * `safeStorage.decryptString()` during boot, and that call is synchronous:
+   * when macOS gates the Keychain item — which it does whenever the blob was
+   * encrypted under a different code signature — it never returns. No timeout
+   * is possible on the calling thread, and the observed result was an app that
+   * launched to no window, no error and no log line.
+   *
+   * Deferring it here means boot never touches the Keychain. The cost is paid
+   * at the first sync, where a stall is visible and recoverable, instead of
+   * before the window exists.
+   */
+  setAuthTokenResolver(resolver: (() => string | null) | null) {
+    this.authTokenResolver = resolver;
+  }
+
+  /**
+   * The token, resolving it once if a resolver is set.
+   *
+   * Tried exactly once either way: a resolver that throws or returns nothing
+   * must not be retried on every tick, or a Keychain prompt would reappear on
+   * a timer.
+   */
+  private resolveAuthToken(): string | null {
+    if (this.authToken) return this.authToken;
+    if (!this.authTokenResolver || this.authResolveAttempted) return this.authToken;
+    this.authResolveAttempted = true;
+    try {
+      const t = this.authTokenResolver();
+      if (t) this.authToken = t;
+    } catch {
+      // Unusable stored credential. Staying signed out is the correct
+      // outcome; the caller clears the bad blob.
+    }
+    return this.authToken;
   }
 
   /** Bounded by [MIN_CONCURRENT, MAX_ALLOWED_CONCURRENT] regardless of caller input. */
@@ -224,7 +265,9 @@ export class SyncAgent {
     // Hardening: tick() is reachable from IPC handlers, retry timers, and
     // completion callbacks — none of which may start work on a stopped agent.
     if (!this.running) return;
-    if (!this.authToken) return;
+    // Resolve lazily: the first tick that actually needs a token is where the
+    // Keychain is touched, not startup.
+    if (!this.resolveAuthToken()) return;
     if (this.pausedReason !== null) return;
     if (this.activeUploads.size >= this.maxConcurrent) return;
 
