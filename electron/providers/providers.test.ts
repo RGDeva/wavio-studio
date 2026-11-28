@@ -96,11 +96,22 @@ describe('providers are independently replaceable', () => {
 
 describe('Ableton provider speaks the remote-script protocol', () => {
   /** A fake Live: records what was sent, replies as the script does. */
-  const fakeLive = (reply: any = { status: 'success', result: { ok: 1 } }) => {
+  // Live will not accept a mutation until the caller has read the target and
+  // can hand back the identity token Live minted for it, so the fake has to
+  // answer that read -- otherwise the tests would pass against an adapter that
+  // skips the precondition the real Live enforces.
+  const IDENTITY = 'a'.repeat(32);
+  const fakeLive = (
+    reply: any = { status: 'success', result: { ok: 1 } },
+    mixerReply: any = { status: 'success', result: { target_id: IDENTITY, name: 'Drums', volume: { value: 0.85, db: 0 } } },
+  ) => {
     const sent: any[] = [];
     const transport: AbletonTransport = {
       probe: async () => true,
-      send: async (cmd) => { sent.push(cmd); return reply; },
+      send: async (cmd: any) => {
+        sent.push(cmd);
+        return cmd.type === 'get_mixer_state' ? mixerReply : reply;
+      },
     };
     return { transport, sent };
   };
@@ -139,7 +150,36 @@ describe('Ableton provider speaks the remote-script protocol', () => {
     // Not a 0..1 fader position: that means something different on every DAW.
     const { transport, sent } = fakeLive();
     await new AbletonProvider(transport).execute('track.volume.set', { trackId: abletonTrackId(2), gainDb: -6 });
-    expect(sent[0]).toEqual({ type: 'set_track_mixer', params: { track_index: 2, volume_db: -6 } });
+    // The identity read comes first; the write carries the token back.
+    expect(sent[0]).toEqual({ type: 'get_mixer_state', params: { track_index: 2, track_type: 'track' } });
+    expect(sent[1]).toEqual({
+      type: 'set_track_mixer',
+      params: { track_index: 2, track_type: 'track', target_id: IDENTITY, volume_db: -6 },
+    });
+  });
+
+  it('will not write a fader without the identity Live just issued', async () => {
+    // Live answers `identity_required` to a tokenless mutation. An adapter that
+    // guessed, reused or omitted the token would be writing to whatever object
+    // now sits at that index -- so a read that yields no token must stop the
+    // write rather than let it proceed unguarded.
+    const { transport, sent } = fakeLive(
+      { status: 'success', result: { ok: 1 } },
+      { status: 'success', result: { name: 'Drums', volume: { value: 0.85, db: 0 } } },
+    );
+    const r = await new AbletonProvider(transport).execute('track.volume.set', { trackId: abletonTrackId(0), gainDb: -6 });
+    expect(r.ok).toBe(false);
+    expect(sent.map((c: any) => c.type)).toEqual(['get_mixer_state']);
+  });
+
+  it('does not attempt the write when the identity read itself fails', async () => {
+    const { transport, sent } = fakeLive(
+      { status: 'success', result: { ok: 1 } },
+      { status: 'error', message: 'track_index out of range' },
+    );
+    const r = await new AbletonProvider(transport).execute('track.volume.set', { trackId: abletonTrackId(9), gainDb: -6 });
+    expect(r.ok).toBe(false);
+    expect(sent.map((c: any) => c.type)).toEqual(['get_mixer_state']);
   });
 
   it('only accepts a trackId this adapter issued', async () => {
@@ -167,7 +207,8 @@ describe('Ableton provider speaks the remote-script protocol', () => {
   it('passes the expected track name through as a guard when given', async () => {
     const { transport, sent } = fakeLive();
     await new AbletonProvider(transport).execute('track.volume.set', { trackId: abletonTrackId(1), gainDb: -3, expectedTrackName: 'Drums' });
-    expect(sent[0].params.expected_track_name).toBe('Drums');
+    const write = sent.find((c: any) => c.type === 'set_track_mixer');
+    expect(write.params.expected_track_name).toBe('Drums');
   });
 
   it('reports Live unreachable with an actionable reason', async () => {

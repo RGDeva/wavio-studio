@@ -73,10 +73,17 @@ async function main() {
   record('session.read', true, `tempo=${s0.tempo} playing=${s0.is_playing} loop=${s0.loop} tracks=${s0.track_count ?? s0.tracks?.length ?? '?'}`);
 
   // 2. Track name, so volume is set on a track we can name in the report.
-  const t0 = await send({ type: 'get_track_info', params: { track_index: trackIndex } });
+  // get_mixer_state, not get_track_info: it returns the identity token Live
+  // requires before it will accept a mutation, so the read that tells us the
+  // original volume is the same read that authorises putting it back.
+  const t0 = await send({ type: 'get_mixer_state', params: { track_index: trackIndex, track_type: 'track' } });
   if (t0.status !== 'success') { record('track.read', false, JSON.stringify(t0).slice(0, 160)); process.exit(1); }
-  const originalVolume = t0.result?.volume;
-  record('track.read', true, `track ${trackIndex} "${t0.result?.name}" volume=${originalVolume}`);
+  const trackName = t0.result?.name;
+  const targetId = t0.result?.target_id;
+  const originalVolume = t0.result?.volume?.value;
+  const originalDb = t0.result?.volume?.db;
+  record('track.read', typeof targetId === 'string' && typeof originalVolume === 'number',
+    `track ${trackIndex} "${trackName}" volume=${originalVolume} (${t0.result?.volume?.display}) identity=${targetId ? 'issued' : 'MISSING'}`);
 
   // 3. Transport.
   const play = await send({ type: 'start_playback' });
@@ -91,20 +98,45 @@ async function main() {
   record('transport.stop', stop.status === 'success' && after.result?.is_playing === false,
     `is_playing=${after.result?.is_playing}`);
 
-  // 4. Volume, then restore it.
-  const target = Math.min(0.9, Math.max(0.1, Number(originalVolume ?? 0.85) * 0.5));
-  const setRes = await send({ type: 'set_track_mixer', params: { track_index: trackIndex, volume: target } });
+  // 4. Volume in ABSOLUTE dB -- the unit the contract's gainDb carries and the
+  //    unit the adapter sends -- then restore the original fader exactly.
+  const targetDb = Math.max(-70, Number(originalDb ?? 0) - 6);
+  const setRes = await send({
+    type: 'set_track_mixer',
+    params: {
+      track_index: trackIndex,
+      track_type: 'track',
+      target_id: targetId,
+      expected_track_name: trackName,
+      volume_db: targetDb,
+    },
+  });
   await wait(400);
-  const t1 = await send({ type: 'get_track_info', params: { track_index: trackIndex } });
-  const moved = Math.abs(Number(t1.result?.volume) - target) < 0.02;
+  const t1 = await send({ type: 'get_mixer_state', params: { track_index: trackIndex, track_type: 'track' } });
+  const observedDb = Number(t1.result?.volume?.db);
+  const moved = Number.isFinite(observedDb) && Math.abs(observedDb - targetDb) < 0.5;
   record('track.volume.set', setRes.status === 'success' && moved,
-    `requested=${target.toFixed(3)} observed=${t1.result?.volume}`);
+    `requested=${targetDb.toFixed(1)}dB observed=${t1.result?.volume?.display} (${t1.result?.volume?.value})`);
+
+  // A stale token must be refused, not quietly honoured -- that is the whole
+  // point of the interlock, so prove it rather than trusting it.
+  const stale = await send({
+    type: 'set_track_mixer',
+    params: { track_index: trackIndex, track_type: 'track', target_id: '0'.repeat(32), volume_db: targetDb },
+  });
+  record('volume.stale_identity_refused', stale.status === 'error',
+    `code=${stale.error?.code ?? stale.status}`);
 
   if (typeof originalVolume === 'number') {
-    await send({ type: 'set_track_mixer', params: { track_index: trackIndex, volume: originalVolume } });
-    const t2 = await send({ type: 'get_track_info', params: { track_index: trackIndex } });
-    record('volume.restored', Math.abs(Number(t2.result?.volume) - originalVolume) < 0.02,
-      `back to ${t2.result?.volume}`);
+    // Restore the raw fader value, not the dB, so the track lands on the exact
+    // float it started from rather than a rounded reconstruction of it.
+    await send({
+      type: 'set_track_mixer',
+      params: { track_index: trackIndex, track_type: 'track', target_id: targetId, volume: originalVolume },
+    });
+    const t2 = await send({ type: 'get_mixer_state', params: { track_index: trackIndex, track_type: 'track' } });
+    record('volume.restored', Number(t2.result?.volume?.value) === originalVolume,
+      `back to ${t2.result?.volume?.value} (${t2.result?.volume?.display})`);
   }
 
   const failed = results.filter((r) => !r.ok);

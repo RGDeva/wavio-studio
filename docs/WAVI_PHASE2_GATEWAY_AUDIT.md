@@ -200,6 +200,51 @@ duplicates it and the protocol was not changed.
   Privy sign-in is not.
 - **Native Ableton control.** See below.
 
+## Ableton — native control, verified 2026-11-28
+
+The control surface was enabled in **Ableton Live 12 Suite** and the four
+required actions were executed against the running application. This is not a
+mock: Live was listening on 127.0.0.1:9877 and reported each result itself.
+
+```
+PASS  session.read: tempo=120 playing=false loop=false tracks=4
+PASS  track.read: track 0 "1-MIDI" volume=0.8500000238418579 (0.0 dB) identity=issued
+PASS  transport.play: is_playing=true
+PASS  transport.stop: is_playing=false
+PASS  track.volume.set: requested=-6.0dB observed=-6.0 dB (0.6999872326850891)
+PASS  volume.stale_identity_refused: code=stale_target
+PASS  volume.restored: back to 0.8500000238418579 (0.0 dB)
+RESULT: PASS — all steps verified against a running Ableton.
+```
+
+The adapter's own code path is covered too, not just the socket sequence:
+`electron/providers/abletonLive.real.test.ts` drives the real
+`AbletonProvider` against the running Live. It skips itself unless
+`WAVI_LIVE_ABLETON=1`, so the gate never depends on a DAW being open.
+
+### The one defect this found: mutations need a target identity
+
+`track.volume.set` failed on the first run. Live answered:
+
+> `identity_required` — "Read the target identity before this operation"
+
+The remote script refuses a mixer write unless the caller has just read the
+target and hands back the token Live minted for it, and answers `stale_target`
+if that token no longer refers to the same object. The adapter was writing by
+track *index* alone, which is only correct until the user reorders or deletes a
+track — at which point the same index is a different track and the fader that
+moves is the wrong one.
+
+So this was Live enforcing the precondition the contract already places on
+adapters: validate the live target before writing to it. The adapter now reads
+`get_mixer_state` first and carries the returned `target_id` into the write,
+and refuses to write at all if that read yields no token. The test suite
+asserts both halves, and the live validator additionally proves a forged token
+is **refused** rather than quietly honoured.
+
+Found by executing against Live. Reading the adapter would not have shown it —
+the code looked correct, and every mocked test passed.
+
 ## Ableton — required GUI step
 
 Everything is staged. `ahujasid/ableton-mcp` (MIT) is installed at

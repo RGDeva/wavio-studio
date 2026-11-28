@@ -17,6 +17,8 @@ export default defineConfig({
       'electron/launchSecurity.test.ts',
       'electron/amxosEndpoint.test.ts',
       'electron/providers/providers.test.ts',
+      // Skips itself unless WAVI_LIVE_ABLETON=1 and Live is running.
+      'electron/providers/abletonLive.real.test.ts',
       'electron/gateway/contract.test.ts',
       'electron/gateway/workstationClient.test.ts',
       'electron/gateway/journal.test.ts',

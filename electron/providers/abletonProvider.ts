@@ -184,7 +184,29 @@ export class AbletonProvider implements LocalProvider {
             // rather than an instruction, and clamping silently would hide it.
             return { ok: false, error: 'gainDb must be between -70 and +6.' };
           }
-          const params: Record<string, unknown> = { track_index: trackIndex, volume_db: gainDb };
+          // Live refuses the mutation outright unless the caller has just read
+          // the target and hands back the identity token Live minted for it
+          // (`identity_required`, then `stale_target` once it no longer refers
+          // to the same object). That is not a quirk to route around: it is the
+          // same precondition the contract puts on adapters -- validate the live
+          // target before writing to it -- and it closes the window where the
+          // user deletes or reorders a track between the read and the write,
+          // which would otherwise move a different track's fader.
+          const probe = this.unwrap(await this.transport.send(
+            { type: 'get_mixer_state', params: { track_index: trackIndex, track_type: 'track' } },
+            COMMAND_TIMEOUT_MS,
+          ));
+          if (!probe.ok) return probe;
+          const targetId = (probe.data as Record<string, unknown> | undefined)?.target_id;
+          if (typeof targetId !== 'string' || !targetId) {
+            return { ok: false, error: 'Ableton returned no target identity for that track; refusing to write blind.' };
+          }
+          const params: Record<string, unknown> = {
+            track_index: trackIndex,
+            track_type: 'track',
+            target_id: targetId,
+            volume_db: gainDb,
+          };
           if (typeof args.expectedTrackName === 'string' && args.expectedTrackName) {
             params.expected_track_name = args.expectedTrackName;
           }
