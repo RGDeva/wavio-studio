@@ -114,7 +114,44 @@ export type PrioritizeResult =
   | { needsConfirmation: true; retryCount: number }
   | { needsConfirmation: false; bumped: number; requeued: number; blockedPermanent: number; skippedMissing: number };
 
+/**
+ * What the renderer is allowed to know about the workstation gateway.
+ *
+ * Deliberately all booleans and opaque ids: no token, no account identifier,
+ * no device key. `canPair` is the interesting one -- pairing needs a sign-in
+ * less than five minutes old, so the UI has to be able to say "sign in again"
+ * rather than offer a button that will always fail.
+ */
+export interface WorkstationRuntimeStatus {
+  configured: boolean;
+  reason?: string;
+  workstationId: string | null;
+  paired: boolean;
+  running: boolean;
+  busy: boolean;
+  signedIn: boolean;
+  canPair: boolean;
+  lastHeartbeatAt: string | null;
+  lastHeartbeatError: string | null;
+}
+
+export interface WorkstationProviderInfo {
+  id: string;
+  displayName: string;
+  verbs: string[];
+  available: boolean;
+  unavailableReason?: string;
+  isTestProvider?: boolean;
+}
+
 export interface WaviAPI {
+  workstation: {
+    status: () => Promise<WorkstationRuntimeStatus>;
+    pair: () => Promise<{ ok: true; workstationId: string } | { ok: false; error: string }>;
+    start: () => Promise<WorkstationRuntimeStatus>;
+    stop: () => Promise<WorkstationRuntimeStatus>;
+    providers: () => Promise<WorkstationProviderInfo[]>;
+  };
   auth: {
     getToken: () => Promise<string | null>;
     setToken: (token: string) => Promise<void>;
@@ -417,6 +454,20 @@ export interface WaviAPI {
 
 const _noop = () => Promise.resolve(null as any);
 const _stub: WaviAPI = {
+  workstation: {
+    // No Electron means no gateway. Saying "not configured" with a reason is
+    // honest; reporting paired: false alone would look like a pairing problem.
+    status: () => Promise.resolve({
+      configured: false,
+      reason: 'The workstation gateway needs the Wavi desktop app.',
+      workstationId: null, paired: false, running: false, busy: false,
+      signedIn: false, canPair: false, lastHeartbeatAt: null, lastHeartbeatError: null,
+    }),
+    pair: () => Promise.resolve({ ok: false as const, error: 'The workstation gateway needs the Wavi desktop app.' }),
+    start: () => _stub.workstation.status(),
+    stop: () => _stub.workstation.status(),
+    providers: () => Promise.resolve([]),
+  },
   auth: { getToken: _noop, setToken: _noop, clearToken: _noop },
   copilot: { toggle: _noop, getContext: _noop, runTool: _noop, chat: _noop, confirmTool: _noop },
   folders: { getAll: () => Promise.resolve([]), add: _noop, remove: _noop, discover: () => Promise.resolve([]), addPath: _noop, confirmAmbiguous: _noop, rescan: _noop, scanMeta: () => Promise.resolve({}), fileCounts: () => Promise.resolve({}), excludePath: _noop, getExcluded: () => Promise.resolve([]), unexcludePath: _noop },

@@ -23,6 +23,7 @@ import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
 import { registerWaviMediaPrivileges, registerWaviMediaProtocol } from './mediaProtocolRegister';
+import { installWorkstationGateway } from './gateway/install';
 import { AssistantLinkRefRegistry, toAssistantSafeLink } from './assistantLinkRefs';
 import {
   listProjectLinksAll, createProjectLinkFlow, revokeProjectLinkFlow, planReconciliation,
@@ -901,6 +902,35 @@ app.whenReady().then(async () => {
         return null;
       }
     });
+  }
+
+  // The workstation gateway. Constructed after the auth resolver so it can read
+  // the stored token lazily, and never started on its own: it only runs once
+  // the user has paired this machine, because an unpaired gateway would
+  // heartbeat into a 401 loop for nothing.
+  try {
+    const gateway = installWorkstationGateway({
+      db: db as any,
+      store: store as any,
+      getAuthToken: () => {
+        const raw = store.get('authToken', null) as string | null;
+        if (!raw) return null;
+        try {
+          if (!safeStorage.isEncryptionAvailable()) return raw;
+          return safeStorage.decryptString(Buffer.from(raw, 'base64'));
+        } catch { return null; }
+      },
+      getWindow: () => mainWindow,
+      log: (event, detail) => mainLog(`[workstation] ${event}${detail ? ' ' + JSON.stringify(detail) : ''}`),
+      label: 'Wavi Studio',
+    });
+    const status = gateway.status();
+    mainLog(`[workstation] configured=${status.configured} paired=${status.paired}${status.reason ? ' reason=' + status.reason : ''}`);
+    if (status.configured && status.paired) gateway.start();
+    app.on('before-quit', () => gateway.stop());
+  } catch (e: any) {
+    // A gateway that cannot be constructed must not stop the app launching.
+    mainLog(`[workstation] install failed: ${e?.message ?? 'unknown'}`);
   }
 
   // Notify renderer once the page finishes loading (DB is already initialized above)

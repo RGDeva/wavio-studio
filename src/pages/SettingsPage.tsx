@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { LogOut, ExternalLink, Shield, Cpu, HardDrive, Zap, BarChart2, Music2, FolderOpen, Pause, Play } from 'lucide-react';
 import { api } from '../lib/api';
 import { BridgeStatusPanel } from '../components/BridgeStatusPanel';
+import { WorkstationPanel } from '../components/WorkstationPanel';
 
 interface PlanInfo {
   plan: string;
@@ -304,6 +305,9 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
 
         {/* Local Bridge */}
         <BridgeStatusPanel />
+
+        {/* Workstation gateway */}
+        <WorkstationPanel />
 
         {/* Security */}
         <Section title="Security" icon={<Shield className="w-4 h-4 text-success" />}>

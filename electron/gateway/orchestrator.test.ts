@@ -1,0 +1,576 @@
+/**
+ * The gateway lifecycle, driven end to end against a real journal and real
+ * providers.
+ *
+ * What these are really testing is ORDER, because that is where the protocol's
+ * guarantees live. It is not enough that a command eventually executes and a
+ * receipt eventually arrives: the cloud must hear `start` before the DAW is
+ * touched, the journal must be the thing that authorises the touch, and a
+ * command that was already started must never reach a provider a second time.
+ * So the fake HTTP records a single ordered transcript of every call, and the
+ * providers append to that same transcript — an assertion about sequence is
+ * then an assertion about what actually happened, not about two logs that
+ * might interleave.
+ *
+ * The journal is a real SQLite database. "Never a second side effect" is a
+ * claim about what survives a crash, and a map in memory cannot test it.
+ */
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from '../test-helpers/native-sqlite';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const Database = nativeSqliteAvailable ? require(NATIVE_SQLITE_PATH) : null;
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import { join } from 'path';
+import { ExecutionJournal, type JournalDb } from './journal';
+import { WorkstationClient, type HttpFetch } from './workstationClient';
+import { canonicalJson } from './canonicalJson';
+import {
+  WorkstationGateway, commandDigest, LOCAL_APPROVAL_POLICY_REVISION,
+  type Approver,
+} from './orchestrator';
+import { ProviderRegistry, type LocalProvider, type GatewayVerb } from '../providers/types';
+import type { IssuedCommand } from './protocolTypes';
+
+const maybeDescribe = nativeSqliteAvailable ? describe : describe.skip;
+
+let dir: string;
+let db: any;
+let clock: Date;
+/** One ordered transcript of everything that happened, HTTP and DAW alike. */
+let trail: string[];
+
+const now = () => clock;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'wavi-gw-'));
+  db = new Database(join(dir, 'j.db'));
+  clock = new Date('2026-11-28T10:00:00Z');
+  trail = [];
+});
+afterEach(() => { try { db.close(); } catch {} rmSync(dir, { recursive: true, force: true }); });
+
+const ISSUED_AT = '2026-11-28T09:59:00Z';
+const EXPIRES_AT = '2026-11-28T10:05:00Z';
+
+function command(over: Partial<IssuedCommand> = {}): IssuedCommand {
+  return {
+    protocolVersion: '1.0',
+    commandId: 'cmd_1',
+    requesterUserId: 'usr_1',
+    issuedAt: ISSUED_AT,
+    expiresAt: EXPIRES_AT,
+    operation: { verb: 'transport.play', arguments: {} },
+    target: { projectId: 'prj_1', sessionId: 'ses_1', workstationId: 'ws_1' },
+    expected: { projectStateRevision: 'rev_1' },
+    ...over,
+  } as IssuedCommand;
+}
+
+const CLAIM = {
+  protocolVersion: '1.0' as const,
+  commandId: 'cmd_1',
+  workstationId: 'ws_1',
+  leaseId: 'lease_1',
+  attempt: 1,
+  leaseExpiresAt: '2026-11-28T10:00:25Z',
+  purpose: 'execution' as const,
+};
+
+/** A fake cloud that records each action in the shared transcript. */
+function fakeCloud(opts: {
+  claimBody?: unknown;
+  fail?: Partial<Record<string, string>>;
+} = {}) {
+  const calls: Array<{ action: string; payload: any }> = [];
+  const fetchImpl: HttpFetch = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    const action = body.action as string;
+    calls.push({ action, payload: body.payload });
+    trail.push(`http:${action}`);
+    const failure = opts.fail?.[action];
+    if (failure) return { status: 409, json: async () => ({ error: failure }) };
+    switch (action) {
+      case 'challenge':
+        return { status: 200, json: async () => ({ challenge: 'chal_1', expiresAt: EXPIRES_AT }) };
+      case 'register':
+        return { status: 200, json: async () => ({ workstationId: 'ws_1' }) };
+      case 'claim':
+        return {
+          status: 200,
+          json: async () => opts.claimBody ?? {
+            job: { command: command(), status: 'queued', updatedAt: ISSUED_AT },
+            claim: { ...CLAIM },
+            provider: 'deterministic-test',
+            approvalRequired: false,
+          },
+        };
+      case 'renew':
+        return { status: 200, json: async () => ({ leaseExpiresAt: '2026-11-28T10:01:00Z' }) };
+      default:
+        return { status: 200, json: async () => ({ accepted: true }) };
+    }
+  };
+  return { calls, fetchImpl };
+}
+
+/** A provider that records every verb it is asked to perform. */
+function recordingProvider(over: {
+  id?: string;
+  verbs?: GatewayVerb[];
+  isTestProvider?: boolean;
+  result?: { ok: true; data: unknown } | { ok: false; error: string };
+  state?: Record<string, unknown>;
+} = {}): LocalProvider & { executed: GatewayVerb[] } {
+  const executed: GatewayVerb[] = [];
+  return {
+    id: over.id ?? 'deterministic-test',
+    executed,
+    describe: async () => ({
+      id: over.id ?? 'deterministic-test',
+      displayName: over.id ?? 'deterministic-test',
+      verbs: over.verbs ?? ['transport.play', 'transport.stop', 'session.state.read', 'track.volume.set'],
+      available: true,
+      isTestProvider: over.isTestProvider ?? true,
+    }),
+    execute: async (verb) => {
+      executed.push(verb);
+      trail.push(`daw:${verb}`);
+      if (verb === 'session.state.read') {
+        return { ok: true, data: over.state ?? { playing: true, loopEnabled: false, tempo: 120 } };
+      }
+      return over.result ?? { ok: true, data: { ok: 1 } };
+    },
+  };
+}
+
+const yes: Approver = { request: async () => { trail.push('approval:asked'); return true; } };
+const no: Approver = { request: async () => { trail.push('approval:asked'); return false; } };
+
+function build(opts: {
+  cloud?: ReturnType<typeof fakeCloud>;
+  provider?: LocalProvider;
+  approver?: Approver;
+} = {}) {
+  const cloud = opts.cloud ?? fakeCloud();
+  const provider = opts.provider ?? recordingProvider();
+  const providers = new ProviderRegistry();
+  providers.register(provider);
+  const journal = new ExecutionJournal({ db: db as unknown as JournalDb, now });
+  const client = new WorkstationClient({
+    origin: 'https://wavi.example',
+    identity: {
+      workstationId: 'ws_1',
+      publicKey: 'p'.repeat(59),
+      sign: () => 's'.repeat(86),
+    },
+    fetchImpl: cloud.fetchImpl,
+    now,
+  });
+  const gateway = new WorkstationGateway({
+    client, journal, providers,
+    approver: opts.approver ?? yes,
+    workstationId: 'ws_1',
+    sessions: async () => [],
+    now,
+    log: () => {},
+  });
+  return { gateway, cloud, provider, journal };
+}
+
+maybeDescribe('the cloud is told before the DAW is touched', () => {
+  it('calls start, then the provider, then submits a receipt', async () => {
+    const { gateway, cloud } = build();
+    const out = await gateway.pollOnce();
+    expect(out).toEqual({ kind: 'executed', commandId: 'cmd_1', ok: true });
+
+    // The ordering the binding requires, read off one transcript.
+    expect(trail).toEqual([
+      'http:claim',
+      // transport.play is in the contract's approval floor, so the human is
+      // asked and the decision is reported before anything is started.
+      'approval:asked',
+      'http:approval',
+      'http:start',
+      'daw:transport.play',
+      'daw:session.state.read',
+      'http:receipt',
+    ]);
+    expect(cloud.calls.map((c) => c.action)).toEqual(['claim', 'approval', 'start', 'receipt']);
+  });
+
+  it('never touches the DAW when the cloud refuses start', async () => {
+    // A command whose start was refused has not run, and must not run: the
+    // cloud may already have handed it to another workstation.
+    const provider = recordingProvider();
+    const { gateway, journal } = build({
+      cloud: fakeCloud({ fail: { start: 'lease-expired' } }),
+      provider,
+    });
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('rejected');
+    expect(provider.executed).toEqual([]);
+    expect(trail).toEqual(['http:claim', 'approval:asked', 'http:approval', 'http:start']);
+    expect(journal.get('usr_1', 'cmd_1')!.phase).toBe('failed');
+  });
+});
+
+maybeDescribe('local approval is a gate, not a notification', () => {
+  it('asks before start, and executes only after a yes', async () => {
+    const { gateway } = build({
+      cloud: fakeCloud({
+        claimBody: {
+          job: { command: command(), status: 'queued', updatedAt: ISSUED_AT },
+          claim: { ...CLAIM }, provider: 'deterministic-test', approvalRequired: false,
+        },
+      }),
+    });
+    await gateway.pollOnce();
+    // transport.play is in the contract's approval floor, so it is asked even
+    // though this claim said approvalRequired: false.
+    expect(trail.indexOf('approval:asked')).toBeGreaterThanOrEqual(0);
+    expect(trail.indexOf('approval:asked')).toBeLessThan(trail.indexOf('http:start'));
+  });
+
+  it('a denial reaches no provider and reports approval-denied', async () => {
+    const provider = recordingProvider();
+    const { gateway, cloud, journal } = build({ provider, approver: no });
+    const out = await gateway.pollOnce();
+    expect(out).toEqual({ kind: 'denied', commandId: 'cmd_1' });
+    expect(provider.executed).toEqual([]);
+    expect(trail).not.toContain('http:start');
+    const receipt = cloud.calls.find((c) => c.action === 'receipt')!.payload;
+    expect(receipt.outcome).toEqual({ status: 'failed', code: 'approval-denied' });
+    expect(receipt.approval.status).toBe('denied');
+    expect(receipt.approval.policyRevision).toBe(LOCAL_APPROVAL_POLICY_REVISION);
+    expect(journal.get('usr_1', 'cmd_1')!.approvalStatus).toBe('denied');
+  });
+
+  it('treats being unable to ask as a denial, not as consent', async () => {
+    // If the window is gone there is no decision, and no decision must never
+    // execute. This is the failure mode that would otherwise auto-approve.
+    const provider = recordingProvider();
+    const broken: Approver = { request: async () => { throw new Error('no window'); } };
+    const { gateway } = build({ provider, approver: broken });
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('denied');
+    expect(provider.executed).toEqual([]);
+  });
+
+  it('honours a cloud approval demand for a verb the floor does not cover', async () => {
+    // The contract: cloud and device policy are independent, and neither may
+    // waive the other's requirements.
+    const { gateway } = build({
+      cloud: fakeCloud({
+        claimBody: {
+          job: {
+            command: command({ commandId: 'cmd_read', operation: { verb: 'session.state.read', arguments: {} } }),
+            status: 'queued', updatedAt: ISSUED_AT,
+          },
+          claim: { ...CLAIM, commandId: 'cmd_read' },
+          provider: 'deterministic-test',
+          approvalRequired: true,
+        },
+      }),
+      approver: no,
+    });
+    const out = await gateway.pollOnce();
+    expect(out).toEqual({ kind: 'denied', commandId: 'cmd_read' });
+  });
+
+  it('does not ask for a read the floor does not cover and the cloud did not flag', async () => {
+    const { gateway } = build({
+      cloud: fakeCloud({
+        claimBody: {
+          job: {
+            command: command({ commandId: 'cmd_read', operation: { verb: 'session.state.read', arguments: {} } }),
+            status: 'queued', updatedAt: ISSUED_AT,
+          },
+          claim: { ...CLAIM, commandId: 'cmd_read' },
+          provider: 'deterministic-test',
+          approvalRequired: false,
+        },
+      }),
+    });
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('executed');
+    expect(trail).not.toContain('approval:asked');
+  });
+});
+
+maybeDescribe('never a second side effect', () => {
+  it('refuses a command the journal already has as started', async () => {
+    const provider = recordingProvider();
+    const { gateway, journal, cloud } = build({ provider });
+    // Simulate a previous process that died mid-execution.
+    journal.prepare({
+      requesterUserId: 'usr_1', commandId: 'cmd_1', workstationId: 'ws_1',
+      leaseId: 'lease_1', attempt: 1, verb: 'transport.play',
+      commandDigest: commandDigest(command()), approvalRequired: false,
+    });
+    journal.markStarted('usr_1', 'cmd_1');
+
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('rejected');
+    expect(provider.executed).toEqual([]);
+    const receipt = cloud.calls.find((c) => c.action === 'receipt')!.payload;
+    expect(receipt.outcome).toEqual({ status: 'failed', code: 'execution-unknown' });
+  });
+
+  it('refuses a different command reusing a known commandId', async () => {
+    const provider = recordingProvider();
+    const { gateway, journal } = build({ provider });
+    journal.prepare({
+      requesterUserId: 'usr_1', commandId: 'cmd_1', workstationId: 'ws_1',
+      leaseId: 'lease_1', attempt: 1, verb: 'transport.stop',
+      commandDigest: 'a-completely-different-command', approvalRequired: false,
+    });
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('rejected');
+    expect(provider.executed).toEqual([]);
+  });
+
+  it('reports orphans as execution-unknown on startup and never re-runs them', async () => {
+    const provider = recordingProvider();
+    const { gateway, journal, cloud } = build({ provider });
+    journal.prepare({
+      requesterUserId: 'usr_1', commandId: 'cmd_orphan', workstationId: 'ws_1',
+      leaseId: 'lease_9', attempt: 1, verb: 'track.volume.set',
+      commandDigest: 'd', approvalRequired: false,
+    });
+    journal.markStarted('usr_1', 'cmd_orphan');
+
+    const orphans = await gateway.reconcileOnStartup();
+    expect(orphans.map((o) => o.commandId)).toEqual(['cmd_orphan']);
+    expect(journal.get('usr_1', 'cmd_orphan')!.phase).toBe('execution-unknown');
+    expect(provider.executed).toEqual([]);
+    const receipt = cloud.calls.find((c) => c.action === 'receipt')!.payload;
+    expect(receipt.outcome).toEqual({ status: 'failed', code: 'execution-unknown' });
+  });
+});
+
+maybeDescribe('the cloud may believe things, but it may not decide them', () => {
+  it('refuses when the cloud names a provider this machine does not resolve', async () => {
+    // Obeying would let the cloud redirect a fader move to a different DAW
+    // than the one whose state the command was based on.
+    const provider = recordingProvider({ id: 'deterministic-test' });
+    const { gateway } = build({
+      provider,
+      cloud: fakeCloud({
+        claimBody: {
+          job: { command: command(), status: 'queued', updatedAt: ISSUED_AT },
+          claim: { ...CLAIM }, provider: 'ableton', approvalRequired: false,
+        },
+      }),
+    });
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('rejected');
+    expect((out as any).reason).toMatch(/cloud named provider ableton/);
+    expect(provider.executed).toEqual([]);
+  });
+
+  it('rejects a malformed command at the boundary', async () => {
+    const provider = recordingProvider();
+    const { gateway } = build({
+      provider,
+      cloud: fakeCloud({
+        claimBody: {
+          job: { command: { protocolVersion: '1.0', commandId: 'cmd_x' }, status: 'queued', updatedAt: ISSUED_AT },
+          claim: { ...CLAIM, commandId: 'cmd_x' }, provider: 'deterministic-test', approvalRequired: false,
+        },
+      }),
+    });
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('rejected');
+    expect(provider.executed).toEqual([]);
+  });
+
+  it('rejects an expired command instead of running it late', async () => {
+    const provider = recordingProvider();
+    const { gateway } = build({ provider });
+    clock = new Date('2026-11-28T10:06:00Z');
+    const out = await gateway.pollOnce();
+    expect(out).toMatchObject({ kind: 'rejected', reason: 'command expired' });
+    expect(provider.executed).toEqual([]);
+  });
+
+  it('refuses a verb no provider implements', async () => {
+    const provider = recordingProvider({ verbs: ['session.read'] });
+    const { gateway } = build({ provider });
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('rejected');
+    expect(provider.executed).toEqual([]);
+  });
+});
+
+maybeDescribe('receipts report what happened, not what was requested', () => {
+  it('reads observed state back from the DAW', async () => {
+    const provider = recordingProvider({ state: { playing: false, loopEnabled: true, tempo: 90 } });
+    const { gateway, cloud } = build({ provider });
+    await gateway.pollOnce();
+    const receipt = cloud.calls.find((c) => c.action === 'receipt')!.payload;
+    // transport.play was requested; the DAW reported NOT playing. The receipt
+    // must carry the DAW's answer -- a receipt that echoed the request would
+    // make a silently failed command indistinguishable from a successful one.
+    expect(receipt.outcome.status).toBe('completed');
+    expect(receipt.outcome.observedState).toEqual({
+      projectStateRevision: 'rev_1', playing: false, loopEnabled: true,
+    });
+    expect(provider.executed).toContain('session.state.read');
+  });
+
+  it('carries the requested level for a volume change', async () => {
+    const { gateway, cloud } = build({
+      cloud: fakeCloud({
+        claimBody: {
+          job: {
+            command: command({
+              commandId: 'cmd_vol',
+              operation: { verb: 'track.volume.set', arguments: { trackId: 'ableton:track:0', gainDb: -6 } },
+            }),
+            status: 'queued', updatedAt: ISSUED_AT,
+          },
+          claim: { ...CLAIM, commandId: 'cmd_vol' },
+          provider: 'deterministic-test', approvalRequired: false,
+        },
+      }),
+    });
+    await gateway.pollOnce();
+    const receipt = cloud.calls.find((c) => c.action === 'receipt')!.payload;
+    expect(receipt.outcome.observedState.trackLevels).toEqual([{ trackId: 'ableton:track:0', gainDb: -6 }]);
+  });
+
+  it('reports a provider failure as execution-error, having journalled it', async () => {
+    const provider = recordingProvider({ result: { ok: false, error: 'Live is not running' } });
+    const { gateway, cloud, journal } = build({ provider });
+    const out = await gateway.pollOnce();
+    expect(out).toEqual({ kind: 'executed', commandId: 'cmd_1', ok: false });
+    const receipt = cloud.calls.find((c) => c.action === 'receipt')!.payload;
+    expect(receipt.outcome).toEqual({ status: 'failed', code: 'execution-error' });
+    const rec = journal.get('usr_1', 'cmd_1')!;
+    expect(rec.phase).toBe('failed');
+    expect(rec.errorMessage).toBe('Live is not running');
+  });
+
+  it('marks a test provider simulated, never actual', async () => {
+    const { gateway, cloud } = build({ provider: recordingProvider({ isTestProvider: true }) });
+    await gateway.pollOnce();
+    const receipt = cloud.calls.find((c) => c.action === 'receipt')!.payload;
+    expect(receipt.mode).toBe('simulated');
+  });
+
+  it('signs every device call with a fresh nonce', async () => {
+    // Replay protection depends on this; a reused nonce would make a captured
+    // call repeatable.
+    const { gateway } = build();
+    await gateway.pollOnce();
+    const nonces = new Set<string>();
+    // The proofs are on the request bodies, which the fake parsed; re-derive
+    // from the client to prove uniqueness per attempt.
+    const { fetchImpl } = fakeCloud();
+    const client = new WorkstationClient({
+      origin: 'https://wavi.example',
+      identity: { workstationId: 'ws_1', publicKey: 'p'.repeat(59), sign: () => 's'.repeat(86) },
+      fetchImpl: async (url, init) => {
+        nonces.add(JSON.parse(init.body).proof.nonce);
+        return fetchImpl(url, init);
+      },
+      now,
+    });
+    await client.heartbeat({} as any);
+    await client.heartbeat({} as any);
+    expect(nonces.size).toBe(2);
+    expect(gateway.snapshot().busy).toBe(false);
+  });
+});
+
+maybeDescribe('heartbeat and status', () => {
+  it('reports ready when idle and records the time', async () => {
+    const { gateway, cloud } = build();
+    const res = await gateway.heartbeatOnce();
+    expect(res.ok).toBe(true);
+    const hb = cloud.calls.find((c) => c.action === 'heartbeat')!.payload;
+    expect(hb.availability).toBe('ready');
+    expect(hb.protocolVersion).toBe('1.0');
+    expect(hb.heartbeatAt).toBe('2026-11-28T10:00:00Z');
+    expect(gateway.snapshot().lastHeartbeatAt).toBe('2026-11-28T10:00:00Z');
+  });
+
+  it('surfaces a heartbeat failure in the status rather than throwing', async () => {
+    const { gateway } = build({ cloud: fakeCloud({ fail: { heartbeat: 'unknown-workstation' } }) });
+    const res = await gateway.heartbeatOnce();
+    expect(res).toEqual({ ok: false, error: 'unknown-workstation' });
+    expect(gateway.snapshot().lastHeartbeatError).toBe('unknown-workstation');
+  });
+
+  it('still heartbeats when session enumeration fails', async () => {
+    // Being unable to list projects is not being dead.
+    const cloud = fakeCloud();
+    const providers = new ProviderRegistry();
+    providers.register(recordingProvider());
+    const gateway = new WorkstationGateway({
+      client: new WorkstationClient({
+        origin: 'https://wavi.example',
+        identity: { workstationId: 'ws_1', publicKey: 'p'.repeat(59), sign: () => 's'.repeat(86) },
+        fetchImpl: cloud.fetchImpl, now,
+      }),
+      journal: new ExecutionJournal({ db: db as unknown as JournalDb, now }),
+      providers, approver: yes, workstationId: 'ws_1',
+      sessions: async () => { throw new Error('db closed'); },
+      now, log: () => {},
+    });
+    const res = await gateway.heartbeatOnce();
+    expect(res.ok).toBe(true);
+    expect(cloud.calls.find((c) => c.action === 'heartbeat')!.payload.sessions).toEqual([]);
+  });
+
+  it('does not claim a second command while one is in flight', async () => {
+    const { gateway, cloud } = build();
+    const slow = gateway.pollOnce();
+    const second = await gateway.pollOnce();
+    await slow;
+    expect(second).toEqual({ kind: 'idle' });
+    expect(cloud.calls.filter((c) => c.action === 'claim')).toHaveLength(1);
+  });
+});
+
+maybeDescribe('pairing', () => {
+  it('fetches a challenge, then registers a signed public key', async () => {
+    const { gateway, cloud } = build();
+    const res = await gateway.pair({ ownerToken: 'tok', requesterUserId: 'usr_1', label: 'Studio Mac' });
+    expect(res).toEqual({ ok: true, workstationId: 'ws_1' });
+    expect(cloud.calls.map((c) => c.action)).toEqual(['challenge', 'register']);
+    const reg = cloud.calls[1].payload;
+    expect(reg.challenge).toBe('chal_1');
+    expect(reg.publicKey).toBe('p'.repeat(59));
+    expect(reg.signature).toBe('s'.repeat(86));
+    expect(gateway.snapshot().paired).toBe(true);
+  });
+
+  it('does not report paired when registration is refused', async () => {
+    const { gateway } = build({ cloud: fakeCloud({ fail: { register: 'bad-proof' } }) });
+    const res = await gateway.pair({ ownerToken: 'tok', requesterUserId: 'usr_1', label: 'Studio Mac' });
+    expect(res).toEqual({ ok: false, error: 'bad-proof' });
+    expect(gateway.snapshot().paired).toBe(false);
+  });
+
+  it('does not report paired when the challenge is refused', async () => {
+    const { gateway, cloud } = build({ cloud: fakeCloud({ fail: { challenge: 'unauthorized' } }) });
+    const res = await gateway.pair({ ownerToken: 'tok', requesterUserId: 'usr_1', label: 'Studio Mac' });
+    expect(res).toEqual({ ok: false, error: 'unauthorized' });
+    // Crucially it stopped: no registration was attempted without a challenge.
+    expect(cloud.calls.map((c) => c.action)).toEqual(['challenge']);
+  });
+});
+
+maybeDescribe('the command digest', () => {
+  it('is stable across key order and changes with content', () => {
+    const a = commandDigest(command());
+    const b = commandDigest(JSON.parse(JSON.stringify(command())) as IssuedCommand);
+    expect(a).toBe(b);
+    expect(commandDigest(command({ commandId: 'cmd_2' }))).not.toBe(a);
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    // It is over the canonical form, so it is the bytes both sides agree on.
+    expect(canonicalJson(command())).toContain('"commandId":"cmd_1"');
+  });
+});

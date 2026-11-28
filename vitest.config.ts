@@ -22,6 +22,8 @@ export default defineConfig({
       'electron/gateway/contract.test.ts',
       'electron/gateway/workstationClient.test.ts',
       'electron/gateway/journal.test.ts',
+      'electron/gateway/orchestrator.test.ts',
+      'electron/gateway/runtime.test.ts',
       'electron/db.maintenance.test.ts',
       'electron/fs.benchmark.test.ts',
       'electron/association.test.ts',

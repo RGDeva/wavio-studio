@@ -1,0 +1,126 @@
+/**
+ * The configuration and credential rules, which are the parts of the runtime
+ * that fail silently when they are wrong.
+ *
+ * A bad origin still signs, still posts, and returns `bad-proof` as though the
+ * key were at fault. A stale token pairs cleanly right up to the server's
+ * refusal. Neither shows up as an exception, so both are asserted here against
+ * the same rules the cloud's own handler applies.
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  workstationOrigin, requesterUserIdFromToken, tokenFreshEnoughToPair,
+  PAIRING_TOKEN_MAX_AGE_MS, HEARTBEAT_INTERVAL_MS,
+} from './runtime';
+
+/** A token shaped like Privy's, with the claims the rules actually read. */
+function token(claims: Record<string, unknown>): string {
+  const part = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  return `${part({ alg: 'ES256' })}.${part(claims)}.${'sig'}`;
+}
+
+const NOW = new Date('2026-11-28T12:00:00Z');
+const secs = (d: Date) => Math.floor(d.getTime() / 1000);
+
+describe('the workstation origin is validated as the server validates it', () => {
+  it('accepts a bare https Preview origin', () => {
+    expect(workstationOrigin({ WAVI_WORKSTATION_ORIGIN: 'https://wavi-preview.vercel.app' }))
+      .toEqual({ ok: true, origin: 'https://wavi-preview.vercel.app' });
+  });
+
+  it('reports "not configured" distinctly from "misconfigured"', () => {
+    // These need different responses from the operator; a single null taught
+    // nobody anything.
+    const missing = workstationOrigin({});
+    expect(missing.ok).toBe(false);
+    expect((missing as any).reason).toMatch(/not configured/);
+
+    const wrong = workstationOrigin({ WAVI_WORKSTATION_ORIGIN: 'https://api.wavi.stream' });
+    expect(wrong.ok).toBe(false);
+    expect((wrong as any).reason).toMatch(/Preview deployment/);
+  });
+
+  it('refuses anything that would change the signed uri', () => {
+    // The uri is part of the signed message. A path, a query or a trailing
+    // component alters the bytes and every proof fails for a reason that looks
+    // like a key problem.
+    for (const bad of [
+      'https://x.vercel.app/api',
+      'https://x.vercel.app?a=1',
+      'http://x.vercel.app',
+      'wavi-preview.vercel.app',
+      'not a url',
+      '   ',
+    ]) {
+      expect(workstationOrigin({ WAVI_WORKSTATION_ORIGIN: bad }).ok, bad).toBe(false);
+    }
+  });
+
+  it('normalises a trailing slash rather than refusing it', () => {
+    // The server signs its own validated origin, which never carries one. So
+    // stripping it produces exactly the bytes the server will verify, where
+    // refusing the config would reject a setting that is merely untidy.
+    expect(workstationOrigin({ WAVI_WORKSTATION_ORIGIN: 'https://x.vercel.app/' }))
+      .toEqual({ ok: true, origin: 'https://x.vercel.app' });
+  });
+
+  it('reads the server\'s own variable name too', () => {
+    expect(workstationOrigin({ WAVI_WORKSTATION_API_ORIGIN: 'https://y.vercel.app' }))
+      .toEqual({ ok: true, origin: 'https://y.vercel.app' });
+  });
+});
+
+describe('requesterUserId comes from the token, and only shapes the message', () => {
+  it('reads the sub claim', () => {
+    expect(requesterUserIdFromToken(token({ sub: 'did:privy:abc123' }))).toBe('did:privy:abc123');
+  });
+
+  it('returns null rather than a guess for anything unreadable', () => {
+    for (const bad of [null, '', 'not-a-jwt', 'a.b', token({}), token({ sub: 42 }), token({ sub: '' })]) {
+      expect(requesterUserIdFromToken(bad as any), String(bad)).toBeNull();
+    }
+  });
+
+  it('survives a payload that is not JSON without throwing', () => {
+    expect(requesterUserIdFromToken('aaa.!!!not-base64-json!!!.ccc')).toBeNull();
+  });
+});
+
+describe('pairing requires a fresh sign-in', () => {
+  it('accepts a token issued moments ago', () => {
+    const t = token({ sub: 'did:privy:a', iat: secs(NOW) - 30, exp: secs(NOW) + 3600 });
+    expect(tokenFreshEnoughToPair(t, NOW)).toBe(true);
+  });
+
+  it('rejects a token older than the server\'s freshness window', () => {
+    // The server refuses `challenge` and `register` with
+    // `fresh-sign-in-required` when iat is more than five minutes old. A
+    // stored token works for every other call, so this is the one place the
+    // difference matters -- and the only reason a user can act on.
+    const stale = token({ sub: 'did:privy:a', iat: secs(NOW) - 6 * 60, exp: secs(NOW) + 3600 });
+    expect(tokenFreshEnoughToPair(stale, NOW)).toBe(false);
+    expect(PAIRING_TOKEN_MAX_AGE_MS).toBeLessThan(5 * 60 * 1000);
+  });
+
+  it('rejects an expired token even if it was issued recently', () => {
+    const expired = token({ sub: 'did:privy:a', iat: secs(NOW) - 10, exp: secs(NOW) - 1 });
+    expect(tokenFreshEnoughToPair(expired, NOW)).toBe(false);
+  });
+
+  it('rejects tokens with missing or non-integer claims', () => {
+    for (const bad of [
+      null, '', 'x.y',
+      token({ sub: 'did:privy:a' }),
+      token({ sub: 'did:privy:a', iat: 'soon', exp: secs(NOW) + 10 }),
+      token({ sub: 'did:privy:a', iat: secs(NOW), exp: 'later' }),
+    ]) {
+      expect(tokenFreshEnoughToPair(bad as any, NOW), String(bad)).toBe(false);
+    }
+  });
+});
+
+describe('cadence matches the binding', () => {
+  it('heartbeats roughly every twenty seconds, as the binding asks', () => {
+    expect(HEARTBEAT_INTERVAL_MS).toBe(20_000);
+  });
+});

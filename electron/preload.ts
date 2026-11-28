@@ -28,6 +28,17 @@ contextBridge.exposeInMainWorld('waviAPI', {
     clearToken: () => ipcRenderer.invoke('auth:clearToken'),
   },
 
+  // Workstation gateway. Status only -- no token, no account identifier and no
+  // device key ever crosses this bridge; the renderer learns whether pairing
+  // is possible, never who is signed in.
+  workstation: {
+    status: () => ipcRenderer.invoke('workstation:status'),
+    pair: () => ipcRenderer.invoke('workstation:pair'),
+    start: () => ipcRenderer.invoke('workstation:start'),
+    stop: () => ipcRenderer.invoke('workstation:stop'),
+    providers: () => ipcRenderer.invoke('workstation:providers'),
+  },
+
   // Folders
   folders: {
     getAll: () => ipcRenderer.invoke('folders:getAll'),
