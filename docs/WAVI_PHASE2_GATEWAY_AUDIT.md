@@ -195,9 +195,12 @@ duplicates it and the protocol was not changed.
   deployment access and the staging Supabase project. No credentials here.
   Local integration against the real service is not feasible for the same
   reason — the API depends on Supabase and Privy, not just an HTTP listener.
-- **Desktop sign-in.** Same blocker. The *mechanism* is exercised (protocol
-  registration logs on boot, token storage, lazy Keychain restore), an actual
-  Privy sign-in is not.
+- **Desktop sign-in.** Same blocker, and see the diagnosis below. I previously
+  wrote that the *mechanism* is exercised, citing "protocol registration logs
+  on boot". **That was wrong.** The log line in question is the deep-link URL
+  scheme (`authLog('protocol-registered', …)`), which has nothing to do with
+  the workstation command protocol. Token storage and lazy Keychain restore
+  are exercised; nothing about the workstation protocol was.
 - **Native Ableton control.** See below.
 
 ## Ableton — native control, verified 2026-11-28
@@ -292,3 +295,159 @@ and `WaviStudioBridge.swift` stays uncommitted and yours.
 
 Not compiled: that repo's CLAUDE.md forbids `xcodebuild` because it invalidates
 TCC permissions.
+
+
+---
+
+# Phase 2 continued — runtime wiring, staging, sign-in, FL Studio (2026-11-28)
+
+## 1. The gateway had no runtime at all
+
+Every part existed and none of it ran. The only importers of
+`electron/gateway/*` were other gateway modules; `main.ts` referenced none of
+them. So the client, contract, journal and providers were a complete,
+unit-tested engine with nothing turning it over.
+
+Now wired: `orchestrator.ts` (lifecycle), `runtime.ts` (config, credentials,
+timers), `install.ts` (Electron construction and IPC), one call in
+`main.ts`, five IPC channels, and a Settings panel.
+
+The two protocol rules are enforced in code and asserted by tests that check
+**order**, not just outcomes — HTTP calls and DAW calls land in one shared
+transcript, so a claim about sequence is a claim about what happened:
+
+```
+http:claim → approval:asked → http:approval → http:start
+           → daw:transport.play → daw:session.state.read → http:receipt
+```
+
+A bug this caught: `busy` was set *after* the claim round-trip, leaving a
+window where two overlapping polls both claimed a job.
+
+## 2. Three things the cloud's own code told me, which the prose did not
+
+Read from `RGDeva/wavio@333abf75` (`api/_lib/workstation-api.ts`), not guessed.
+Each would have failed invisibly.
+
+| Finding | Why it matters |
+|---|---|
+| The signed origin is a **Preview `.vercel.app` URL**, not the API base. The server requires HTTPS, no path, `=== WAVI_PUBLIC_URL`, `.vercel.app` | A wrong origin still signs and posts, then returns `bad-proof` as though the key were wrong |
+| **Pairing needs a sign-in under five minutes old** (`recentToken`: `iat > now - 300`) | A stored token works for every other call and can *never* pair. The UI must say "sign in again", not offer a button the server always refuses |
+| `requesterUserId` is the **Privy DID**, which the workstation must sign | It is the `sub` claim of the bearer token. Reading it locally is not trusting it — it only shapes the signed message, and a wrong value fails the signature |
+| `simulated: true` needs `WAVI_WORKSTATION_TEST_EXECUTOR=1` server-side | Otherwise `403 test-registration-disabled` |
+
+My client already matched the device-call binding exactly: UUID nonce per
+attempt, 45 s expiry against the 60 s ceiling, identical signed message shape.
+
+## 3. Staging is schema-ready; nothing has paired
+
+Read-only inspection of `wavi-staging` (`qjhzrxgiomctzxdzywhu`,
+ACTIVE_HEALTHY):
+
+- `workstation_devices`, `workstation_challenges`, `workstation_proofs`,
+  `workstation_jobs`, `workstation_audit` — all present, RLS enabled, **0 rows**.
+- `workstation_dispatch(action text, actor text, device uuid, body jsonb)`
+  exists and matches the cloud's RPC call exactly. `device uuid` confirms the
+  workstationId must be a UUID, which the device identity generates.
+- `desktop_tokens` present, 0 rows.
+
+**Remaining blockers are deployment facts, not code:** the Preview origin to
+point `WAVI_WORKSTATION_ORIGIN` at, and a fresh Privy sign-in.
+
+### Security advisory, surfaced not acted on
+
+`wavi-staging` reports **7 tables with RLS disabled**: `deal_activities`,
+`drive_sync`, `project_events`, `project_links`, `project_members`,
+`project_version_files`, `split_signatures`. Anyone with the anon key can read
+or modify every row. Not auto-remediated: enabling RLS without policies would
+block all access, so the policy design is a decision, not a fix to apply.
+
+## 4. Desktop sign-in — diagnosed
+
+Symptom, from the **installed** v1.1.0 app's log (not a dev build; mine never
+launched — see §5):
+
+```
+[auth] Token exchange HTTP 500
+```
+
+`exchangePrivyJwt()` POSTs `${API_BASE}/desktop/index` with
+`X-Desktop-Action: create-desktop-token`. In the cloud handler that path
+returns 500 only when the `desktop_tokens` insert fails, or from the outer
+catch on any thrown error.
+
+**The production Supabase project `wavi` (`bbjfaqzbbjrlhpzdxnlm`) is
+INACTIVE — paused.** Every `supabaseAdmin` call against it fails, which
+produces exactly this symptom.
+
+I did not query that project: a request to a paused project risks restoring it,
+and restoring production is the owner's decision, not mine. The status from the
+project listing is the evidence.
+
+## 5. The dev build could not be launched, and why
+
+Not a defect in the wiring — `tsc` is clean and the suite passes — but the
+live boot check I wanted is unavailable:
+
+```
+$ spctl -a -vvv node_modules/electron/dist/Electron.app
+node_modules/electron/dist/Electron.app: notarization indicates this code has been revoked
+```
+
+The dev Electron binary is ad-hoc/linker-signed and Gatekeeper refuses it;
+`electron --version` hangs indefinitely. I did not touch Gatekeeper or
+quarantine attributes.
+
+Two smaller things found on the way:
+- The first `electron/install.js` run exited 0 having extracted only 10 MB —
+  `Electron.app` was an empty directory. Removing `dist` first and re-running
+  produced a correct 249 MB install. An installer that reports success while
+  leaving an unusable tree is worth knowing about.
+- `/Applications/Wavi Studio.app` is running and holds the **single-instance
+  lock**, so even a working binary exits silently before its first log line.
+  `--user-data-dir` sidesteps it without quitting the user's app.
+
+So the gateway is verified by typecheck and 1765 tests, **not** by a live boot.
+Stated plainly because the difference matters.
+
+## 6. FL Studio — evaluated, with one contract blocker
+
+`karl-andres/fl-studio-mcp` (MIT, Python, active 2026-11-27, 311 stars).
+FL Studio 2024 is installed and `~/Documents/Image-Line/FL Studio/Settings/Hardware`
+exists, so native testing is possible — after GUI steps.
+
+**The IPC is not a socket.** It is a file plus a MIDI trigger:
+
+1. write `mcp_command.json`
+2. send MIDI Note On, note 127
+3. the script executes and writes `mcp_response.json`
+
+That needs a virtual MIDI port (IAC Driver on macOS) and FL configured to
+receive it — more setup than Ableton's TCP socket, and the shared command file
+has no request ids, so concurrent commands would race. The gateway already
+serialises to one command at a time, which is exactly what this requires.
+
+Verb mapping against the contract:
+
+| Contract verb | FL action | Status |
+|---|---|---|
+| `session.read` / `session.state.read` | `transport.getStatus` (+ `mixer.getCurrentTempo`) | **maps** |
+| `transport.play` | `transport.start` | **maps** |
+| `transport.stop` | `transport.stop` | **maps** |
+| `track.volume.set` | `mixer.setTrackVolume` | **maps with a conversion** — FL takes a normalised 0..1 value and has no dB setter, while the contract specifies absolute `gainDb`. The adapter must own and calibrate that conversion against `getTrackVolume(track, 1)` |
+| `transport.loop` | `transport.setLoopMode` | **DOES NOT MAP** |
+
+`transport.setLoopMode` selects **song vs pattern** mode. It is not loop
+on/off. The contract's `transport.loop {enabled: boolean}` has no FL
+equivalent, so FL cannot honour it as specified and reporting success would be
+a lie about what happened.
+
+**This needs Codex, not a unilateral reinterpretation.** Options: let a
+provider declare a verb unsupported (the gateway already refuses with
+`unsupported` and the registry reports per-provider verbs), or redefine the
+verb in a way both DAWs can honour honestly. I have not implemented the FL
+provider or installed anything into FL Studio's settings pending that.
+
+Also absent in FL: any equivalent of Ableton's `identity_required` /
+`stale_target` interlock, so an FL adapter must do its own read-verify-write
+rather than relying on the DAW to refuse a stale target.
