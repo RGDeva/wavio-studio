@@ -22,13 +22,32 @@ describe.skipIf(!live)('AbletonProvider against a running Live', () => {
     expect(state.ok).toBe(true);
     expect(typeof (state.data as any).tempo).toBe('number');
 
+    // Capture the RAW fader, not its dB reading. Live's default 0.85 displays
+    // as "0.0 dB" but is not exactly 0 dB, so restoring through the provider's
+    // dB-valued gainDb would leave the user's track a fraction off where it
+    // started. A test that touches a real project has to put it back exactly.
+    const transport = new SocketTransport();
+    const beforeMixer: any = await transport.send(
+      { type: 'get_mixer_state', params: { track_index: 0, track_type: 'track' } }, 5000);
+    const originalFader = beforeMixer?.result?.volume?.value;
+    expect(typeof originalFader).toBe('number');
+
     const down = await provider.execute('track.volume.set', { trackId: abletonTrackId(0), gainDb: -9 });
     expect(down.ok).toBe(true);
     expect((down.data as any).volume.db).toBeCloseTo(-9, 1);
 
-    const back = await provider.execute('track.volume.set', { trackId: abletonTrackId(0), gainDb: 0 });
-    expect(back.ok).toBe(true);
-    expect((back.data as any).volume.db).toBeCloseTo(0, 1);
+    const identity: any = await transport.send(
+      { type: 'get_mixer_state', params: { track_index: 0, track_type: 'track' } }, 5000);
+    const restored: any = await transport.send({
+      type: 'set_track_mixer',
+      params: {
+        track_index: 0,
+        track_type: 'track',
+        target_id: identity.result.target_id,
+        volume: originalFader,
+      },
+    }, 5000);
+    expect(restored.result.volume.value).toBe(originalFader);
   }, 30_000);
 
   it('refuses a trackId it did not issue, without touching Live', async () => {
