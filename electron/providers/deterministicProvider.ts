@@ -22,6 +22,9 @@ import type { LocalProvider, ProviderDescription, ProviderResult, GatewayVerb } 
 
 const VERBS: readonly GatewayVerb[] = ['audio.revision.render'];
 
+/** The cloud's first render transport limit. */
+export const MAX_REVISION_BYTES = 32 * 1024 * 1024;
+
 export interface DeterministicFs {
   existsSync(p: string): boolean;
   readFileSync(p: string): Buffer;
@@ -59,6 +62,9 @@ export function readWavHeader(buf: Buffer): {
     offset += 8 + size + (size % 2);
   }
   if (!channels || !sampleRate || !bitsPerSample || !dataBytes) return null;
+  // Mirrors the cloud's own bounds so a file it would reject never becomes a
+  // 'successful' local render.
+  if (channels > 32 || sampleRate < 8000 || sampleRate > 384000) return null;
   const bytesPerFrame = channels * (bitsPerSample / 8);
   if (bytesPerFrame <= 0) return null;
   return {
@@ -132,7 +138,16 @@ export class DeterministicTestProvider implements LocalProvider {
     this.opts.fs.mkdirSync(root, { recursive: true });
     this.opts.fs.writeFileSync(outPath, bytes);
 
+    // The cloud rejects anything it cannot verify, so refuse here rather
+    // than upload bytes that will bounce: bounded size, and a WAV whose
+    // header it will actually accept.
+    if (bytes.length > MAX_REVISION_BYTES) {
+      return { ok: false, error: `Revision exceeds the ${MAX_REVISION_BYTES} byte transport limit.` };
+    }
     const header = readWavHeader(bytes);
+    if (!header) {
+      return { ok: false, error: 'Source is not a readable RIFF PCM or float WAV.' };
+    }
     return {
       ok: true,
       data: {
@@ -150,9 +165,9 @@ export class DeterministicTestProvider implements LocalProvider {
         byteLength: bytes.length,
         // Real values read from the header when it is a WAV; null rather
         // than a plausible guess when it is not.
-        sampleRateHz: header?.sampleRateHz ?? null,
-        channels: header?.channels ?? null,
-        durationMs: header?.durationMs ?? null,
+        sampleRateHz: header.sampleRateHz,
+        channels: header.channels,
+        durationMs: header.durationMs,
         renderedAt: (this.opts.now?.() ?? new Date()).toISOString(),
       },
     };

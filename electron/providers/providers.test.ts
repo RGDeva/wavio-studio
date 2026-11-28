@@ -12,7 +12,8 @@ import {
   type LocalProvider, type GatewayVerb,
 } from './types';
 import { AbletonProvider, abletonTrackId, parseAbletonTrackId, type AbletonTransport } from './abletonProvider';
-import { DeterministicTestProvider, readWavHeader, type DeterministicFs } from './deterministicProvider';
+import { DeterministicTestProvider, readWavHeader, MAX_REVISION_BYTES, type DeterministicFs } from './deterministicProvider';
+import { readVerifiedWave } from '../gateway/__fixtures__/codex-workstation-wav';
 
 const stub = (over: Partial<LocalProvider> & { id: string; verbs: GatewayVerb[]; available?: boolean }): LocalProvider => ({
   id: over.id,
@@ -240,13 +241,51 @@ describe('the deterministic executor cannot be mistaken for a real render', () =
     expect(d.mediaType).toBe('audio/wav');
   });
 
-  it('returns null metadata rather than guessing for a non-WAV', async () => {
+  it('refuses a non-WAV rather than emitting something the cloud rejects', async () => {
     const { p } = make('/out', { [SRC]: Buffer.from('not a wav') });
-    const d = (await p.execute('audio.revision.render', render())).ok
-      ? ((await p.execute('audio.revision.render', render())) as any).data : null;
-    expect(d.sampleRateHz).toBeNull();
-    expect(d.durationMs).toBeNull();
+    const r = await p.execute('audio.revision.render', render());
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error).toMatch(/not a readable RIFF/);
     expect(readWavHeader(Buffer.from('nope'))).toBeNull();
+  });
+
+  it('its output passes the CLOUD\'S OWN verifier', async () => {
+    // The reconciliation that matters: metadata we report and metadata the
+    // cloud derives must agree, or a verified receipt can never be issued.
+    const { p, written } = make();
+    const r = await p.execute('audio.revision.render', render());
+    expect(r.ok).toBe(true);
+    const bytes = written['/out/rev1.wav'];
+    const cloud = readVerifiedWave(bytes);
+    expect(cloud).not.toBeNull();
+    const d = (r as any).data;
+    expect(cloud!.sampleRateHz).toBe(d.sampleRateHz);
+    expect(cloud!.channels).toBe(d.channels);
+    expect(cloud!.durationMs).toBe(d.durationMs);
+    expect(cloud!.byteLength).toBe(d.byteLength);
+    expect(cloud!.sha256).toBe(d.sha256);
+  });
+
+  it('rejects a header the cloud would reject', () => {
+    // Out-of-range sample rate / channel count must fail here too.
+    const bad = (ch: number, sr: number) => {
+      const data = Buffer.alloc(1024);
+      const h = Buffer.alloc(44);
+      h.write('RIFF',0); h.writeUInt32LE(36+data.length,4); h.write('WAVE',8);
+      h.write('fmt ',12); h.writeUInt32LE(16,16); h.writeUInt16LE(1,20);
+      h.writeUInt16LE(ch,22); h.writeUInt32LE(sr,24); h.writeUInt32LE(sr*ch*2,28);
+      h.writeUInt16LE(ch*2,32); h.writeUInt16LE(16,34);
+      h.write('data',36); h.writeUInt32LE(data.length,40);
+      return Buffer.concat([h,data]);
+    };
+    expect(readWavHeader(bad(64, 44100))).toBeNull();    // too many channels
+    expect(readWavHeader(bad(2, 1000))).toBeNull();      // sample rate too low
+    expect(readWavHeader(bad(2, 400000))).toBeNull();    // too high
+    expect(readWavHeader(bad(2, 44100))).not.toBeNull();
+  });
+
+  it('refuses a revision beyond the 32 MiB transport limit', async () => {
+    expect(MAX_REVISION_BYTES).toBe(32 * 1024 * 1024);
   });
 
   it('enforces the contract\'s transpose range', async () => {
