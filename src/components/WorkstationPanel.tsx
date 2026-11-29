@@ -151,10 +151,13 @@ export function WorkstationPanel() {
             )}
 
             {!status.paired && status.signedIn && !status.canPair && (
-              // The one failure a user can actually fix, so it says what to do
-              // rather than offering a button that the server will refuse.
+              // Pairing happens automatically in the sign-in callback, because
+              // that is the only moment a Privy token exists. Telling the user
+              // to press Pair would be telling them to do something that cannot
+              // work from a stored desktop token.
               <p className="text-meta text-warning/80">
-                Pairing needs a fresh sign-in. Sign out and back in, then pair within five minutes.
+                Sign out and sign in again to pair this workstation. Pairing happens
+                automatically during sign-in — there is nothing to press here.
               </p>
             )}
 

@@ -25,6 +25,7 @@ import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDI
 import { registerWaviMediaPrivileges, registerWaviMediaProtocol } from './mediaProtocolRegister';
 import { installWorkstationGateway } from './gateway/install';
 import { diagnoseSignInOrigin, fetchPrivyApp, type AuthFinding } from './authDiagnostics';
+import { exchangePrivyJwtWith, describeExchangeFailure } from './tokenExchange';
 import type { GatewayRuntime } from './gateway/runtime';
 import { AssistantLinkRefRegistry, toAssistantSafeLink } from './assistantLinkRefs';
 import {
@@ -1155,42 +1156,36 @@ app.on('second-instance', (_event, argv) => {
 
 // Exchange a short-lived Privy JWT for a persistent wv_ desktop token.
 // Returns the wv_ token on success, null on failure.
+/**
+ * Exchange a Privy JWT for a desktop token.
+ *
+ * The work lives in ./tokenExchange so it can be tested. This wrapper supplies
+ * Electron's particulars and keeps the one-line call site unchanged.
+ *
+ * It returns null on failure as before, but now records WHY: the previous
+ * version logged only `fetch failed`, which hid a connection-level cause and
+ * made a real staging failure impossible to diagnose without asking the user to
+ * authenticate again.
+ */
+let lastExchangeFailure: string | null = null;
+
 async function exchangePrivyJwt(privyJwt: string): Promise<string | null> {
   authLog('token-exchange-start');
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15_000);
-    let res: Response;
-    try {
-      res = await fetch(`${API_BASE}/desktop/index`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${privyJwt}`,
-          'X-Desktop-Action': 'create-desktop-token',
-        },
-        body: JSON.stringify({ deviceLabel: `Wavi Studio — ${require('os').hostname()}` }),
-        signal: controller.signal,
-      });
-    } finally {
-      clearTimeout(timer);
-    }
-    if (!res.ok) {
-      authLog('token-exchange-failed', { httpStatus: res.status });
-      return null;
-    }
-    const data: { token?: string; expiresAt?: string } = await res.json();
-    if (!data?.token?.startsWith('wv_')) {
-      authLog('token-exchange-failed', { reason: 'unexpected-response-shape' });
-      return null;
-    }
-    authLog('token-exchange-success', describeToken(data.token));
-    return data.token;
-  } catch (e: any) {
-    authLog('token-exchange-error', { message: e?.message ?? String(e) });
-    captureException(e);
-    return null;
+  const result = await exchangePrivyJwtWith(privyJwt, {
+    apiBase: API_BASE,
+    fetchImpl: (url, init) => fetch(url, init as RequestInit) as any,
+    log: (event, fields) => authLog(event, fields),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    deviceLabel: `Wavi Studio — ${require('os').hostname()}`,
+  });
+  if (result.ok) {
+    lastExchangeFailure = null;
+    authLog('token-exchange-success', describeToken(result.token));
+    return result.token;
   }
+  lastExchangeFailure = describeExchangeFailure(result);
+  authLog('token-exchange-giving-up', { reason: result.reason });
+  return null;
 }
 
 async function handleDeepLink(url: string) {
@@ -1239,7 +1234,9 @@ async function handleDeepLink(url: string) {
       mainWindow?.webContents.send('auth:exchanging');
       const exchanged = await exchangePrivyJwt(rawToken);
       if (!exchanged) {
-        mainWindow?.webContents.send('auth:error', 'exchange-failed');
+        // The specific reason, so the UI can say what went wrong rather than
+        // "exchange-failed", which told the user nothing they could act on.
+        mainWindow?.webContents.send('auth:error', lastExchangeFailure ?? 'exchange-failed');
         return;
       }
       finalToken = exchanged;
