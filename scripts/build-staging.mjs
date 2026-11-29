@@ -25,8 +25,29 @@ const originalDigest = createHash('sha256').update(original).digest('hex');
 let buildExitCode = 0;
 
 try {
+  /*
+   * Signing is opt-in through WAVI_SIGN_IDENTITY.
+   *
+   * The default stays unsigned so this script keeps working on a machine with
+   * no certificate. But an unsigned bundle is not merely unverified on macOS --
+   * Gatekeeper moves it to the Trash on first launch, which is the failure that
+   * made earlier staging builds look like application crashes. Passing a real
+   * Apple Development identity produces a bundle that launches on the
+   * developer's own machine, which is what a staging build is for.
+   *
+   * Nothing here weakens Gatekeeper or touches quarantine attributes; it
+   * supplies a genuine signature instead of none.
+   */
+  const identity = process.env.WAVI_SIGN_IDENTITY;
+  const signing = identity
+    ? `CSC_IDENTITY_AUTO_DISCOVERY=true CSC_NAME="${identity}"`
+    : 'CSC_IDENTITY_AUTO_DISCOVERY=false';
+  if (!identity) {
+    console.warn('[build-staging] UNSIGNED build: macOS will refuse to launch it. '
+      + 'Set WAVI_SIGN_IDENTITY to an Apple Development identity to produce a launchable app.');
+  }
   execSync(
-    'npm run build && CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir --arm64 -c electron-builder.staging.json',
+    `npm run build && ${signing} npx electron-builder --mac dir --arm64 -c electron-builder.staging.json`,
     { stdio: 'inherit', cwd: ROOT },
   );
 } catch (err) {

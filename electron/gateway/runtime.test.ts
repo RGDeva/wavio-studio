@@ -10,8 +10,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   workstationOrigin, requesterUserIdFromToken, tokenFreshEnoughToPair,
-  PAIRING_TOKEN_MAX_AGE_MS, HEARTBEAT_INTERVAL_MS,
+  PAIRING_TOKEN_MAX_AGE_MS, HEARTBEAT_INTERVAL_MS, GatewayRuntime,
 } from './runtime';
+import { ProviderRegistry } from '../providers/types';
 
 /** A token shaped like Privy's, with the claims the rules actually read. */
 function token(claims: Record<string, unknown>): string {
@@ -159,5 +160,96 @@ describe('the gateway honours the same feature flag as the cloud', () => {
   it('accepts the real staging origin Codex documents', () => {
     expect(workstationOrigin({ WAVI_WORKSTATION_API_ORIGIN: ORIGIN }))
       .toEqual({ ok: true, origin: ORIGIN });
+  });
+});
+
+describe('pairing uses the sign-in token, never the stored one', () => {
+  const ORIGIN = 'https://wavi-staging-rgdevas-projects.vercel.app';
+  const NOW = new Date('2026-11-28T12:00:00Z');
+  const secs = (d: Date) => Math.floor(d.getTime() / 1000);
+  const jwt = (claims: Record<string, unknown>) => {
+    const part = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+    return `${part({ alg: 'ES256' })}.${part(claims)}.sig`;
+  };
+
+  function runtime(opts: { calls?: string[] } = {}) {
+    const mem = new Map<string, string>();
+    const calls = opts.calls ?? [];
+    return new GatewayRuntime({
+      env: { WAVI_WORKSTATION_ORIGIN: ORIGIN, WAVI_WORKSTATION_ENABLED: '1' },
+      store: {
+        get: (k) => mem.get(k) ?? null,
+        set: (k, v) => void mem.set(k, v),
+        protect: (s) => s,
+        unprotect: (s) => s,
+      },
+      db: { exec: () => undefined, prepare: () => ({ get: () => undefined, all: () => [], run: () => undefined }) } as any,
+      providers: new ProviderRegistry(),
+      getAuthToken: () => null,
+      askApproval: async () => false,
+      sessions: async () => [],
+      log: () => {},
+      fetchImpl: async (_u, init) => {
+        const body = JSON.parse(init.body);
+        calls.push(body.action);
+        if (body.action === 'challenge') {
+          return { status: 200, json: async () => ({ challenge: 'c', expiresAt: 'x' }) };
+        }
+        return { status: 200, json: async () => ({ workstationId: 'ws' }) };
+      },
+      label: 'Wavi Studio',
+      now: () => NOW,
+    });
+  }
+
+  it('refuses a stored wv_ desktop token and says which token is needed', async () => {
+    // This is the whole reason pairWithOwnerToken exists. A wv_ token is not a
+    // JWT, has no sub claim, and the cloud's verifyPrivyToken would reject it.
+    // The message has to point at the sign-in token, not just say "failed".
+    const calls: string[] = [];
+    const res = await runtime({ calls }).pairWithOwnerToken('wv_' + 'a'.repeat(64));
+    expect(res.ok).toBe(false);
+    expect((res as any).error).toMatch(/sign-in token, not the stored desktop token/);
+    // Nothing was sent: a doomed pairing must not burn a challenge.
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses a Privy JWT that is already too old to pair', async () => {
+    const calls: string[] = [];
+    const stale = jwt({ sub: 'did:privy:a', iat: secs(NOW) - 6 * 60, exp: secs(NOW) + 3600 });
+    const res = await runtime({ calls }).pairWithOwnerToken(stale);
+    expect(res.ok).toBe(false);
+    expect((res as any).error).toMatch(/less than five minutes old/);
+    expect(calls).toEqual([]);
+  });
+
+  it('pairs with a fresh Privy JWT, challenge then register', async () => {
+    const calls: string[] = [];
+    const fresh = jwt({ sub: 'did:privy:a', iat: secs(NOW) - 20, exp: secs(NOW) + 3600 });
+    const r = runtime({ calls });
+    const res = await r.pairWithOwnerToken(fresh);
+    expect(res.ok).toBe(true);
+    expect(calls).toEqual(['challenge', 'register']);
+    expect(r.status().paired).toBe(true);
+  });
+
+  it('reports not-configured rather than attempting a pairing', async () => {
+    const mem = new Map<string, string>();
+    const r = new GatewayRuntime({
+      env: {},
+      store: { get: (k) => mem.get(k) ?? null, set: (k, v) => void mem.set(k, v), protect: (s) => s, unprotect: (s) => s },
+      db: { exec: () => undefined, prepare: () => ({ get: () => undefined, all: () => [], run: () => undefined }) } as any,
+      providers: new ProviderRegistry(),
+      getAuthToken: () => null,
+      askApproval: async () => false,
+      sessions: async () => [],
+      log: () => {},
+      fetchImpl: async () => { throw new Error('must not be called'); },
+      label: 'Wavi Studio',
+      now: () => NOW,
+    });
+    const res = await r.pairWithOwnerToken(jwt({ sub: 'did:privy:a', iat: secs(NOW), exp: secs(NOW) + 60 }));
+    expect(res.ok).toBe(false);
+    expect((res as any).error).toMatch(/not configured/);
   });
 });

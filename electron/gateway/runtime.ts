@@ -259,6 +259,41 @@ export class GatewayRuntime {
     return res;
   }
 
+  /**
+   * Pair using an owner token handed in by the caller, rather than the stored one.
+   *
+   * This exists because the desktop CANNOT pair from its stored credential, and
+   * that is not a bug to work around but the shape of the system:
+   *
+   *   - The cloud's owner actions call `verifyPrivyToken`, so they need a Privy
+   *     JWT.
+   *   - Studio stores a `wv_` desktop token instead, and deliberately never
+   *     persists the raw JWT.
+   *   - `challenge` and `register` additionally demand a token issued in the
+   *     last five minutes.
+   *
+   * So the only moment a pairing can succeed is during the sign-in callback,
+   * while the raw JWT is briefly in memory. The token is used once and never
+   * stored, logged or returned.
+   */
+  async pairWithOwnerToken(ownerToken: string): Promise<{ ok: true; workstationId: string } | { ok: false; error: string }> {
+    if (!this.gateway || !this.origin.ok) {
+      return { ok: false, error: this.origin.ok ? 'Gateway is not initialised.' : this.origin.reason };
+    }
+    const requesterUserId = requesterUserIdFromToken(ownerToken);
+    if (!requesterUserId) {
+      // A wv_ desktop token lands here: it is not a JWT and has no sub claim.
+      return { ok: false, error: 'Pairing needs the sign-in token, not the stored desktop token.' };
+    }
+    if (!tokenFreshEnoughToPair(ownerToken, this.now())) {
+      return { ok: false, error: 'Pairing needs a sign-in less than five minutes old.' };
+    }
+    const label = this.opts.label.trim().slice(0, 80) || 'Wavi Studio';
+    const res = await this.gateway.pair({ ownerToken, requesterUserId, label });
+    if (res.ok) this.opts.store.set(PAIRED_SLOT, 'true');
+    return res;
+  }
+
   /** Begin heartbeating and polling. Idempotent. */
   start(): void {
     if (!this.gateway || this.heartbeatTimer) return;

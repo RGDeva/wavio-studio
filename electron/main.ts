@@ -24,6 +24,7 @@ import { safeRelativePath, classifyFileRole, findPreviewCandidate, ManifestEntry
 import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
 import { registerWaviMediaPrivileges, registerWaviMediaProtocol } from './mediaProtocolRegister';
 import { installWorkstationGateway } from './gateway/install';
+import type { GatewayRuntime } from './gateway/runtime';
 import { AssistantLinkRefRegistry, toAssistantSafeLink } from './assistantLinkRefs';
 import {
   listProjectLinksAll, createProjectLinkFlow, revokeProjectLinkFlow, planReconciliation,
@@ -193,6 +194,12 @@ process.on('unhandledRejection', (reason: any) => {
   mainLog(`unhandledRejection: ${reason?.stack ?? reason?.message ?? reason}`);
   captureException(reason);
 });
+
+// The workstation gateway, reachable from the deep-link handler below. It is
+// the only place a pairing can happen: the cloud needs a Privy JWT issued in
+// the last five minutes, and that token exists only while the sign-in callback
+// is being handled.
+let workstationGateway: GatewayRuntime | null = null;
 
 // These will be initialized inside app.whenReady()
 let store: Store;
@@ -924,6 +931,7 @@ app.whenReady().then(async () => {
       log: (event, detail) => mainLog(`[workstation] ${event}${detail ? ' ' + JSON.stringify(detail) : ''}`),
       label: 'Wavi Studio',
     });
+    workstationGateway = gateway;
     const status = gateway.status();
     mainLog(`[workstation] configured=${status.configured} paired=${status.paired}${status.reason ? ' reason=' + status.reason : ''}`);
     if (status.configured && status.paired) gateway.start();
@@ -1205,6 +1213,31 @@ async function handleDeepLink(url: string) {
         return;
       }
       finalToken = exchanged;
+    }
+
+    /*
+     * Pair the workstation while the Privy JWT is still in hand.
+     *
+     * Sign-in is the user's goal, so this runs after the exchange and never
+     * blocks it: a pairing failure is logged and the sign-in still completes.
+     * The raw JWT is passed by value, used once, and never stored or logged.
+     */
+    if (!rawToken.startsWith('wv_') && workstationGateway) {
+      const before = workstationGateway.status();
+      if (before.configured && !before.paired) {
+        try {
+          const paired = await workstationGateway.pairWithOwnerToken(rawToken);
+          if (paired.ok) {
+            mainLog(`[workstation] paired during sign-in: ${paired.workstationId}`);
+            workstationGateway.start();
+          } else {
+            // Never the token, only why it was refused.
+            mainLog(`[workstation] pairing declined: ${paired.error}`);
+          }
+        } catch (e: any) {
+          mainLog(`[workstation] pairing threw: ${e?.message ?? 'unknown'}`);
+        }
+      }
     }
 
     // Store encrypted — never log the token value

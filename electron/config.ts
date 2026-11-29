@@ -17,7 +17,10 @@ const PRODUCTION_WEB = 'https://wavi.stream';
 // NOT inherit terminal env vars — without this baked default, a QA build
 // cold-launched by the OS would silently fall back to hitting PRODUCTION,
 // not the preview deployment it's meant to test against.
-function getQaDefaults(): { apiBase?: string; publicUrl?: string } {
+function getQaDefaults(): {
+  apiBase?: string; publicUrl?: string;
+  workstationOrigin?: string; workstationEnabled?: string;
+} {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const pkg = require('../package.json');
@@ -45,6 +48,21 @@ function resolveApiBase(): string {
 }
 
 export const API_BASE = resolveApiBase();
+
+/**
+ * The workstation gateway's baked staging defaults.
+ *
+ * Same reason the API base has them: a macOS Launch-Services cold launch --
+ * double-clicking the app, or the OS routing a `wavi-qa://` callback to a
+ * process it starts itself -- inherits no terminal environment. Without a
+ * baked default a packaged staging build would find no origin, report the
+ * gateway as "not configured" and look broken rather than unconfigured.
+ *
+ * An explicit environment variable still wins, so a developer can point a
+ * build at a different Preview without rebuilding it.
+ */
+export const WORKSTATION_ORIGIN_DEFAULT: string | undefined = getQaDefaults().workstationOrigin;
+export const WORKSTATION_ENABLED_DEFAULT: string | undefined = getQaDefaults().workstationEnabled;
 
 export const IS_DEV_API = API_BASE !== PRODUCTION_API;
 

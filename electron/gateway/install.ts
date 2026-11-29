@@ -28,6 +28,7 @@ import type { WorkstationStatus, Verb } from './protocolTypes';
 import { ProviderRegistry, type GatewayVerb } from '../providers/types';
 import { AbletonProvider, SocketTransport } from '../providers/abletonProvider';
 import type { HttpFetch } from './workstationClient';
+import { WORKSTATION_ORIGIN_DEFAULT, WORKSTATION_ENABLED_DEFAULT } from '../config';
 
 export interface InstallOptions {
   db: JournalDb & { prepare(sql: string): any };
@@ -143,8 +144,22 @@ export function installWorkstationGateway(opts: InstallOptions): GatewayRuntime 
     return { status: res.status, json: () => res.json() };
   };
 
+  /*
+   * An explicit environment variable wins; the baked staging default is the
+   * fallback. A cold launch by Launch Services inherits no terminal
+   * environment, so without the fallback a packaged staging build would report
+   * the gateway "not configured" and look broken rather than unconfigured.
+   */
+  const baseEnv = opts.env ?? (process.env as Record<string, string | undefined>);
+  const env: Record<string, string | undefined> = {
+    ...baseEnv,
+    WAVI_WORKSTATION_ORIGIN: baseEnv.WAVI_WORKSTATION_ORIGIN
+      ?? baseEnv.WAVI_WORKSTATION_API_ORIGIN ?? WORKSTATION_ORIGIN_DEFAULT,
+    WAVI_WORKSTATION_ENABLED: baseEnv.WAVI_WORKSTATION_ENABLED ?? WORKSTATION_ENABLED_DEFAULT,
+  };
+
   const runtime = new GatewayRuntime({
-    env: opts.env ?? process.env,
+    env,
     store,
     db: opts.db,
     providers,

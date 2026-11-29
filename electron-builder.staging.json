@@ -4,8 +4,10 @@
   "copyright": "Copyright © 2026 Wavi",
   "extraMetadata": {
     "waviQaDefaults": {
-      "apiBase": "https://wavi-staging-kvbq16xd5-rgdevas-projects.vercel.app/api",
-      "publicUrl": "https://wavi-staging-kvbq16xd5-rgdevas-projects.vercel.app"
+      "apiBase": "https://wavi-staging-rgdevas-projects.vercel.app/api",
+      "publicUrl": "https://wavi-staging-rgdevas-projects.vercel.app",
+      "workstationOrigin": "https://wavi-staging-rgdevas-projects.vercel.app",
+      "workstationEnabled": "1"
     }
   },
   "directories": {
