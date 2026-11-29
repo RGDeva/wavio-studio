@@ -63,6 +63,26 @@ export function normaliseOrigin(origin: string): string {
   return origin.trim().replace(/\/+$/, '');
 }
 
+/** Anything carrying a lease; only three of its fields may be sent. */
+export type LeaseRef = { commandId: string; leaseId: string; attempt: number; [k: string]: unknown };
+
+/**
+ * Exactly the three fields the binding allows on a lease-bearing call.
+ *
+ * The server validates these payloads with an EXACT field set, so passing the
+ * `Claim` straight through -- which also carries protocolVersion,
+ * workstationId, leaseExpiresAt and purpose -- is rejected as `bad-payload`.
+ * That cost a real end-to-end run: the command claimed, `start` was refused,
+ * and the gateway correctly performed no side effect while the job sat in
+ * "running" until its lease expired.
+ *
+ * Narrowing here rather than at each call site means a caller holding a richer
+ * object cannot reintroduce the bug.
+ */
+function leaseRef(lease: LeaseRef): { commandId: string; leaseId: string; attempt: number } {
+  return { commandId: lease.commandId, leaseId: lease.leaseId, attempt: lease.attempt };
+}
+
 export class WorkstationClient {
   private readonly origin: string;
   private readonly now: () => Date;
@@ -180,12 +200,12 @@ export class WorkstationClient {
     >('claim', {});
   }
 
-  renew(lease: { commandId: string; leaseId: string; attempt: number }) {
-    return this.device<{ leaseExpiresAt: string }>('renew', lease);
+  renew(lease: LeaseRef) {
+    return this.device<{ leaseExpiresAt: string }>('renew', leaseRef(lease));
   }
 
-  approval(lease: { commandId: string; leaseId: string; attempt: number }, approval: ApprovalDecision) {
-    return this.device<JobSnapshot>('approval', { ...lease, approval });
+  approval(lease: LeaseRef, approval: ApprovalDecision) {
+    return this.device<JobSnapshot>('approval', { ...leaseRef(lease), approval });
   }
 
   /**
@@ -195,13 +215,13 @@ export class WorkstationClient {
    * so the caller must not touch a DAW until this resolves. If the response is
    * lost the command is reconciled, never repeated.
    */
-  start(lease: { commandId: string; leaseId: string; attempt: number }) {
-    return this.device<JobSnapshot>('start', lease);
+  start(lease: LeaseRef) {
+    return this.device<JobSnapshot>('start', leaseRef(lease));
   }
 
-  allocateOutput(lease: { commandId: string; leaseId: string; attempt: number }) {
+  allocateOutput(lease: LeaseRef) {
     return this.device<{ outputId: string; revisionVersionId: string; uploadUrl: string }>(
-      'allocate-output', lease);
+      'allocate-output', leaseRef(lease));
   }
 
   receipt(receipt: ExecutionReceipt) {

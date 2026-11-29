@@ -972,6 +972,55 @@ app.whenReady().then(async () => {
     }
   })();
 
+  /*
+   * Measure, at boot, whether this process can reach the API host at all.
+   *
+   * Sign-in failed here with timeouts while curl, Node and Chrome all reached
+   * the same endpoint in about a second. Reproducing that previously cost a
+   * whole interactive sign-in, because the only code path that touched the API
+   * was the token exchange. This probe reproduces it in isolation: an
+   * unauthenticated POST that should answer 401 immediately, tried over both
+   * transports, with DNS resolved separately so a name-resolution failure is
+   * distinguishable from a connect failure.
+   *
+   * Unauthenticated and side-effect free -- it carries no token and the server
+   * rejects it before doing anything.
+   */
+  void (async () => {
+    const url = `${API_BASE}/desktop/index`;
+    const body = '{}';
+    const headers = { 'Content-Type': 'application/json', 'X-Desktop-Action': 'create-desktop-token' };
+    try {
+      const { hostname } = new URL(url);
+      const dns = require('dns') as typeof import('dns');
+      const t0 = Date.now();
+      try {
+        const addrs = await dns.promises.resolve4(hostname);
+        mainLog(`[net] dns ${hostname} -> ${addrs.join(', ')} in ${Date.now() - t0}ms`);
+      } catch (e: any) {
+        mainLog(`[net] dns ${hostname} FAILED ${e?.code ?? e?.message} in ${Date.now() - t0}ms`);
+      }
+
+      const t1 = Date.now();
+      try {
+        const r = await fetch(url, { method: 'POST', headers, body });
+        mainLog(`[net] default-transport -> ${r.status} in ${Date.now() - t1}ms`);
+      } catch (e: any) {
+        mainLog(`[net] default-transport FAILED ${e?.cause?.code ?? e?.message} in ${Date.now() - t1}ms`);
+      }
+
+      const t2 = Date.now();
+      try {
+        const r = await nodeHttpsPost(url, { method: 'POST', headers, body });
+        mainLog(`[net] node-transport -> ${r.status} in ${Date.now() - t2}ms`);
+      } catch (e: any) {
+        mainLog(`[net] node-transport FAILED ${e?.code ?? e?.message} in ${Date.now() - t2}ms`);
+      }
+    } catch (e: any) {
+      mainLog(`[net] probe failed to run: ${e?.message ?? 'unknown'}`);
+    }
+  })();
+
   // Notify renderer once the page finishes loading (DB is already initialized above)
   mainWindow?.webContents.once('did-finish-load', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1169,11 +1218,63 @@ app.on('second-instance', (_event, argv) => {
  */
 let lastExchangeFailure: string | null = null;
 
+/**
+ * A POST over Node's own HTTPS stack.
+ *
+ * Electron's main-process `fetch` goes through Chromium, which does its own
+ * DNS and will try HTTP/3. On this machine that path times out against the
+ * Vercel staging host while Node's reaches it in under a second, and a
+ * Cloudflare host succeeds through both -- so one stack failing is not a sign
+ * the other will. Having only one made a sign-in impossible to complete.
+ *
+ * Same TLS verification, via Node rather than Chromium. Nothing is relaxed:
+ * no custom CA, no disabled verification, no insecure flag.
+ */
+function nodeHttpsPost(
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
+): Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> {
+  return new Promise((resolve, reject) => {
+    const https = require('https') as typeof import('https');
+    const target = new URL(url);
+    const req = https.request(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port || 443,
+        path: target.pathname + target.search,
+        method: init.method,
+        headers: { ...init.headers, 'Content-Length': Buffer.byteLength(init.body) },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          const status = res.statusCode ?? 0;
+          resolve({
+            ok: status >= 200 && status < 300,
+            status,
+            json: async () => (text ? JSON.parse(text) : null),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (init.signal) {
+      init.signal.addEventListener('abort', () => req.destroy(
+        Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true });
+    }
+    req.end(init.body);
+  });
+}
+
 async function exchangePrivyJwt(privyJwt: string): Promise<string | null> {
   authLog('token-exchange-start');
   const result = await exchangePrivyJwtWith(privyJwt, {
     apiBase: API_BASE,
     fetchImpl: (url, init) => fetch(url, init as RequestInit) as any,
+    fallbackFetchImpl: nodeHttpsPost,
     log: (event, fields) => authLog(event, fields),
     sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
     deviceLabel: `Wavi Studio — ${require('os').hostname()}`,

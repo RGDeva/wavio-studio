@@ -241,3 +241,67 @@ describe('transport behaviour', () => {
     expect(!r.ok && r.status).toBe(0);
   });
 });
+
+describe('lease-bearing payloads carry exactly three fields', () => {
+  /**
+   * The server validates these with an exact field set. Passing the Claim
+   * through unchanged -- which also has protocolVersion, workstationId,
+   * leaseExpiresAt and purpose -- is rejected as bad-payload. That happened on
+   * a real staging run, and the orchestrator tests missed it because the fake
+   * cloud accepted any shape. These assert the shape itself.
+   */
+  const fullClaim = {
+    protocolVersion: '1.0' as const,
+    commandId: 'cmd_1',
+    workstationId: 'ws_1',
+    leaseId: '11111111-2222-3333-4444-555555555555',
+    attempt: 1,
+    leaseExpiresAt: '2026-11-29T18:00:25Z',
+    purpose: 'execution' as const,
+  };
+
+  function capturing() {
+    const sent: any[] = [];
+    const client = new WorkstationClient({
+      origin: 'https://x.vercel.app',
+      identity: { workstationId: 'ws_1', publicKey: 'p'.repeat(59), sign: () => 's'.repeat(86) },
+      fetchImpl: async (_u, init) => {
+        sent.push(JSON.parse(init.body));
+        return { status: 200, json: async () => ({ leaseExpiresAt: 'x' }) };
+      },
+    });
+    return { client, sent };
+  }
+
+  it('start sends only commandId, leaseId and attempt', async () => {
+    const { client, sent } = capturing();
+    await client.start(fullClaim);
+    expect(Object.keys(sent[0].payload).sort()).toEqual(['attempt', 'commandId', 'leaseId']);
+    expect(sent[0].payload).toEqual({ commandId: 'cmd_1', leaseId: fullClaim.leaseId, attempt: 1 });
+  });
+
+  it('renew and allocate-output do the same', async () => {
+    const { client, sent } = capturing();
+    await client.renew(fullClaim);
+    await client.allocateOutput(fullClaim);
+    for (const s of sent) {
+      expect(Object.keys(s.payload).sort(), s.action).toEqual(['attempt', 'commandId', 'leaseId']);
+    }
+  });
+
+  it('approval adds the decision and nothing else', async () => {
+    const { client, sent } = capturing();
+    await client.approval(fullClaim, {
+      status: 'approved', policyRevision: 'p1', decidedAt: '2026-11-29T18:00:00Z', localDecisionId: 'd1',
+    });
+    expect(Object.keys(sent[0].payload).sort()).toEqual(['approval', 'attempt', 'commandId', 'leaseId']);
+    expect(sent[0].payload.approval.status).toBe('approved');
+  });
+
+  it('a claim\'s own extra fields never leak', async () => {
+    const { client, sent } = capturing();
+    await client.start({ ...fullClaim, somethingElse: 'should not be sent' } as any);
+    expect(JSON.stringify(sent[0])).not.toContain('should not be sent');
+    expect(JSON.stringify(sent[0].payload)).not.toContain('leaseExpiresAt');
+  });
+});

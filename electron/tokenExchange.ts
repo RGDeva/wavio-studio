@@ -36,6 +36,19 @@ export interface ExchangeDeps {
     signal?: AbortSignal;
   }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
   log: (event: string, fields?: Record<string, unknown>) => void;
+  /**
+   * A second transport, tried when the first fails at the network level.
+   *
+   * Electron's main-process `fetch` is backed by Chromium's network stack,
+   * which does its own DNS and will attempt HTTP/3. Node's stack does neither.
+   * On this machine the Vercel staging host times out through the first and
+   * answers in under a second through the second, while a Cloudflare host
+   * succeeds through both -- so the two are not interchangeable and having
+   * only one is a single point of failure for sign-in.
+   *
+   * Optional: without it the behaviour is exactly as before.
+   */
+  fallbackFetchImpl?: ExchangeDeps['fetchImpl'];
   /** Resolves after ms; injected so tests do not wait. */
   sleep: (ms: number) => Promise<void>;
   deviceLabel: string;
@@ -92,10 +105,15 @@ export async function exchangePrivyJwtWith(
   let lastCode = 'unknown';
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Alternate transports across attempts rather than retrying the same one.
+    // Repeating a transport that cannot reach the host just spends the token's
+    // short life re-proving the same failure.
+    const useFallback = attempt > 1 && !!deps.fallbackFetchImpl;
+    const transport = useFallback ? deps.fallbackFetchImpl! : deps.fetchImpl;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await deps.fetchImpl(url, {
+      const res = await transport(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -118,12 +136,15 @@ export async function exchangePrivyJwtWith(
         deps.log('token-exchange-failed', { reason: 'unexpected-response-shape', host });
         return { ok: false, reason: 'shape' };
       }
-      if (attempt > 1) deps.log('token-exchange-recovered', { attempt, host });
+      if (attempt > 1) deps.log('token-exchange-recovered', { attempt, host, transport: useFallback ? 'node' : 'default' });
       return { ok: true, token: data.token, expiresAt: data.expiresAt };
     } catch (err) {
       lastCode = describeNetworkError(err);
-      const retryable = isRetryableNetworkFailure(lastCode) && attempt < maxAttempts;
-      deps.log('token-exchange-network-error', { code: lastCode, host, attempt, willRetry: retryable });
+      const anotherTransportToTry = !!deps.fallbackFetchImpl && attempt === 1;
+      const retryable = (isRetryableNetworkFailure(lastCode) || anotherTransportToTry) && attempt < maxAttempts;
+      deps.log('token-exchange-network-error', {
+        code: lastCode, host, attempt, transport: useFallback ? 'node' : 'default', willRetry: retryable,
+      });
       if (!retryable) break;
       // Short linear backoff: the token expires in minutes, so there is no
       // room for a long exponential climb.

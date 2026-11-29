@@ -188,3 +188,58 @@ describe('the message the user is shown', () => {
     }
   });
 });
+
+describe('a second transport is tried rather than repeating a dead one', () => {
+  it('falls back to the node transport and records which one worked', async () => {
+    // The staging failure: Chromium's stack times out on this host while
+    // Node's answers immediately. Retrying the first transport would just
+    // spend the token's short life re-proving the same failure.
+    const used: string[] = [];
+    const logs: Array<{ event: string; fields?: Record<string, unknown> }> = [];
+    const res = await exchangePrivyJwtWith('a.b.c', {
+      apiBase: 'https://host.example/api',
+      fetchImpl: async () => {
+        used.push('default');
+        throw Object.assign(new Error('fetch failed'), { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+      },
+      fallbackFetchImpl: async () => {
+        used.push('node');
+        return { ok: true, status: 200, json: async () => ({ token: 'wv_ok' }) };
+      },
+      log: (event, fields) => void logs.push({ event, fields }),
+      sleep: async () => {},
+      deviceLabel: 'test',
+    });
+    expect(res).toEqual({ ok: true, token: 'wv_ok', expiresAt: undefined });
+    expect(used).toEqual(['default', 'node']);
+    expect(logs.find((l) => l.event === 'token-exchange-recovered')?.fields?.transport).toBe('node');
+  });
+
+  it('tries the other transport even for a failure it does not recognise', async () => {
+    // An unknown code is not evidence the other stack would fail too.
+    const used: string[] = [];
+    const res = await exchangePrivyJwtWith('a.b.c', {
+      apiBase: 'https://host.example/api',
+      fetchImpl: async () => { used.push('default'); throw new Error('something unrecognised'); },
+      fallbackFetchImpl: async () => {
+        used.push('node');
+        return { ok: true, status: 200, json: async () => ({ token: 'wv_y' }) };
+      },
+      log: () => {}, sleep: async () => {}, deviceLabel: 'test',
+    });
+    expect(res.ok).toBe(true);
+    expect(used).toEqual(['default', 'node']);
+  });
+
+  it('behaves exactly as before when no fallback is supplied', async () => {
+    let calls = 0;
+    const res = await exchangePrivyJwtWith('a.b.c', {
+      apiBase: 'https://host.example/api',
+      fetchImpl: async () => { calls++; throw new Error('something unrecognised'); },
+      log: () => {}, sleep: async () => {}, deviceLabel: 'test',
+    });
+    // Unrecognised and no alternative: one attempt, then an honest failure.
+    expect(calls).toBe(1);
+    expect(res).toEqual({ ok: false, reason: 'network', code: 'something unrecognised' });
+  });
+});
