@@ -18,6 +18,7 @@ import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID, PRIVY_APP_ID } from './config';
+import { cloudOriginFromApiBase } from './cloudProvenance';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, ManifestEntry } from './adapters/common';
@@ -2886,7 +2887,7 @@ ipcMain.handle('restore:start', async (_e, opts: {
       // own edits are not uploaded yet — so the project stays 'pending' for the
       // normal sync pipeline while carrying the canonical ids a child publish
       // needs.
-      updateProjectSyncStatus(plan.project.id, 'pending', plan.cloud.cloudProjectId, plan.cloud.parentVersionId);
+      updateProjectSyncStatus(plan.project.id, 'pending', plan.cloud.cloudProjectId, plan.cloud.parentVersionId, cloudOriginFromApiBase(API_BASE));
 
       const watched = store.get('watchedFolders', []) as string[];
       if (!watched.includes(plan.watchFolder)) {

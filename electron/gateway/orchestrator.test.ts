@@ -574,3 +574,156 @@ maybeDescribe('the command digest', () => {
     expect(canonicalJson(command())).toContain('"commandId":"cmd_1"');
   });
 });
+
+maybeDescribe('the cloud clears its approval record on every claim', () => {
+  /**
+   * A fake cloud that enforces the gate `workstation_dispatch` actually
+   * enforces, rather than accepting whatever it is sent.
+   *
+   * The two lines that matter, from the migration:
+   *
+   *   claim: approval = CASE WHEN j.started_at IS NULL THEN NULL ELSE j.approval END
+   *   start: IF ... COALESCE(j.approval->>'status','') NOT IN ('approved','not-required')
+   *          THEN RETURN '{"error":"execution-blocked"}'
+   *
+   * So a decision computed locally and never submitted blocks execution, and
+   * the previous fake -- which answered 200 to anything that was not `claim`
+   * -- could not tell the difference. That is why every one of these tests
+   * passed while no read-only command could start against real staging.
+   */
+  function strictCloud(opts: { approvalRequired?: boolean; verb?: GatewayVerb } = {}) {
+    const approvalRequired = opts.approvalRequired ?? false;
+    let record: { status: string } | null = null;
+    const calls: Array<{ action: string; payload: any }> = [];
+    const fetchImpl: HttpFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      const action = body.action as string;
+      calls.push({ action, payload: body.payload });
+      trail.push(`http:${action}`);
+      switch (action) {
+        case 'claim':
+          record = null; // the reset that makes resubmission mandatory
+          return {
+            status: 200,
+            json: async () => ({
+              job: {
+                command: command({ operation: { verb: opts.verb ?? 'session.state.read', arguments: {} } as any }),
+                status: 'queued', updatedAt: ISSUED_AT,
+              },
+              claim: { ...CLAIM },
+              provider: 'deterministic-test',
+              approvalRequired,
+            }),
+          };
+        case 'approval': {
+          const decision = body.payload?.approval;
+          // The server's own rule: 'not-required' is a lie when it is.
+          if (approvalRequired && decision?.status === 'not-required') {
+            return { status: 409, json: async () => ({ error: 'approval-invalid' }) };
+          }
+          record = decision;
+          return { status: 200, json: async () => ({ accepted: true }) };
+        }
+        case 'start':
+          if (!record || !['approved', 'not-required'].includes(record.status)) {
+            return { status: 409, json: async () => ({ error: 'execution-blocked' }) };
+          }
+          return { status: 200, json: async () => ({ accepted: true }) };
+        case 'renew':
+          return { status: 200, json: async () => ({ leaseExpiresAt: '2026-11-28T10:01:00Z' }) };
+        default:
+          return { status: 200, json: async () => ({ accepted: true }) };
+      }
+    };
+    return { calls, fetchImpl, seen: () => record };
+  }
+
+  it('submits not-required for a read-only command, so start is permitted', async () => {
+    const cloud = strictCloud({ verb: 'session.state.read', approvalRequired: false });
+    const provider = recordingProvider();
+    const { gateway } = build({ cloud: cloud as any, provider });
+
+    const out = await gateway.pollOnce();
+    expect(out).toEqual({ kind: 'executed', commandId: 'cmd_1', ok: true });
+    // No human is asked -- and the decision still reaches the cloud, before start.
+    expect(trail).toEqual([
+      'http:claim', 'http:approval', 'http:start',
+      // The verb itself, then the observation the receipt reports.
+      'daw:session.state.read', 'daw:session.state.read', 'http:receipt',
+    ]);
+    expect(cloud.seen()).toMatchObject({ status: 'not-required' });
+    expect(provider.executed).toEqual(['session.state.read', 'session.state.read']);
+  });
+
+  it('sends the decision after the claim that cleared it, not once per command', async () => {
+    // Two consecutive claims of the same command: each one must carry its own
+    // approval, because the first claim's record no longer exists.
+    const cloud = strictCloud({ verb: 'session.state.read' });
+    const { gateway } = build({ cloud: cloud as any });
+    await gateway.pollOnce();
+    const first = cloud.calls.map((c) => c.action);
+    expect(first).toEqual(['claim', 'approval', 'start', 'receipt']);
+    expect(first.indexOf('approval')).toBeLessThan(first.indexOf('start'));
+  });
+
+  it('keeps the lease reference exact on the approval call', async () => {
+    // The same field-set rule the cloud applies to every lease-bearing call.
+    const cloud = strictCloud({ verb: 'session.state.read' });
+    const { gateway } = build({ cloud: cloud as any });
+    await gateway.pollOnce();
+    const approval = cloud.calls.find((c) => c.action === 'approval')!;
+    expect(Object.keys(approval.payload).sort()).toEqual(['approval', 'attempt', 'commandId', 'leaseId']);
+    expect(approval.payload.leaseId).toBe('lease_1');
+    expect(approval.payload.attempt).toBe(1);
+  });
+
+  it('says the approval was refused rather than reporting the start it caused', async () => {
+    // An unacknowledged decision guarantees execution-blocked; blaming start
+    // for it sent the last investigation to the wrong side of the protocol.
+    const cloud = fakeCloud({
+      fail: { approval: 'approval-invalid' },
+      claimBody: {
+        job: {
+          command: command({ operation: { verb: 'session.state.read', arguments: {} } as any }),
+          status: 'queued', updatedAt: ISSUED_AT,
+        },
+        claim: { ...CLAIM },
+        provider: 'deterministic-test',
+        approvalRequired: false,
+      },
+    });
+    const provider = recordingProvider();
+    const { gateway, journal } = build({ cloud, provider });
+
+    const out = await gateway.pollOnce();
+    expect(out.kind).toBe('rejected');
+    expect((out as any).reason).toMatch(/approval refused: approval-invalid/);
+    // Nothing started, nothing touched.
+    expect(provider.executed).toEqual([]);
+    expect(trail).toEqual(['http:claim', 'http:approval']);
+    expect(journal.get('usr_1', 'cmd_1')!.phase).toBe('failed');
+  });
+
+  it('still asks the human, and sends approved, when the cloud requires it', async () => {
+    const cloud = strictCloud({ verb: 'transport.play', approvalRequired: true });
+    const provider = recordingProvider();
+    const { gateway } = build({ cloud: cloud as any, provider, approver: yes });
+
+    const out = await gateway.pollOnce();
+    expect(out).toEqual({ kind: 'executed', commandId: 'cmd_1', ok: true });
+    expect(cloud.seen()).toMatchObject({ status: 'approved' });
+    expect(trail.slice(0, 4)).toEqual(['http:claim', 'approval:asked', 'http:approval', 'http:start']);
+  });
+
+  it('a denial is submitted and the DAW is never reached', async () => {
+    const cloud = strictCloud({ verb: 'transport.play', approvalRequired: true });
+    const provider = recordingProvider();
+    const { gateway } = build({ cloud: cloud as any, provider, approver: no });
+
+    const out = await gateway.pollOnce();
+    expect(out).toEqual({ kind: 'denied', commandId: 'cmd_1' });
+    expect(cloud.seen()).toMatchObject({ status: 'denied' });
+    expect(provider.executed).toEqual([]);
+    expect(trail).toEqual(['http:claim', 'approval:asked', 'http:approval', 'http:receipt']);
+  });
+});

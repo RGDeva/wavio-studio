@@ -334,15 +334,6 @@ export class WorkstationGateway {
         policyRevision: approval.policyRevision,
         localDecisionId: approval.localDecisionId,
       });
-      await this.deps.client.approval(claim, approval);
-      if (!decided) {
-        await this.submitReceipt({
-          commandId: command.commandId, leaseId: claim.leaseId, attempt: claim.attempt,
-          verb, provider: provider.id as Provider, mode, approval,
-          outcome: { status: 'failed', code: 'approval-denied' },
-        });
-        return { kind: 'denied', commandId: command.commandId };
-      }
     } else {
       const now = this.deps.now();
       approval = {
@@ -350,6 +341,46 @@ export class WorkstationGateway {
         policyRevision: LOCAL_APPROVAL_POLICY_REVISION,
         decidedAt: instant(now),
         localDecisionId: localDecisionId(now),
+      };
+    }
+
+    // Submit the decision on EVERY attempt, read-only commands included.
+    //
+    // The cloud clears its own approval record on every claim --
+    // `approval = CASE WHEN j.started_at IS NULL THEN NULL ELSE j.approval END`
+    // in workstation_dispatch -- and then refuses `start` outright unless it
+    // holds a decision of 'approved' or 'not-required' for the current
+    // attempt:
+    //
+    //   IF ... COALESCE(j.approval->>'status','') NOT IN ('approved','not-required')
+    //   THEN RETURN '{"error":"execution-blocked"}'
+    //
+    // Sending this only when a human had to be asked was precisely why every
+    // start of a read-only command came back `execution-blocked`: the decision
+    // was computed here, used in the receipt, and never told to the server.
+    // 'not-required' is only ever sent when the cloud itself did not require
+    // approval, which is the one case the server accepts it in.
+    const acknowledged = await this.deps.client.approval(claim, approval);
+
+    if (approval.status === 'denied') {
+      await this.submitReceipt({
+        commandId: command.commandId, leaseId: claim.leaseId, attempt: claim.attempt,
+        verb, provider: provider.id as Provider, mode, approval,
+        outcome: { status: 'failed', code: 'approval-denied' },
+      });
+      return { kind: 'denied', commandId: command.commandId };
+    }
+
+    // An unacknowledged decision guarantees `start` will be refused, so stop
+    // here and say which call failed rather than reporting the consequence.
+    if (!acknowledged.ok) {
+      this.deps.journal.markFinished({
+        requesterUserId: command.requesterUserId, commandId: command.commandId,
+        outcome: 'failed', errorMessage: `approval refused: ${acknowledged.error}`,
+      });
+      return {
+        kind: 'rejected', commandId: command.commandId,
+        reason: `approval refused: ${acknowledged.error}`,
       };
     }
 

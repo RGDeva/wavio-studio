@@ -28,6 +28,9 @@ import type { WorkstationStatus, Verb } from './protocolTypes';
 import { ProviderRegistry, type GatewayVerb } from '../providers/types';
 import { AbletonProvider, SocketTransport } from '../providers/abletonProvider';
 import type { HttpFetch } from './workstationClient';
+import {
+  cloudOriginFromApiBase, sameCloudOrigin, providerForDaw, sessionNameMatches,
+} from '../cloudProvenance';
 import { WORKSTATION_ORIGIN_DEFAULT, WORKSTATION_ENABLED_DEFAULT } from '../config';
 
 export interface InstallOptions {
@@ -105,38 +108,96 @@ export function installWorkstationGateway(opts: InstallOptions): GatewayRuntime 
   /**
    * The sessions this workstation offers.
    *
-   * Capabilities are reported from what the providers say they can do right
-   * now, so a Live that is not running advertises nothing rather than
-   * advertising verbs that would fail on arrival.
+   * An advertisement is a promise that a command sent for it can actually run
+   * here, and the previous version made three promises it could not keep. It
+   * offered every synced project to whatever cloud happened to be configured,
+   * including ids minted by a different deployment; it attached the union of
+   * every available provider's verbs to every project; and it took a provider
+   * at its word that a TCP connect meant the DAW was there. In one staging
+   * heartbeat that was 30 sessions, 9 with production project ids, all 30
+   * offering Ableton's transport to FL Studio and Pro Tools projects.
+   *
+   * Four things are now required of every session advertised:
+   *
+   *   1. Its `cloud_id` was minted by the cloud this gateway talks to.
+   *   2. Its DAW maps to a provider -- not just any provider.
+   *   3. That provider answers a round trip right now.
+   *   4. If the provider can name its open session, this project is it.
+   *
+   * Capabilities come from that one provider, never the union.
    */
   const sessions = async (): Promise<WorkstationStatus['sessions']> => {
     const described = await providers.describeAll();
-    const capabilities = described
-      .filter((d) => d.available)
-      .flatMap((d) => d.verbs.map((verb) => ({
-        verb: verb as Verb,
-        provider: d.id as WorkstationStatus['sessions'][number]['capabilities'][number]['provider'],
-        requiresLocalApproval: requiresLocalApproval(verb as GatewayVerb),
-      })));
-    if (!capabilities.length) return [];
+    const availableById = new Map(described.filter((d) => d.available).map((d) => [d.id, d]));
+    if (!availableById.size) return [];
 
-    let rows: Array<{ id: string; cloud_id: string | null; cloud_version_id: string | null }> = [];
+    const currentCloud = cloudOriginFromApiBase(env.WAVI_WORKSTATION_ORIGIN);
+    if (!currentCloud) {
+      opts.log('gateway-sessions-skipped', { reason: 'no-cloud-origin' });
+      return [];
+    }
+
+    let rows: Array<{
+      id: string; project_name: string | null; daw_type: string | null;
+      cloud_id: string | null; cloud_version_id: string | null; cloud_origin: string | null;
+    }> = [];
     try {
       rows = opts.db.prepare(
-        `SELECT id, cloud_id, cloud_version_id FROM projects
+        `SELECT id, project_name, daw_type, cloud_id, cloud_version_id, cloud_origin FROM projects
           WHERE cloud_id IS NOT NULL AND cloud_version_id IS NOT NULL
-          ORDER BY modified_at DESC LIMIT 32`,
+          ORDER BY modified_at DESC LIMIT 200`,
       ).all() as any[];
     } catch (e: any) {
       opts.log('gateway-sessions-query-failed', { message: e?.message ?? 'unknown' });
       return [];
     }
-    return rows.map((r) => ({
-      sessionId: r.id,
-      projectId: r.cloud_id!,
-      projectStateRevision: r.cloud_version_id!,
-      capabilities: capabilities.slice(0, 32),
-    }));
+
+    // One round trip per provider, not per project.
+    const openByProvider = new Map<string, { name: string | null } | null>();
+    const openSessionOf = async (providerId: string) => {
+      if (!openByProvider.has(providerId)) {
+        const p = providers.get(providerId);
+        openByProvider.set(
+          providerId,
+          p?.currentSession ? await p.currentSession().catch(() => null) : { name: null },
+        );
+      }
+      return openByProvider.get(providerId)!;
+    };
+
+    const out: WorkstationStatus['sessions'] = [];
+    const skipped = { foreignCloud: 0, noProvider: 0, providerDown: 0, otherSession: 0 };
+
+    for (const r of rows) {
+      if (out.length >= 32) break;
+      if (!sameCloudOrigin(r.cloud_origin, currentCloud)) { skipped.foreignCloud++; continue; }
+
+      const providerId = providerForDaw(r.daw_type);
+      if (!providerId || !availableById.has(providerId)) { skipped.noProvider++; continue; }
+
+      const open = await openSessionOf(providerId);
+      if (!open) { skipped.providerDown++; continue; }
+      if (!sessionNameMatches(open.name, r.project_name)) { skipped.otherSession++; continue; }
+
+      const description = availableById.get(providerId)!;
+      out.push({
+        sessionId: r.id,
+        projectId: r.cloud_id!,
+        projectStateRevision: r.cloud_version_id!,
+        capabilities: description.verbs.slice(0, 32).map((verb) => ({
+          verb: verb as Verb,
+          provider: providerId as WorkstationStatus['sessions'][number]['capabilities'][number]['provider'],
+          requiresLocalApproval: requiresLocalApproval(verb as GatewayVerb),
+        })),
+      });
+    }
+
+    // Worth a line: "nothing is advertised" is the single most confusing state
+    // this gateway can be in, and the reason is never visible from the cloud.
+    if (!out.length || skipped.foreignCloud || skipped.providerDown) {
+      opts.log('gateway-sessions', { advertised: out.length, considered: rows.length, ...skipped });
+    }
+    return out;
   };
 
   const fetchImpl: HttpFetch = async (url, init) => {

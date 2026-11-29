@@ -20,6 +20,7 @@ import {
 import { fileChecksum } from './watcher';
 import crypto from 'crypto';
 import { API_BASE } from './config';
+import { cloudOriginFromApiBase } from './cloudProvenance';
 function formatSyncError(err: any): string {
   const msg: string = err?.message ?? 'Unknown error';
   // Node native fetch AbortError: cause is DOMException with name 'AbortError'
@@ -438,7 +439,7 @@ export class SyncAgent {
     const data = await res.json();
     const cloudProjectId = data.projectId ?? data.id;
     const cloudVersionId = data.projectVersionId ?? null;
-    updateProjectSyncStatus(project.id, 'synced', cloudProjectId, cloudVersionId);
+    updateProjectSyncStatus(project.id, 'synced', cloudProjectId, cloudVersionId, cloudOriginFromApiBase(API_BASE));
 
     // Step 2: Upload the actual project file via presign → PUT → register-asset
     if (fs.existsSync(project.file_path)) {
@@ -694,7 +695,7 @@ export class SyncAgent {
           const newVersionId: string | null = bumpData.projectVersionId ?? null;
           if (newVersionId && newVersionId !== cloudVersionId) {
             cloudVersionId = newVersionId;
-            updateProjectSyncStatus(item.project_id, 'synced', cloudProjectId, newVersionId);
+            updateProjectSyncStatus(item.project_id, 'synced', cloudProjectId, newVersionId, cloudOriginFromApiBase(API_BASE));
             console.log(`[syncAgent] WAV revision → new project version: ${newVersionId}`);
           }
         }

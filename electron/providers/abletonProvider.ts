@@ -27,6 +27,8 @@ import type { LocalProvider, ProviderDescription, ProviderResult, GatewayVerb } 
 export const ABLETON_REMOTE_PORT = 9877;
 const CONNECT_TIMEOUT_MS = 1500;
 const COMMAND_TIMEOUT_MS = 10_000;
+/** Runs on every heartbeat, so it must not be able to hold one up. */
+const SESSION_PROBE_TIMEOUT_MS = 2_000;
 
 export interface AbletonTransport {
   /** Send one command and read one JSON reply. */
@@ -126,6 +128,27 @@ export class AbletonProvider implements LocalProvider {
           + '(Settings → Link/Tempo/MIDI → Control Surface: AbletonMCP).',
       }),
     };
+  }
+
+  /**
+   * What Live has open, asked with a real round trip.
+   *
+   * A short timeout on purpose: this runs on every heartbeat, and a Live that
+   * is mid-freeze should make the workstation advertise nothing rather than
+   * stall the heartbeat behind a ten-second command timeout.
+   *
+   * An unsaved Set answers `name: ""`. That is reported as `null` -- answering,
+   * but unable to identify itself -- and not mistaken for a Set called "".
+   */
+  async currentSession(): Promise<{ name: string | null } | null> {
+    try {
+      const raw = this.unwrap(await this.transport.send({ type: 'get_session_info' }, SESSION_PROBE_TIMEOUT_MS));
+      if (!raw.ok) return null;
+      const name = (raw.data as Record<string, unknown> | undefined)?.name;
+      return { name: typeof name === 'string' && name.trim() ? name.trim() : null };
+    } catch {
+      return null;
+    }
   }
 
   async execute(verb: GatewayVerb, args: Record<string, unknown>): Promise<ProviderResult> {

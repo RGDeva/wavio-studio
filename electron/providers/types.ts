@@ -77,6 +77,23 @@ export interface LocalProvider {
    * mutation — a provider never decides its own authorisation.
    */
   execute(verb: GatewayVerb, args: Record<string, unknown>): Promise<ProviderResult>;
+  /**
+   * The session this DAW actually has open, for deciding what to advertise.
+   *
+   * Two things are being asked at once, and both matter:
+   *
+   *   - Does the DAW answer at all? `describe()` reports availability from a
+   *     TCP connect, which a socket that accepts and then says nothing will
+   *     pass. A round trip is the only thing that proves the control surface
+   *     is really there.
+   *   - Which project is loaded? A named session lets the advertisement name
+   *     one project instead of every project of that DAW.
+   *
+   * `{ name: null }` means "answering, but cannot say which" -- an unsaved
+   * Live Set. `null` means "did not answer", and nothing is advertised.
+   * Optional: a provider that cannot tell is treated as `{ name: null }`.
+   */
+  currentSession?(): Promise<{ name: string | null } | null>;
 }
 
 /**

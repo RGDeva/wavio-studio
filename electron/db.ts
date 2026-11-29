@@ -227,6 +227,9 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   // Project Link manifests reference a real downloadable asset for it,
   // instead of the non-downloadable cloud_version_id fingerprint.
   try { db.exec('ALTER TABLE projects ADD COLUMN project_asset_id TEXT'); } catch { /* already exists */ }
+  // Which cloud minted cloud_id. Null means "written before this was
+  // recorded", which is not the same as "mine" -- see cloudProvenance.ts.
+  try { db.exec('ALTER TABLE projects ADD COLUMN cloud_origin TEXT'); } catch { /* already exists */ }
 
   // Local registry of links this desktop created (Links page, Phase C).
   // Purely additive; the server remains authoritative for permissions and
@@ -564,15 +567,24 @@ export function getProjectById(id: string) {
   return db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
 }
 
+/**
+ * `cloudOrigin` is the host of the API that issued `cloudId`, and it is
+ * recorded with the id rather than inferred later. An install that is
+ * re-pointed at another deployment keeps rows from both, and without this
+ * there is no way to tell them apart -- which is how production project ids
+ * ended up in a staging workstation's heartbeat.
+ */
 export function updateProjectSyncStatus(
   id: string,
   status: string,
   cloudId?: string,
-  cloudVersionId?: string
+  cloudVersionId?: string,
+  cloudOrigin?: string | null
 ) {
   db.prepare(`
-    UPDATE projects SET sync_status = ?, cloud_id = ?, cloud_version_id = ?, last_synced_at = ? WHERE id = ?
-  `).run(status, cloudId ?? null, cloudVersionId ?? null, new Date().toISOString(), id);
+    UPDATE projects SET sync_status = ?, cloud_id = ?, cloud_version_id = ?, cloud_origin = ?, last_synced_at = ?
+    WHERE id = ?
+  `).run(status, cloudId ?? null, cloudVersionId ?? null, cloudOrigin ?? null, new Date().toISOString(), id);
 }
 
 export function updateProjectShareInfo(id: string, shareUrl: string | null, trackingId: string | null) {
