@@ -145,3 +145,49 @@ describe.skipIf(!enabled)('workstation client against real staging', () => {
     expect(randomUUID()).not.toBe(nonces[0]);
   }, 30_000);
 });
+
+/**
+ * The desktop sign-in path on staging.
+ *
+ * This exists because production's `Token exchange HTTP 500` needed a control.
+ * The same handler serves both environments, so if staging answers correctly
+ * the 500 is environmental rather than a code defect — and that is the whole
+ * diagnosis. Keeping it as a test means the comparison can be re-run rather
+ * than remembered.
+ */
+describe.skipIf(!enabled)('desktop token exchange against real staging', () => {
+  const apiBase = `${normaliseOrigin(ORIGIN)}/api`;
+
+  it('requires the action header, naming it', async () => {
+    const res = await fetch(`${apiBase}/desktop/index`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json() as any).error).toMatch(/X-Desktop-Action/);
+  }, 30_000);
+
+  it('rejects create-desktop-token without a bearer token', async () => {
+    // 401 means the handler reached its auth gate. A 500 here would be the
+    // production symptom reproducing on staging, which would change the
+    // diagnosis from "paused database" to "broken handler".
+    const res = await fetch(`${apiBase}/desktop/index`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Desktop-Action': 'create-desktop-token' },
+      body: JSON.stringify({ deviceLabel: 'acceptance probe' }),
+    });
+    expect(res.status).toBe(401);
+    expect(res.status, 'a 500 would mean the handler itself is broken, not the environment').not.toBe(500);
+  }, 30_000);
+
+  it('the API base must carry the /api prefix', async () => {
+    // Without it the route answers 405 and every exchange fails for a reason
+    // that looks like an auth problem. electron/config.ts gets this right for
+    // production (https://wavi.stream/api); a staging override must too.
+    const res = await fetch(`${normaliseOrigin(ORIGIN)}/desktop/index`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Desktop-Action': 'create-desktop-token' },
+      body: '{}',
+    });
+    expect(res.status).toBe(405);
+  }, 30_000);
+});

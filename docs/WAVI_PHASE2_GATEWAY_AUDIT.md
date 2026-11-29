@@ -451,3 +451,96 @@ provider or installed anything into FL Studio's settings pending that.
 Also absent in FL: any equivalent of Ableton's `identity_required` /
 `stale_target` interlock, so an FL adapter must do its own read-verify-write
 rather than relying on the DAW to refuse a stale target.
+
+
+---
+
+# Staging acceptance and sign-in diagnosis (2026-11-28)
+
+## Production was never the blocker
+
+Codex's `docs/WAVI_PHASE2_STAGING.md` settles it: the workstation API
+**explicitly denies production Supabase and the production Privy app**. The
+gateway is staging-only by design, so Wavi production being paused did not
+block any of this work. I had been treating the paused project as a gate on the
+gateway; it is not.
+
+## Verified against the live staging Preview
+
+`wavi-staging-rgdevas-projects.vercel.app`, 2026-11-28:
+
+| Check | Result |
+|---|---|
+| `GET /` | **200** — Preview is live, no protection wall |
+| `POST /api/workstations` unauthenticated | **401 unauthorized** — first check in Codex's verification order |
+| `POST /api/desktop/index` without the action header | **400 X-Desktop-Action header required** |
+| `POST /api/desktop/index` create-desktop-token, no bearer | **401 Unauthorized** |
+| staging Supabase `qjhzrxgiomctzxdzywhu` | all five `workstation_*` tables + `workstation_dispatch` present |
+
+### The sign-in diagnosis, with a control
+
+Production returns `Token exchange HTTP 500`. Staging runs the same handler
+and returns a correct **401**. Same code, healthy on staging, 500 on
+production — so the failure is environmental, consistent with the paused
+production Supabase project, and not a defect in the handler or in Studio.
+
+Recorded as tests rather than remembered, so the comparison can be re-run.
+
+### A trap worth knowing
+
+`/desktop/index` without the `/api` prefix answers **405**, and every
+exchange would fail looking like an auth problem. `electron/config.ts` gets
+this right for production (`https://wavi.stream/api`); any staging override
+must keep the prefix:
+
+```
+WAVI_API_BASE_URL=https://wavi-staging-rgdevas-projects.vercel.app/api
+WAVI_WORKSTATION_ORIGIN=https://wavi-staging-rgdevas-projects.vercel.app
+WAVI_WORKSTATION_ENABLED=1
+```
+
+## What the device-path acceptance proves, and what it does not
+
+`electron/gateway/stagingAcceptance.real.test.ts` drives the real client
+against the real deployment with an ephemeral key (skips unless
+`WAVI_STAGING_ACCEPT=1`). The server answers:
+
+```
+heartbeat from an unregistered device -> 404 workstation-unavailable
+claim     from an unregistered device -> 404 workstation-unavailable
+```
+
+`workstation-unavailable` rather than `bad-proof` is encouraging but must not
+be over-read. The cloud's `deviceAction` validates in this order:
+
+1. proof envelope shape, workstationId and nonce as UUIDs → `bad-proof`
+2. `expiresAt` a UTC instant, future, within 60 s → `proof-expired`
+3. device lookup → `workstation-unavailable`
+4. **signature verification — only after 3 passes**
+
+An unregistered device stops at 3. So this establishes the envelope, the UUID
+nonce and the 60-second expiry window, and that an unpaired machine is refused
+a job rather than served one. It establishes **nothing** about our Ed25519
+signature or RFC 8785 canonicalisation, which are covered offline by signing
+against the cloud's own vendored verifier.
+
+## Compatibility with the cloud's gating
+
+The runtime now honours `WAVI_WORKSTATION_ENABLED`, the flag Codex's staging
+configuration sets. Absent means "not stated" rather than "off", so existing
+configurations are unchanged; an explicit `0` refuses with "disabled" before
+mentioning the origin, because a build pointed at a Preview with the feature
+switched off would otherwise pair and poll against a deployment that has no
+intention of answering.
+
+## Still blocked, and on what
+
+- **Full pairing, claiming and execution against staging.** Needs an owner
+  token from the *separate staging Privy app*, issued within five minutes
+  (`recentToken`). No automated run can mint one.
+- **FL Studio.** `transport.loop` has no FL equivalent. This does not need a
+  contract change after all: `ProviderRegistry.resolve` already refuses a verb
+  no provider claims, and a provider may declare a subset — so an FL adapter
+  can implement the four verbs that map and simply not claim the fifth.
+  Installing the remote script into the user's FL Studio settings and enabling
+  a virtual MIDI port are GUI steps, as with Ableton.
