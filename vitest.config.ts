@@ -33,6 +33,7 @@ export default defineConfig({
       'electron/deepLinkValidator.test.ts',
       'electron/iconAssets.test.ts',
       'electron/authLogging.test.ts',
+      'electron/authDiagnostics.test.ts',
       'electron/localStatusMigration.test.ts',
       'electron/preloadArgvParsing.test.ts',
       'electron/restore.security.test.ts',

@@ -20,6 +20,7 @@ const PRODUCTION_WEB = 'https://wavi.stream';
 function getQaDefaults(): {
   apiBase?: string; publicUrl?: string;
   workstationOrigin?: string; workstationEnabled?: string;
+  privyAppId?: string;
 } {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -65,6 +66,21 @@ export const WORKSTATION_ORIGIN_DEFAULT: string | undefined = getQaDefaults().wo
 export const WORKSTATION_ENABLED_DEFAULT: string | undefined = getQaDefaults().workstationEnabled;
 
 export const IS_DEV_API = API_BASE !== PRODUCTION_API;
+
+/**
+ * The Privy app id this environment's web app uses.
+ *
+ * Used for DIAGNOSTICS ONLY -- the desktop never authenticates against Privy
+ * directly; it opens the web app, which carries its own id. This value exists
+ * so the desktop can read Privy's public allowed-domains list and say "this
+ * origin is not on the list" instead of leaving a sign-in button that silently
+ * does nothing. It is public (it ships in the web bundle) and a wrong value
+ * can only produce a less useful diagnostic, never a failed or weakened login.
+ */
+export const PRIVY_APP_ID: string | undefined =
+  process.env.WAVI_PRIVY_APP_ID ?? getQaDefaults().privyAppId
+  ?? (IS_DEV_API ? undefined : 'cml11cexa032sl20douzq0ezr');
+
 
 /**
  * Public web origin for share links and external navigation.

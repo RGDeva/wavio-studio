@@ -17,13 +17,14 @@ import { registerAbletonHandlers } from './ableton';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import Store from 'electron-store';
-import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
+import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID, PRIVY_APP_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
 import { registerWaviMediaPrivileges, registerWaviMediaProtocol } from './mediaProtocolRegister';
 import { installWorkstationGateway } from './gateway/install';
+import { diagnoseSignInOrigin, fetchPrivyApp, type AuthFinding } from './authDiagnostics';
 import type { GatewayRuntime } from './gateway/runtime';
 import { AssistantLinkRefRegistry, toAssistantSafeLink } from './assistantLinkRefs';
 import {
@@ -200,6 +201,9 @@ process.on('unhandledRejection', (reason: any) => {
 // the last five minutes, and that token exists only while the sign-in callback
 // is being handled.
 let workstationGateway: GatewayRuntime | null = null;
+
+/** The most recent sign-in origin check, surfaced to the renderer on request. */
+let lastAuthDiagnostic: AuthFinding | null = null;
 
 // These will be initialized inside app.whenReady()
 let store: Store;
@@ -941,6 +945,32 @@ app.whenReady().then(async () => {
     mainLog(`[workstation] install failed: ${e?.message ?? 'unknown'}`);
   }
 
+  /*
+   * Check at boot whether Privy will even accept the origin we send users to.
+   *
+   * A refused origin produces no callback, no token exchange and nothing in
+   * this log -- the sign-in button simply does nothing -- so without this the
+   * failure is invisible from the desktop side. Reporting only; it cannot
+   * relax the check or reroute authentication.
+   */
+  void (async () => {
+    try {
+      const app = PRIVY_APP_ID
+        ? await fetchPrivyApp(PRIVY_APP_ID, async (url, init) => {
+            const r = await fetch(url, { headers: init.headers });
+            return { status: r.status, json: () => r.json() };
+          })
+        : null;
+      lastAuthDiagnostic = diagnoseSignInOrigin({
+        webOrigin: WEB_BASE, privyAppId: PRIVY_APP_ID ?? null, privyApp: app,
+      });
+      mainLog(`[auth] origin-check ${lastAuthDiagnostic.code}: ${lastAuthDiagnostic.message}`);
+      if (lastAuthDiagnostic.remediation) mainLog(`[auth] origin-check fix: ${lastAuthDiagnostic.remediation}`);
+    } catch (e: any) {
+      mainLog(`[auth] origin-check failed to run: ${e?.message ?? 'unknown'}`);
+    }
+  })();
+
   // Notify renderer once the page finishes loading (DB is already initialized above)
   mainWindow?.webContents.once('did-finish-load', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1445,6 +1475,8 @@ function discoverDawFolders(): string[] {
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
 // Auth — token encrypted at rest via safeStorage
+ipcMain.handle('auth:diagnose', () => lastAuthDiagnostic);
+
 ipcMain.handle('auth:getToken', () => {
   const raw = store.get('authToken', null) as string | null;
   if (!raw) return null;

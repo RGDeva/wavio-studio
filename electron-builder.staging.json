@@ -7,7 +7,8 @@
       "apiBase": "https://wavi-staging-rgdevas-projects.vercel.app/api",
       "publicUrl": "https://wavi-staging-rgdevas-projects.vercel.app",
       "workstationOrigin": "https://wavi-staging-rgdevas-projects.vercel.app",
-      "workstationEnabled": "1"
+      "workstationEnabled": "1",
+      "privyAppId": "cmsji9dwb00e10cjl8g8lfbcg"
     }
   },
   "directories": {

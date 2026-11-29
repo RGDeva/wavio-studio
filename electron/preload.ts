@@ -26,6 +26,8 @@ contextBridge.exposeInMainWorld('waviAPI', {
     getToken: () => ipcRenderer.invoke('auth:getToken'),
     setToken: (token: string) => ipcRenderer.invoke('auth:setToken', token),
     clearToken: () => ipcRenderer.invoke('auth:clearToken'),
+    // Why sign-in is failing, when it is. Diagnostic text only.
+    diagnose: () => ipcRenderer.invoke('auth:diagnose'),
   },
 
   // Workstation gateway. Status only -- no token, no account identifier and no
