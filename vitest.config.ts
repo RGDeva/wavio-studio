@@ -24,6 +24,8 @@ export default defineConfig({
       'electron/gateway/journal.test.ts',
       'electron/gateway/orchestrator.test.ts',
       'electron/gateway/runtime.test.ts',
+      // Skips itself unless WAVI_STAGING_ACCEPT=1.
+      'electron/gateway/stagingAcceptance.real.test.ts',
       'electron/db.maintenance.test.ts',
       'electron/fs.benchmark.test.ts',
       'electron/association.test.ts',

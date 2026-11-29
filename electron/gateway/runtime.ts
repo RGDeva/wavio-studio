@@ -59,6 +59,20 @@ export type OriginCheck =
  * `bad-proof` as though the key were wrong.
  */
 export function workstationOrigin(env: Record<string, string | undefined>): OriginCheck {
+  /*
+   * The same flag the cloud gates on.
+   *
+   * Codex's staging configuration enables the workstation API with
+   * WAVI_WORKSTATION_ENABLED=1. Without honouring it here, a build pointed at
+   * a Preview where the feature is switched off would pair, heartbeat and poll
+   * against a deployment that has no intention of answering — and the failures
+   * would look like our bug. An explicit "disabled" is the honest state.
+   */
+  const flag = (env.WAVI_WORKSTATION_ENABLED ?? '').trim();
+  if (flag && flag !== '1') {
+    return { ok: false, reason: 'The workstation gateway is disabled (WAVI_WORKSTATION_ENABLED is not 1).' };
+  }
+
   const raw = (env.WAVI_WORKSTATION_ORIGIN ?? env.WAVI_WORKSTATION_API_ORIGIN ?? '').trim();
   if (!raw) {
     return {

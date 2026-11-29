@@ -124,3 +124,40 @@ describe('cadence matches the binding', () => {
     expect(HEARTBEAT_INTERVAL_MS).toBe(20_000);
   });
 });
+
+describe('the gateway honours the same feature flag as the cloud', () => {
+  const ORIGIN = 'https://wavi-staging-rgdevas-projects.vercel.app';
+
+  it('runs when the flag is 1', () => {
+    expect(workstationOrigin({ WAVI_WORKSTATION_ENABLED: '1', WAVI_WORKSTATION_ORIGIN: ORIGIN }).ok).toBe(true);
+  });
+
+  it('runs when the flag is absent, so existing configs are unaffected', () => {
+    // Absent means "not stated", not "off" — otherwise adding this check would
+    // silently disable every build that already had a working origin.
+    expect(workstationOrigin({ WAVI_WORKSTATION_ORIGIN: ORIGIN }).ok).toBe(true);
+  });
+
+  it('refuses when the flag is explicitly off, even with a valid origin', () => {
+    // Pairing against a deployment that has the feature switched off would
+    // fail in ways that look like our defect rather than its configuration.
+    for (const off of ['0', 'false', 'no']) {
+      const r = workstationOrigin({ WAVI_WORKSTATION_ENABLED: off, WAVI_WORKSTATION_ORIGIN: ORIGIN });
+      expect(r.ok, off).toBe(false);
+      expect((r as any).reason).toMatch(/disabled/);
+    }
+  });
+
+  it('reports the flag as the reason before complaining about the origin', () => {
+    // A disabled gateway with no origin should say it is disabled; "origin not
+    // configured" would send someone to fix the wrong thing.
+    const r = workstationOrigin({ WAVI_WORKSTATION_ENABLED: '0' });
+    expect(r.ok).toBe(false);
+    expect((r as any).reason).toMatch(/disabled/);
+  });
+
+  it('accepts the real staging origin Codex documents', () => {
+    expect(workstationOrigin({ WAVI_WORKSTATION_API_ORIGIN: ORIGIN }))
+      .toEqual({ ok: true, origin: ORIGIN });
+  });
+});
