@@ -727,3 +727,68 @@ maybeDescribe('the cloud clears its approval record on every claim', () => {
     expect(trail).toEqual(['http:claim', 'approval:asked', 'http:approval', 'http:receipt']);
   });
 });
+
+maybeDescribe('a heartbeat the cloud rejects is written down', () => {
+  // Learned the hard way: every device call to staging started returning 500,
+  // `seen_at` went stale for an hour, and the only record of it anywhere was a
+  // field on the status object the Settings page polls. The log said nothing,
+  // so a workstation that had stopped reaching the cloud entirely looked
+  // exactly like a healthy one.
+  function cloudWhoseHeartbeatFails(error: string) {
+    let failing = true;
+    const fetchImpl: HttpFetch = async (_url, init) => {
+      const action = JSON.parse(init.body).action as string;
+      if (action !== 'heartbeat') return { status: 200, json: async () => ({ job: null }) };
+      if (failing) return { status: 500, json: async () => ({ error }) };
+      return { status: 200, json: async () => ({ accepted: true }) };
+    };
+    return { fetchImpl, recover: () => { failing = false; } };
+  }
+
+  function gatewayWith(fetchImpl: HttpFetch) {
+    const logs: Array<{ event: string; detail?: Record<string, unknown> }> = [];
+    const providers = new ProviderRegistry();
+    providers.register(recordingProvider());
+    const client = new WorkstationClient({
+      origin: 'https://wavi.example',
+      identity: { workstationId: 'ws_1', publicKey: 'p'.repeat(59), sign: () => 's'.repeat(86) },
+      fetchImpl, now,
+    });
+    const gateway = new WorkstationGateway({
+      client, journal: new ExecutionJournal({ db: db as unknown as JournalDb, now }),
+      providers, approver: yes, workstationId: 'ws_1', sessions: async () => [], now,
+      log: (event, detail) => void logs.push({ event, detail }),
+    });
+    return { gateway, logs };
+  }
+
+  it('logs the refusal, with the code the cloud gave', async () => {
+    const cloud = cloudWhoseHeartbeatFails('workstation-operation-failed');
+    const { gateway, logs } = gatewayWith(cloud.fetchImpl);
+    const res = await gateway.heartbeatOnce();
+    expect(res).toEqual({ ok: false, error: 'workstation-operation-failed' });
+    const line = logs.find((l) => l.event === 'gateway-heartbeat-rejected');
+    expect(line, JSON.stringify(logs)).toBeDefined();
+    expect(line!.detail).toEqual({ error: 'workstation-operation-failed' });
+  });
+
+  it('does not repeat the same refusal every twenty seconds', async () => {
+    // The point is a usable log, not a full one.
+    const cloud = cloudWhoseHeartbeatFails('workstation-operation-failed');
+    const { gateway, logs } = gatewayWith(cloud.fetchImpl);
+    await gateway.heartbeatOnce();
+    await gateway.heartbeatOnce();
+    await gateway.heartbeatOnce();
+    expect(logs.filter((l) => l.event === 'gateway-heartbeat-rejected')).toHaveLength(1);
+  });
+
+  it('says so when it starts reaching the cloud again', async () => {
+    const cloud = cloudWhoseHeartbeatFails('workstation-operation-failed');
+    const { gateway, logs } = gatewayWith(cloud.fetchImpl);
+    await gateway.heartbeatOnce();
+    cloud.recover();
+    expect(await gateway.heartbeatOnce()).toEqual({ ok: true });
+    expect(logs.find((l) => l.event === 'gateway-heartbeat-recovered')?.detail)
+      .toEqual({ after: 'workstation-operation-failed' });
+  });
+});

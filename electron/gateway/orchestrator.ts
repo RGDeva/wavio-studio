@@ -187,9 +187,20 @@ export class WorkstationGateway {
     });
     const res = await this.deps.client.heartbeat(status);
     if (res.ok) {
+      if (this.lastHeartbeatError) {
+        this.deps.log('gateway-heartbeat-recovered', { after: this.lastHeartbeatError });
+      }
       this.lastHeartbeatAt = status.heartbeatAt;
       this.lastHeartbeatError = null;
       return { ok: true };
+    }
+    // Say it once per transition, not once every twenty seconds. A rejected
+    // heartbeat was previously recorded only in the status object the UI
+    // polls, so from the log's point of view a workstation that had stopped
+    // reaching the cloud entirely was indistinguishable from a healthy one --
+    // `seen_at` went stale for an hour while nothing was written down.
+    if (this.lastHeartbeatError !== res.error) {
+      this.deps.log('gateway-heartbeat-rejected', { error: res.error });
     }
     this.lastHeartbeatError = res.error;
     return { ok: false, error: res.error };
