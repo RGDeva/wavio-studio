@@ -303,8 +303,18 @@ export class GatewayRuntime {
 
     const beat = () => void this.gateway!.heartbeatOnce().catch((e: any) =>
       this.opts.log('gateway-heartbeat-threw', { message: e?.message ?? 'unknown' }));
-    const poll = () => void this.gateway!.pollOnce().catch((e: any) =>
-      this.opts.log('gateway-poll-threw', { message: e?.message ?? 'unknown' }));
+    // Report what the poll decided, not only what it threw. Every failure
+    // short of an exception -- a refused claim, a command rejected at the
+    // boundary, a provider the cloud named that this machine does not resolve
+    // to -- used to be returned here and dropped on the floor, so a job that
+    // sat at "running" with no start and no receipt left no trace anywhere on
+    // this machine. An idle poll stays silent: it happens every few seconds.
+    const poll = () => void this.gateway!.pollOnce()
+      .then((outcome) => {
+        if (outcome.kind === 'idle') return;
+        this.opts.log(`gateway-poll-${outcome.kind}`, outcome as unknown as Record<string, unknown>);
+      })
+      .catch((e: any) => this.opts.log('gateway-poll-threw', { message: e?.message ?? 'unknown' }));
 
     beat();
     this.heartbeatTimer = setInterval(beat, HEARTBEAT_INTERVAL_MS);

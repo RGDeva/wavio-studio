@@ -7,10 +7,10 @@
  * refusal. Neither shows up as an exception, so both are asserted here against
  * the same rules the cloud's own handler applies.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   workstationOrigin, requesterUserIdFromToken, tokenFreshEnoughToPair,
-  PAIRING_TOKEN_MAX_AGE_MS, HEARTBEAT_INTERVAL_MS, GatewayRuntime,
+  PAIRING_TOKEN_MAX_AGE_MS, HEARTBEAT_INTERVAL_MS, POLL_INTERVAL_MS, GatewayRuntime,
 } from './runtime';
 import { ProviderRegistry } from '../providers/types';
 
@@ -251,5 +251,95 @@ describe('pairing uses the sign-in token, never the stored one', () => {
     const res = await r.pairWithOwnerToken(jwt({ sub: 'did:privy:a', iat: secs(NOW), exp: secs(NOW) + 60 }));
     expect(res.ok).toBe(false);
     expect((res as any).error).toMatch(/not configured/);
+  });
+});
+
+describe('a poll that fails without throwing still says so', () => {
+  // This is the diagnostic hole that cost a whole debugging session: pollOnce
+  // returns its outcome, start()'s poll callback used to discard it, and only
+  // an exception was ever logged. A job therefore sat at "running" in the
+  // cloud with no start, no receipt and not one line about it anywhere on this
+  // machine -- indistinguishable from a gateway that was never polling.
+  const ORIGIN = 'https://wavi-staging-rgdevas-projects.vercel.app';
+  const NOW = new Date('2026-11-28T12:00:00Z');
+
+  function runtime(refusal: string) {
+    const mem = new Map<string, string>([['workstation.paired', 'true']]);
+    const logs: Array<{ event: string; detail?: Record<string, unknown> }> = [];
+    const r = new GatewayRuntime({
+      env: { WAVI_WORKSTATION_ORIGIN: ORIGIN, WAVI_WORKSTATION_ENABLED: '1' },
+      store: {
+        get: (k) => mem.get(k) ?? null,
+        set: (k, v) => void mem.set(k, v),
+        protect: (s) => s,
+        unprotect: (s) => s,
+      },
+      db: { exec: () => undefined, prepare: () => ({ get: () => undefined, all: () => [], run: () => undefined }) } as any,
+      providers: new ProviderRegistry(),
+      getAuthToken: () => 'wv_stored',
+      askApproval: async () => false,
+      sessions: async () => [],
+      log: (event, detail) => void logs.push({ event, detail }),
+      fetchImpl: async (_u, init) => {
+        const body = JSON.parse(init.body);
+        if (body.action === 'claim') return { status: 400, json: async () => ({ error: refusal }) };
+        return { status: 200, json: async () => ({ accepted: true }) };
+      },
+      label: 'Wavi Studio',
+      now: () => NOW,
+    });
+    return { r, logs };
+  }
+
+  it('logs the refusal code the cloud returned for a claim', async () => {
+    vi.useFakeTimers();
+    try {
+      const { r, logs } = runtime('bad-proof');
+      r.start();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS + 50);
+      // Let the claim's promise chain settle.
+      await vi.advanceTimersByTimeAsync(0);
+      const poll = logs.find((l) => l.event.startsWith('gateway-poll-'));
+      expect(poll, JSON.stringify(logs)).toBeDefined();
+      expect(poll!.event).toBe('gateway-poll-error');
+      expect(JSON.stringify(poll!.detail)).toContain('bad-proof');
+      r.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays quiet while there is nothing to do', async () => {
+    vi.useFakeTimers();
+    try {
+      const mem = new Map<string, string>([['workstation.paired', 'true']]);
+      const logs: string[] = [];
+      const r = new GatewayRuntime({
+        env: { WAVI_WORKSTATION_ORIGIN: ORIGIN, WAVI_WORKSTATION_ENABLED: '1' },
+        store: {
+          get: (k) => mem.get(k) ?? null,
+          set: (k, v) => void mem.set(k, v),
+          protect: (s) => s,
+          unprotect: (s) => s,
+        },
+        db: { exec: () => undefined, prepare: () => ({ get: () => undefined, all: () => [], run: () => undefined }) } as any,
+        providers: new ProviderRegistry(),
+        getAuthToken: () => 'wv_stored',
+        askApproval: async () => false,
+        sessions: async () => [],
+        log: (event) => void logs.push(event),
+        fetchImpl: async () => ({ status: 200, json: async () => ({ job: null }) }),
+        label: 'Wavi Studio',
+        now: () => NOW,
+      });
+      r.start();
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 3 + 50);
+      await vi.advanceTimersByTimeAsync(0);
+      // An idle poll every five seconds must not fill the log.
+      expect(logs.filter((e) => e.startsWith('gateway-poll-'))).toEqual([]);
+      r.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

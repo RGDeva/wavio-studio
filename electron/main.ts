@@ -308,6 +308,15 @@ if (!gotSingleInstanceLock) {
   // by the try/catch as "already exists") — observed as a recurring
   // "no such column: local_status" error. Exit synchronously, before any
   // further module code (including the whenReady registration) can run.
+  //
+  // Say so before exiting. This path used to leave *nothing* behind: no log
+  // line, no stderr, no window. A launch that lost the lock was therefore
+  // indistinguishable from a build that crashed during boot, and cost an
+  // afternoon of diagnosis chasing a startup failure that had not happened.
+  // The exit is still immediate and still silent to the user; it is only the
+  // operator-facing record that changes.
+  mainLog(`--- another instance already holds the lock (channel=${isDev ? 'development' : isQaBuild ? 'qa' : 'production'}, bundle=${BUNDLE_ID}); this process is exiting ---`);
+  console.error('[wavi] Another instance of this build is already running; exiting.');
   app.quit();
   process.exit(0);
 }
