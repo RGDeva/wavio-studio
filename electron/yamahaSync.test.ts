@@ -1,0 +1,119 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { SyncAgent } from './syncAgent';
+import * as db from './db';
+
+vi.mock('./config', () => ({ API_BASE: 'https://api.test/api' }));
+vi.mock('./db', () => ({
+  getFileById: vi.fn(), getFilesByProject: vi.fn(() => []), getProjectById: vi.fn(),
+  updateProjectSyncStatus: vi.fn(), updateFileSyncStatus: vi.fn(), updateSyncItem: vi.fn(), logActivity: vi.fn(),
+}));
+vi.mock('./watcher', () => ({
+  fileChecksum: async (file: string) => {
+    const { readFileSync } = await import('node:fs');
+    const { createHash } = await import('node:crypto');
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+  },
+}));
+
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it('aborts and returns active work to the original profile queue at logout', async () => {
+  const agent = new SyncAgent({} as never, () => {});
+  agent.setAuthToken('old-token');
+  const controller = new AbortController();
+  agent['activeControllers'].set('queued', controller);
+  const waitForAbort = vi.spyOn(agent as any, 'syncFile').mockImplementation(async () => {
+    await new Promise<void>((_resolve, reject) => controller.signal.addEventListener('abort', () => reject(controller.signal.reason)));
+  });
+  const work = agent['processItem']({ id: 'queued', type: 'dependency_upload', project_id: 'project' }, controller.signal);
+  agent.setAuthToken(null);
+  await work;
+  expect(waitForAbort).toHaveBeenCalledOnce();
+  expect(db.updateSyncItem).toHaveBeenLastCalledWith('queued', { status: 'pending', started_at: null, error_message: null });
+});
+
+it('restarts a large interrupted bounce, recovers a lost confirmation, and scopes export revisions to the project', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-yamaha-sync-'));
+  const original = join(root, 'Mix.wav');
+  const renamed = join(root, 'Mix v2.wav');
+  const versions: Array<{ localProjectId: string; sha256: string }> = [];
+  let reservation: { sha256: string; storageKey: string } | undefined;
+  let objectExists = false;
+  let interruptions = 1;
+  let lostConfirmations = 1;
+  let puts = 0;
+  const json = (data: unknown) => Response.json(data);
+  const fetchStub = vi.fn(async (url: string, opts: RequestInit) => {
+    if (opts.method === 'PUT') {
+      puts++;
+      let bytes = 0;
+      for await (const chunk of opts.body as unknown as AsyncIterable<Buffer>) {
+        bytes += chunk.length;
+        if (interruptions > 0) {
+          interruptions--;
+          throw new Error('Interrupted');
+        }
+      }
+      expect(bytes).toBe(5_000_000);
+      objectExists = true;
+      return new Response(null, { status: 200 });
+    }
+    const body = JSON.parse(opts.body as string);
+    if (url.endsWith('/storage/presign')) {
+      if (reservation?.sha256 !== body.sha256) {
+        reservation = { sha256: body.sha256, storageKey: `owner/${body.sha256}` };
+        objectExists = false;
+      }
+      return json({ ...reservation, deduplicated: objectExists, uploadUrl: 'https://storage.test/put' });
+    }
+    if (url.endsWith('/storage/confirm')) {
+      expect(objectExists).toBe(true);
+      expect(body).toEqual(reservation);
+      if (lostConfirmations > 0) {
+        lostConfirmations--;
+        throw new Error('Confirmation response lost');
+      }
+      return json({ ...body, confirmed: true });
+    }
+    if ((opts.headers as Record<string, string>)['X-Desktop-Action'] === 'daw-sync') {
+      versions.push(body);
+      return json({ projectId: `cloud-${body.localProjectId}`, projectVersionId: `revision-${versions.length}` });
+    }
+    return json({ assetId: 'asset', fileUrl: 'https://storage.test/read' });
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  vi.mocked(db.getProjectById).mockImplementation(id => ({ cloud_id: `cloud-${id}` }));
+  const attempt = (file: string, id: string, project: string, queueProject = project) => {
+    vi.mocked(db.getFileById).mockReturnValue({ id, file_path: file, file_name: file.split('/').pop(), project_id: project });
+    const agent = new SyncAgent({} as never, () => {});
+    agent.setAuthToken('test-token');
+    return agent['syncFile']({ id: 'queue', file_id: id, project_id: queueProject }, new AbortController().signal);
+  };
+  try {
+    writeFileSync(original, Buffer.alloc(5_000_000, 1));
+    await expect(attempt(original, 'mix', 'song-a')).rejects.toThrow('Interrupted');
+    await expect(attempt(original, 'mix', 'song-a')).rejects.toThrow('Confirmation response lost');
+    expect(versions).toHaveLength(0);
+    expect(db.updateFileSyncStatus).not.toHaveBeenCalled();
+    await attempt(original, 'mix', 'song-a');
+    expect(puts).toBe(2);
+    writeFileSync(original, Buffer.alloc(5_000_000, 2));
+    await attempt(original, 'mix', 'song-a');
+    writeFileSync(renamed, Buffer.alloc(5_000_000, 2));
+    await attempt(renamed, 'mix-v2', 'song-a');
+    await attempt(renamed, 'mix-v2', 'song-a');
+    const before = fetchStub.mock.calls.length;
+    await attempt(original, 'other-mix', 'song-b', 'song-a');
+    expect(fetchStub).toHaveBeenCalledTimes(before);
+    await attempt(original, 'other-mix', 'song-b');
+    expect(versions.map(v => v.localProjectId)).toEqual(['song-a', 'song-a', 'song-a', 'song-a', 'song-b']);
+    expect(versions[0].sha256).not.toBe(versions[1].sha256);
+    expect(versions[1].sha256).not.toBe(versions[2].sha256);
+    expect(versions[2].sha256).toBe(versions[3].sha256);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

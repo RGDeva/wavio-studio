@@ -16,7 +16,7 @@
  *
  * Pure except for the injected provider call.
  */
-import type { AssistantContext } from './assistantContext';
+import { isLatestBounceQuestion, type AssistantContext } from './assistantContext';
 import { buildGroundedPrompt, verifyGrounded, contextItemIds, type GroundingResult } from './grounding';
 import { parseModelResponse, validateCitations, type Confidence } from './modelResponse';
 import { validateProposedAction, type ValidatedAction } from './agentActions';
@@ -65,6 +65,13 @@ function list(items: string[], max = 4): string {
  * including saying "I don't know" when that is the honest answer.
  */
 export function buildDeterministicAnswer(ctx: AssistantContext): string {
+  if (isLatestBounceQuestion(ctx.query)) {
+    if (!ctx.project) return 'Open a project to find its latest local bounce.';
+    const latest = ctx.files[0];
+    return latest
+      ? `The latest local bounce in ${ctx.project.name} is ${latest.name}. This does not tell me which mix you shared.`
+      : `I don't have a local bounce indexed for ${ctx.project.name}.`;
+  }
   const parts: string[] = [];
 
   if (ctx.userMemory.length) {

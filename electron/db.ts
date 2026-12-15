@@ -820,7 +820,7 @@ export function upsertFile(file: {
       role = COALESCE(excluded.role, files.role),
       modified_at = excluded.modified_at,
       sync_status = CASE
-        WHEN excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
+        WHEN excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
         THEN 'pending'
         ELSE files.sync_status
       END

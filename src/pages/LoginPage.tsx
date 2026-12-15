@@ -45,6 +45,10 @@ export function LoginPage({ onLogin }: LoginPageProps) {
       setDiagnosticId(makeDiagnosticId());
       if (reason === 'exchange-failed') {
         setError('Sign in failed — check your internet connection and try again.');
+      } else if (reason === 'different-profile-account') {
+        setError('This Studio profile belongs to another Wavi account. Use a separate Studio profile to sign in.');
+      } else if (reason === 'account-unverified') {
+        setError('Studio could not verify your Wavi account. Check your connection and try again.');
       } else {
         setError('Sign in failed. Please try again.');
       }

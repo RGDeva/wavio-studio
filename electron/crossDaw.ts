@@ -90,7 +90,7 @@ export const DAWPROJECT_IMPORT_SUPPORT: Readonly<Record<string, boolean>> = {
 };
 
 const STEM_HINT = /(^|\/)(stems?|tracks?|multitrack)(\/|$)/i;
-const RENDER_HINT = /(^|\/)(bounce|bounces|render|renders|master|mixdown|preview)[^/]*$/i;
+const RENDER_HINT = /(^|\/)(bounce|bounces|render|renders|master|mixdown|preview|mix(?:[ _-]+(?:v|version[ _-]*)?\d+)?\.)[^/]*$/i;
 
 function isAudio(a: PortableAsset): boolean {
   return a.role === 'stem' || a.role === 'audio';

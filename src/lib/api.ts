@@ -285,12 +285,14 @@ export interface WaviAPI {
       projectId: string;
       cloudProjectId?: string;
       projectVersionId?: string;
+      excludedFileIds?: string[];
       allowDownload?: boolean;
       expiresAt?: string;
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => Promise<{ linkUrl?: string; trackingId?: string; versionId?: string; error?: string }>;
     revokeLink: (opts: { trackingId: string }) => Promise<{ success?: boolean; error?: string }>;
     getCloudFiles: (opts: { cloudProjectId: string }) => Promise<{ assets?: unknown[]; versions?: unknown[]; error?: string }>;
+    takeOpenLink: () => Promise<string | null>;
     onOpenLink: (cb: (data: { token: string }) => void) => void;
   };
   /** Project Brain — local knowledge, and the local agent above it. */
@@ -441,7 +443,7 @@ const _stub: WaviAPI = {
     inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
     publishContribution: _noop, respondContribution: _noop, withdrawContribution: _noop,
   },
-  project: { publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, onOpenLink: () => {} },
+  project: { publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, takeOpenLink: _noop, onOpenLink: () => {} },
   brain: { modelStatus: _noop, ask: _noop, proposeAction: _noop, confirmAction: _noop, cancelAction: _noop },
   app: { relaunch: _noop },
   bounces: { getPending: () => Promise.resolve([]), resolve: _noop },

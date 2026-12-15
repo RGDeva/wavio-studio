@@ -460,7 +460,7 @@ export class WatcherManager {
     // Reconciliation: check if this new file matches a recently-unlinked missing file
     // If a confident match is found, repoint the existing record and skip the normal upsert.
     if (event === 'add') {
-      const reconciled = await this.tryReconcile(filePath, stats);
+      const reconciled = await this.tryReconcile(filePath, stats, projectId);
       if (reconciled) return;
     }
 
@@ -694,8 +694,8 @@ export class WatcherManager {
    * Checks whether the new file matches any missing candidate and reconciles.
    * Returns true if reconciliation happened (caller should skip normal upsert).
    */
-  private async tryReconcile(newPath: string, stats: fs.Stats): Promise<boolean> {
-    const missing = getMissingFiles();
+  private async tryReconcile(newPath: string, stats: fs.Stats, projectId?: string): Promise<boolean> {
+    const missing = getMissingFiles().filter(file => (file.project_id ?? undefined) === projectId);
     if (missing.length === 0) return false;
 
     const newName = path.basename(newPath);

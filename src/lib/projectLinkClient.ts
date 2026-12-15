@@ -22,6 +22,7 @@ export interface CreateProjectLinkOpts {
   projectId: string;
   cloudProjectId?: string;
   projectVersionId?: string;
+  excludedFileIds?: string[];
   allowDownload?: boolean;
   expiresAt?: string;
   collaboratorMode?: 'view' | 'comment' | 'edit';

@@ -14,10 +14,10 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 // ── Window management ─────────────────────────────────────────────────────────
 
-export function initCopilot(store: any) {
+export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>) {
   _store = store;
   registerHotkey();
-  registerIpcHandlers();
+  registerIpcHandlers(answerMixQuestion);
 }
 
 function createOverlayWindow() {
@@ -219,7 +219,7 @@ export async function buildProjectContext(requestedProjectId?: string | null): P
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
-function registerIpcHandlers() {
+function registerIpcHandlers(answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>) {
   if (_ipcRegistered) return;
   _ipcRegistered = true;
   ipcMain.handle('copilot:close', () => {
@@ -264,6 +264,12 @@ function registerIpcHandlers() {
 
   ipcMain.handle('copilot:chat', async (_e, messages: Array<{ role: string; content: string }>, context: ProjectContext | null) => {
     const token = getAuthToken();
+    const latest = messages.at(-1);
+    if (latest?.role === 'user' && typeof latest.content === 'string') {
+      const answer = await answerMixQuestion(latest.content, context?.projectId ?? null);
+      if (answer !== null) return answer;
+    }
+    if (getAuthToken() !== token) return 'The Studio session changed.';
     return runAgentChat(messages, context, token);
   });
 

@@ -86,6 +86,8 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [sharingProject, setSharingProject] = useState(false);
+  const [shareSelection, setShareSelection] = useState<{ projectId: string; excluded: string[] }>({ projectId: project.id, excluded: [] });
+  const excludedFileIds = shareSelection.projectId === project.id ? shareSelection.excluded : [];
   const [prioritizing, setPrioritizing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(ROLE_ORDER));
   const [showListenPanel, setShowListenPanel] = useState(false);
@@ -300,6 +302,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
       const result = await linkClientRef.current.create({
         projectId: project.id,
         cloudProjectId: project.cloud_id ?? undefined,
+        excludedFileIds,
         allowDownload: true,
       });
       if (result.kind === 'confirmed') {
@@ -422,11 +425,29 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                 {!publishingBack && <ArrowRight />} {returnAffordance.label}
               </Button>
             )}
-            <Button variant="secondary" onClick={handleShareProject} loading={sharingProject} disabled={!cloudReady}
-              title={cloudReady ? 'Share the full project (restore + open in DAW)' : 'Available once the project is synced'}>
+            <Button variant="secondary" onClick={handleShareProject} loading={sharingProject} disabled={!cloudReady || loading}
+              title={cloudReady ? 'Share a version with the selected files' : 'Available once the project is synced'}>
               {!sharingProject && <Package />} Share Project
             </Button>
           </div>
+          <details className="text-xs text-foreground/70">
+            <summary className="cursor-pointer">Project Link files · {excludedFileIds.length} excluded</summary>
+            <p className="my-2">Uncheck files to keep them out of the new Project Link. This does not change existing links.</p>
+            <div className="max-h-36 overflow-y-auto space-y-1">
+              {files.filter(file => file.role !== 'project').map(file => (
+                <label key={file.id} className="flex gap-2 items-center" title={file.file_path}>
+                  <input type="checkbox" checked={!excludedFileIds.includes(file.id)} disabled={sharingProject} onChange={event => {
+                    const include = event.target.checked;
+                    setShareSelection(previous => {
+                      const current = previous.projectId === project.id ? previous.excluded : [];
+                      return { projectId: project.id, excluded: include ? current.filter(id => id !== file.id) : [...current, file.id] };
+                    });
+                  }} />
+                  {file.file_name}
+                </label>
+              ))}
+            </div>
+          </details>
           <div className="flex items-center gap-2 flex-wrap">
             <Button variant="ghost" size="compact" onClick={() => setShowListenPanel((v) => !v)} disabled={!cloudReady}
               title={cloudReady ? 'Share a playable Listen Link' : 'Available once the project is synced'}>

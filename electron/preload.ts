@@ -197,12 +197,14 @@ contextBridge.exposeInMainWorld('waviAPI', {
       projectId: string;
       cloudProjectId?: string;
       projectVersionId?: string;
+      excludedFileIds?: string[];
       allowDownload?: boolean;
       expiresAt?: string;
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => ipcRenderer.invoke('project:createLink', opts),
     revokeLink: (opts: { trackingId: string }) => ipcRenderer.invoke('project:revokeLink', opts),
     getCloudFiles: (opts: { cloudProjectId: string }) => ipcRenderer.invoke('project:getCloudFiles', opts),
+    takeOpenLink: () => ipcRenderer.invoke('project:takeOpenLink'),
     onOpenLink: (cb: (data: { token: string }) => void) => {
       ipcRenderer.on('project:open-link', (_e, data) => cb(data));
     },
