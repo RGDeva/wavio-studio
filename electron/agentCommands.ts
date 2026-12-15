@@ -54,7 +54,7 @@ export function isIndexedAudioStem(file: IndexedFile): boolean {
   if (!/\.(wav|aiff?|flac|mp3|m4a|aac|ogg|opus)$/i.test(file.file_name)) return false;
   const underStemsFolder = file.file_path.toLowerCase().split(/[/\\]/).slice(0, -1).includes('stems');
   const name = basenameWords(file.file_name);
-  return underStemsFolder || (name.includes('stem') && !name.includes('take'));
+  return underStemsFolder || (name.includes('stem') && !name.some(word => ['take', 'reference', 'ref'].includes(word)));
 }
 
 interface CommandDependencies {

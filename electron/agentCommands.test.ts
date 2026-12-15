@@ -54,6 +54,9 @@ describe('Studio agent commands', () => {
     ['/Project/Exports/Bass Stem Render.wav', 'Bass', true],
     ['/Project/Vocals/Vocal Take.wav', 'Vocal', false],
     ['/Project/Vocals/Vocal Stem Take.wav', 'Vocal', false],
+    ['/Project/References/Bass Stem Reference.wav', 'Bass', false],
+    ['/Project/References/Bass Stem Ref.wav', 'Bass', false],
+    ['/Project/Stems/Bass Stem Reference.wav', 'Bass', true],
     ['/Project/Stems/Vocal Take.wav', 'Vocal', true],
   ] as const)('applies the shared stem rule to %s', async (filePath, role, isStem) => {
     const { execute, files } = setup();
