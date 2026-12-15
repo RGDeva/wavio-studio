@@ -912,9 +912,9 @@ export function getFileStats() {
   };
 }
 
-export function updateFileSyncStatus(id: string, status: string, cloudUrl?: string, cloudAssetId?: string) {
-  db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
-    .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);
+export function updateFileSyncStatus(id: string, status: string, cloudUrl?: string, cloudAssetId?: string, uploadedChecksum?: string) {
+  db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = COALESCE(?, checksum) WHERE id = ?')
+    .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploadedChecksum ?? null, id);
 }
 
 // ── Sync Queue ────────────────────────────────────────────────────────────────
@@ -1204,8 +1204,12 @@ export function recordSyncedBounce(version: {
   db.transaction(() => {
     const existing = db.prepare(
       'SELECT id FROM versions WHERE id = ? OR (project_id = ? AND file_path = ? AND checksum = ?)',
-    ).get(version.id, version.project_id, version.file_path, version.checksum);
-    if (!existing) createVersion({ ...version, version_type: 'bounce' });
+    ).get(version.id, version.project_id, version.file_path, version.checksum) as { id: string } | undefined;
+    if (existing) {
+      db.prepare('UPDATE versions SET label = ? WHERE id = ?').run(version.label, existing.id);
+    } else {
+      createVersion({ ...version, version_type: 'bounce' });
+    }
   })();
 }
 
@@ -1256,15 +1260,8 @@ export function resolveBounceCandidate(id: string, status: 'confirmed' | 'ignore
   db.prepare("UPDATE bounce_candidates SET status = ? WHERE id = ?").run(status, id);
 }
 
-/** Returns true if a version with this checksum already exists for the project. */
-export function versionExistsByChecksum(projectId: string, checksum: string): boolean {
-  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND checksum = ?').get(projectId, checksum);
-  return !!row;
-}
-
-/** Returns true if a version pointing at this exact file_path already exists for the project. */
-export function versionExistsByPath(projectId: string, filePath: string): boolean {
-  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND file_path = ?').get(projectId, filePath);
+export function hasBounceRevision(projectId: string, filePath: string, checksum: string): boolean {
+  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND file_path = ? AND checksum = ?').get(projectId, filePath, checksum);
   return !!row;
 }
 

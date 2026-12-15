@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { execFile } from 'child_process';
 import os from 'os';
-import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, versionExistsByChecksum, versionExistsByPath, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
+import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
 import { detectBpm } from './bpmDetector';
@@ -4180,6 +4180,9 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
       project_id: c.project_id ?? undefined });
     return;
   }
+  const activeToken = getDecryptedToken();
+  const checksum = await fileChecksum(c.file_path).catch(() => null);
+  if (!checksum || getDecryptedToken() !== activeToken) return;
 
   // Ensure we have a files row for this bounce (needed for syncAgent.syncFile)
   const existingFiles = c.project_id ? (getFilesByProject(c.project_id) as any[]) : [];
@@ -4194,7 +4197,7 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
       file_name: c.file_name,
       file_type: ext,
       file_size: c.file_size ?? 0,
-      checksum: c.checksum ?? undefined,
+      checksum,
       role: c.role ?? label,
       created_at: now,
       modified_at: now,
@@ -4202,17 +4205,10 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
     fileRow = { id: fid };
   }
 
-  // Version dedup: skip if same checksum or path already recorded
   const projectId = c.project_id as string | null;
-  if (projectId) {
-    if (c.checksum && versionExistsByChecksum(projectId, c.checksum)) {
-      mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId });
-      return;
-    }
-    if (versionExistsByPath(projectId, c.file_path)) {
-      mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId });
-      return;
-    }
+  if (projectId && hasBounceRevision(projectId, c.file_path, checksum)) {
+    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId });
+    return;
   }
 
   const versionId = crypto.randomUUID();
@@ -4222,8 +4218,8 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
       project_id: projectId,
       file_path: c.file_path,
       file_size: c.file_size ?? 0,
-      checksum: c.checksum ?? undefined,
-      label,
+      checksum,
+      label: c.file_name,
       version_type: label,
       confirmed: 1,
       created_at: now,

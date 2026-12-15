@@ -558,7 +558,6 @@ export class SyncAgent {
 
     const stats = fs.statSync(file.file_path);
     const checksum = await fileChecksum(file.file_path);
-    if (file.checksum && checksum !== file.checksum) throw new Error('File changed before sync; waiting for the watcher to index the new revision');
     const assertUnchanged = () => {
       const current = fs.statSync(file.file_path);
       if (current.size !== stats.size || current.mtimeMs !== stats.mtimeMs || current.ino !== stats.ino) {
@@ -714,7 +713,7 @@ export class SyncAgent {
       });
     }
     // Store cloud asset ID so share link creation can use it without a round-trip
-    updateFileSyncStatus(file.id, 'synced', regData.fileUrl ?? presignData.storageKey, regData.assetId ?? undefined);
+    updateFileSyncStatus(file.id, 'synced', regData.fileUrl ?? presignData.storageKey, regData.assetId, checksum);
 
     this.onProgress({
       itemId: item.id,

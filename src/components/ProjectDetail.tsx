@@ -172,14 +172,15 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     let request = 0;
     const refresh = (progress: unknown) => {
       const p = progress as { projectId?: string; type?: string; status?: string };
-      if (p?.projectId !== project.id || p.type !== 'file' || p.status !== 'completed') return;
+      if (p?.projectId !== project.id || (p.type !== 'version_created' && (p.type !== 'file' || p.status !== 'completed'))) return;
       const current = ++request;
       api.versions.getByProject(project.id).then((rows) => {
         if (active && current === request && Array.isArray(rows)) setVersions(rows);
       }).catch(() => {});
     };
     api.on('sync:progress', refresh);
-    return () => { active = false; api.off('sync:progress', refresh); };
+    api.on('watcher:event', refresh);
+    return () => { active = false; api.off('sync:progress', refresh); api.off('watcher:event', refresh); };
   }, [project.id]);
 
   // DAW compatibility report for this project (stale-async guarded by project id).

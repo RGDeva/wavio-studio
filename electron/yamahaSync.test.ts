@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SyncAgent } from './syncAgent';
 import * as db from './db';
@@ -132,7 +133,7 @@ it('restarts a large interrupted bounce, recovers a lost confirmation, and scope
   vi.stubGlobal('fetch', fetchStub);
   vi.mocked(db.getProjectById).mockImplementation(id => ({ cloud_id: `cloud-${id}` }));
   const attempt = (file: string, id: string, project: string, queueProject = project) => {
-    vi.mocked(db.getFileById).mockReturnValue({ id, file_path: file, file_name: file.split('/').pop(), project_id: project });
+    vi.mocked(db.getFileById).mockReturnValue({ id, file_path: file, file_name: file.split('/').pop(), project_id: project, checksum: createHash('sha256').update(Buffer.alloc(5_000_000, 1)).digest('hex') });
     const agent = new SyncAgent({} as never, () => {});
     agent.setAuthToken('test-token');
     return agent['syncFile']({ id: 'queue', file_id: id, project_id: queueProject }, new AbortController().signal);
@@ -147,6 +148,8 @@ it('restarts a large interrupted bounce, recovers a lost confirmation, and scope
     expect(puts).toBe(2);
     writeFileSync(original, Buffer.alloc(5_000_000, 2));
     await attempt(original, 'mix', 'song-a');
+    const uploadedHash = createHash('sha256').update(Buffer.alloc(5_000_000, 2)).digest('hex');
+    expect(db.updateFileSyncStatus).toHaveBeenLastCalledWith('mix', 'synced', 'https://storage.test/read', 'asset', uploadedHash);
     writeFileSync(renamed, Buffer.alloc(5_000_000, 2));
     await attempt(renamed, 'mix-v2', 'song-a');
     await attempt(renamed, 'mix-v2', 'song-a');
@@ -159,7 +162,7 @@ it('restarts a large interrupted bounce, recovers a lost confirmation, and scope
     expect(versions[1].sha256).not.toBe(versions[2].sha256);
     expect(versions[2].sha256).toBe(versions[3].sha256);
     expect(db.recordSyncedBounce).toHaveBeenNthCalledWith(2, expect.objectContaining({
-      id: 'revision-2', project_id: 'song-a', label: 'Mix.wav',
+      id: 'revision-2', project_id: 'song-a', label: 'Mix.wav', checksum: uploadedHash,
     }));
     expect(db.recordSyncedBounce).toHaveBeenNthCalledWith(3, expect.objectContaining({
       id: 'revision-3', project_id: 'song-a', label: 'Mix v2.wav',
