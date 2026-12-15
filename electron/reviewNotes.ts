@@ -91,21 +91,28 @@ function parseNoteSelector(query: string) {
   const [, prefix = '', from = '', about = ''] = match;
   const possessive = /^(.+?)['’]s(?:\s+(.+))?$/iu.exec(prefix);
   const author = words([possessive?.[1], from].filter(Boolean).join(' '));
-  const topic = searchTerms([possessive ? possessive[2] : prefix, about].filter(Boolean).join(' '));
+  const topic = [possessive ? possessive[2] ?? '' : prefix, about].flatMap(value => searchTerms(value));
   return author.length || topic.length ? { author, topic } : null;
 }
 
 function matchesNote(note: ReviewNote, selector: NonNullable<ReturnType<typeof parseNoteSelector>>) {
   const author = words(note.author);
-  const text = searchTerms(note.text);
+  const text = searchTerms(note.text, true);
   return selector.author.every(word => author.includes(word)) &&
     selector.topic.every(word => text.includes(word));
 }
 
 const searchStopwords = new Set(['a', 'an', 'the', 'about', 'on', 'for']);
-function searchTerms(value: string) {
-  return words(value.replace(/['’]s\b/giu, '')).filter((word, i, terms) =>
-    !searchStopwords.has(word) || (word === 'a' && ['major', 'minor'].includes(terms[i + 1])));
+const musicalKey = /(?<![\p{L}\p{N}])([a-g][#♯b♭]?)\s+(major|minor)(?![\p{L}\p{N}])/giu;
+
+function searchTerms(value: string, includeKeyWords = false) {
+  const keys: string[] = [];
+  const text = value.replace(musicalKey, (phrase: string, root: string, mode: string, offset: number) => {
+    if (root === 'a' && /^\s+\p{L}/u.test(value.slice(offset + phrase.length))) return phrase;
+    keys.push(`${root.toLowerCase().replace('♯', '#').replace('♭', 'b')} ${mode.toLowerCase()}`);
+    return includeKeyWords ? phrase : ' ';
+  });
+  return [...keys, ...words(text.replace(/['’]s\b/giu, '')).filter(word => !searchStopwords.has(word))];
 }
 
 function playerAt(playerUrl: string | null, webBase: string, seconds: number): string | null {

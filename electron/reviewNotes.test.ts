@@ -46,9 +46,17 @@ describe('navigate_to_comment', () => {
   it('distinguishes A minor from other minor keys without matching the article a', async () => {
     const aMinor = { ...note, text: 'Try an A minor chord' };
     const dMinor = { ...note, commentId: 'd-minor', text: 'Try a different D minor chord' };
-    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [aMinor, dMinor] }] }));
+    const splitKeys = { ...note, commentId: 'split-keys', text: 'Try A major here and D minor in the chorus' };
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [aMinor, dMinor, splitKeys] }] }));
     expect(await service.execute(typedCommentAction("Take me to Maya’s note about A minor", projectId)))
       .toMatchObject({ status: 'opened_player', note: { commentId: aMinor.commentId } });
+  });
+  it('treats a minor tweak as a topic, not a musical key', async () => {
+    const { service } = setup(async () => Response.json({
+      versions: [{ ...v1, notes: [{ ...note, text: 'Minor tweak: bring up the vocal' }] }],
+    }));
+    expect(await service.execute(typedCommentAction("Take me to Maya's note about a minor tweak", projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: note.commentId } });
   });
   it('runs typed and Agent proposals identically and opens v1 when v2 exists and no DAW can seek', async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ versions: [v2, v1] }));
