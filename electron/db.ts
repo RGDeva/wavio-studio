@@ -1480,7 +1480,8 @@ export function getMissingFiles(): Array<{ id: string; file_path: string; file_n
 
 /**
  * Reconcile a rename/move: repoint an existing file record to its new path.
- * Preserves the original id, project_id, cloud_asset_id, tags, and analysis.
+ * Preserves the original id, project_id, cloud_asset_id, tags, and analysis,
+ * and retargets any pending bounce confirmation to the new path.
  * Returns whether the current project's existing asset can be reused.
  */
 export function reconcileMovedFile(opts: {
@@ -1489,18 +1490,29 @@ export function reconcileMovedFile(opts: {
   newSize: number;
   newMtime: string;
 }): boolean {
-  const moved = db.prepare(`
-    UPDATE files
-    SET file_path=?, file_name=?, file_size=?, modified_at=?,
-        -- A move is the SAME file observed elsewhere: the row is updated in
-        -- place, so discovered_at survives and no fake new identity is created.
-        last_seen_at=?,
-        local_status='present', reconciled_from=file_path,
-        sync_status=CASE WHEN sync_status='synced' AND NULLIF(cloud_asset_id, '') IS NOT NULL THEN 'synced' ELSE 'pending' END
-    WHERE id=?
-    RETURNING sync_status
-  `).get(opts.newPath, require('path').basename(opts.newPath), opts.newSize, opts.newMtime, opts.newMtime, opts.id) as { sync_status: string } | undefined;
-  return moved?.sync_status === 'synced';
+  return db.transaction(() => {
+    const fileName = path.basename(opts.newPath);
+    const moved = db.prepare(`
+      UPDATE files
+      SET file_path=?, file_name=?, file_size=?, modified_at=?,
+          -- A move is the SAME file observed elsewhere: the row is updated in
+          -- place, so discovered_at survives and no fake new identity is created.
+          last_seen_at=?,
+          local_status='present', reconciled_from=file_path,
+          sync_status=CASE WHEN sync_status='synced' AND NULLIF(cloud_asset_id, '') IS NOT NULL THEN 'synced' ELSE 'pending' END
+      WHERE id=?
+      RETURNING sync_status, reconciled_from, project_id
+    `).get(opts.newPath, fileName, opts.newSize, opts.newMtime, opts.newMtime, opts.id) as
+      { sync_status: string; reconciled_from: string; project_id: string | null } | undefined;
+    if (!moved) return false;
+
+    db.prepare(`
+      UPDATE OR REPLACE bounce_candidates
+      SET file_path = ?, file_name = ?, file_size = ?, project_id = ?
+      WHERE file_path = ? AND status = 'pending'
+    `).run(opts.newPath, fileName, opts.newSize, moved.project_id, moved.reconciled_from);
+    return moved.sync_status === 'synced';
+  })();
 }
 
 /** Mark a previously-missing file as present again (e.g. restored from backup). */

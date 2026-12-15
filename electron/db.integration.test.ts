@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { associateUnclaimedFilesInDirectory, getFileById, getFilesByProject, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
+import { associateUnclaimedFilesInDirectory, getBounceCandidateById, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
 
@@ -128,6 +128,46 @@ it.each([
         })]));
       }
     });
+  } finally {
+    await watcher.stopAll();
+    clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
+    for (const timer of watcher['pendingReconciliation'].values()) clearTimeout(timer);
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('keeps the original bounce prompt actionable when an unsynced export is renamed', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-bounce-prompt-rename-'));
+  const db = initDatabaseForTesting(':memory:');
+  const watcher = new WatcherManager(db, () => {});
+  try {
+    const dir = join(root, 'Exports');
+    mkdirSync(dir);
+    const projectPath = join(root, 'song.rpp');
+    const now = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: 'song', project_name: 'Song', file_path: projectPath, daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    watcher['projectMap'].set(projectPath, 'song');
+    const original = join(dir, 'Mix.wav');
+    const renamed = join(dir, 'Mix v2.wav');
+    writeFileSync(original, 'first export');
+    watcher['handleFileEvent']('add', original);
+    await vi.waitFor(() => {
+      expect(getPendingBounceCandidates()).toMatchObject([{ file_path: original }]);
+      expect(getSyncQueue()).toMatchObject([{ project_id: 'song', file_name: 'Mix.wav', status: 'pending' }]);
+    });
+    const [pending] = getPendingBounceCandidates() as Array<{ id: string }>;
+    const [upload] = getSyncQueue() as Array<{ id: string; file_id: string }>;
+    updateSyncItem(upload.id, { status: 'failed' });
+    rmSync(original);
+    watcher['handleFileEvent']('unlink', original);
+    writeFileSync(renamed, 'first export');
+    watcher['handleFileEvent']('add', renamed);
+    await vi.waitFor(() => expect(getSyncQueue()).toEqual(expect.arrayContaining([
+      expect.objectContaining({ project_id: 'song', file_id: upload.file_id, file_name: 'Mix v2.wav', status: 'pending' }),
+    ])));
+    expect(getPendingBounceCandidates()).toMatchObject([{ id: pending.id, file_path: renamed, file_name: 'Mix v2.wav', project_id: 'song' }]);
+    expect(existsSync(getBounceCandidateById(pending.id).file_path)).toBe(true);
   } finally {
     await watcher.stopAll();
     clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
