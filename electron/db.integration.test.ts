@@ -18,7 +18,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { join } from 'path';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 
@@ -132,6 +132,44 @@ it.each([
     await watcher.stopAll();
     clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
     for (const timer of watcher['pendingReconciliation'].values()) clearTimeout(timer);
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('uses the stored mix owner when the watcher resolves an overlapping project first', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-overlapping-projects-'));
+  const db = initDatabaseForTesting(':memory:');
+  const watcher = new WatcherManager(db, () => {});
+  const prepare = vi.spyOn(db, 'prepare');
+  try {
+    const child = join(root, 'Child');
+    mkdirSync(child);
+    const filePath = join(child, 'Mix.wav');
+    const checksum = createHash('sha256').update('mix').digest('hex');
+    const now = '2026-10-01T12:00:00.000Z';
+    for (const [id, dir] of [['parent', root], ['child', child]]) {
+      const project = join(dir, 'song.rpp');
+      upsertProject({ id, project_name: id, file_path: project, daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+      watcher['projectMap'].set(project, id);
+    }
+    writeFileSync(filePath, 'mix');
+    upsertFile({ id: 'mix', project_id: 'child', file_path: filePath, file_name: 'Mix.wav', file_type: 'wav', file_size: 3, checksum, created_at: now, modified_at: now });
+    updateFileSyncStatus('mix', 'synced', undefined, 'child-asset');
+    utimesSync(filePath, new Date(now), new Date('2026-10-02T12:00:00.000Z'));
+
+    watcher['handleFileEvent']('change', filePath);
+    await vi.waitFor(() => expect(prepare).toHaveBeenCalledWith(expect.stringContaining('SELECT checksum,')));
+    expect(getFileById('mix')).toMatchObject({ project_id: 'child', sync_status: 'synced', cloud_asset_id: 'child-asset' });
+    expect(getSyncQueue()).toEqual([]);
+
+    writeFileSync(filePath, 'changed mix');
+    watcher['handleFileEvent']('change', filePath);
+    await vi.waitFor(() => expect(getSyncQueue()).toMatchObject([{ project_id: 'child', file_id: 'mix', status: 'pending' }]));
+  } finally {
+    prepare.mockRestore();
+    await watcher.stopAll();
+    clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
     db.close();
     rmSync(root, { recursive: true, force: true });
   }

@@ -477,8 +477,9 @@ export class WatcherManager {
       const existingRow = this.db
         .prepare('SELECT checksum, project_id, local_status, sync_status, cloud_asset_id FROM files WHERE file_path = ?')
         .get(filePath) as { checksum: string; project_id: string | null; local_status: string; sync_status: string; cloud_asset_id: string } | undefined;
+      const ownerProjectId = existingRow?.project_id ?? projectId;
       if (existingRow?.cloud_asset_id && existingRow.sync_status === 'synced' && existingRow.checksum === checksum &&
-          existingRow.project_id === (projectId ?? null) && existingRow.local_status !== 'missing') {
+          existingRow.project_id === (ownerProjectId ?? null) && existingRow.local_status !== 'missing') {
         return; // same content, already registered — nothing to do
       }
 
@@ -492,10 +493,10 @@ export class WatcherManager {
       // dangling id both defeats dedup (duplicate active rows per rescan) and
       // forces syncAgent into its file_name fallback lookup.
       let resolvedFileId = fileId;
-      if (projectId) {
+      if (ownerProjectId) {
         upsertFile({
           id: fileId,
-          project_id: projectId,
+          project_id: ownerProjectId,
           file_path: filePath,
           file_name: fileName,
           file_type: ext.slice(1),
@@ -566,7 +567,7 @@ export class WatcherManager {
           id: generateId(),
           type: 'file_analyzed',
           message: `${fileName}: ${parts.join(' · ')}`,
-          project_id: projectId,
+          project_id: ownerProjectId,
           metadata: { filePath, bpm, key_note, duration, role },
         });
       }
@@ -579,7 +580,7 @@ export class WatcherManager {
       // Uses resolvedFileId — see the upsert comment above.
       enqueueSyncItemIdempotent({
         id: generateId(),
-        project_id: projectId ?? '__standalone__',
+        project_id: ownerProjectId ?? '__standalone__',
         file_id: resolvedFileId,
         file_name: path.basename(filePath),
         type: 'dependency_upload',
