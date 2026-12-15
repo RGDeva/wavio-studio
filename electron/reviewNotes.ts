@@ -25,7 +25,7 @@ export interface ReviewNotesSource {
 
 export type NavigateToCommentResult = {
   status: 'opened_player' | 'seek_verified' | 'ambiguous' | 'not_found' | 'denied' | 'unavailable';
-  target?: 'player' | 'fl_studio';
+  target?: 'player' | 'fl_studio' | 'ableton';
   note?: ReviewNote & { projectId: string; versionId: string };
   reason?: string;
 };
@@ -142,6 +142,7 @@ export function createReviewNotesService(deps: {
   getToken(): string | null;
   generation(): number;
   openExternal(url: string): Promise<void>;
+  seekAbleton?(projectId: string, seconds: number, current: () => boolean): Promise<boolean>;
 }) {
   async function list(projectId: unknown) {
     const token = deps.getToken();
@@ -259,6 +260,11 @@ export function createReviewNotesService(deps: {
       if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };
+      if (deps.seekAbleton) {
+        const verified = await deps.seekAbleton(projectId, note.timestampSeconds, current);
+        if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+        if (verified) return { status: 'seek_verified', target: 'ableton', note: resolved };
+      }
       const opened = await openPlayer(version.playerUrl, current, note.timestampSeconds);
       return opened.status === 'denied' ? opened : { ...opened, note: resolved };
     },
@@ -275,6 +281,9 @@ export function formatPlayLatestMix(result: PlayLatestMixResult): string {
 
 export function formatNavigateToComment(result: NavigateToCommentResult): string {
   const { note } = result;
+  if (result.status === 'seek_verified' && result.target === 'ableton' && note) {
+    return `Started playback in Ableton Live at ${note.timestampSeconds}s for ${note.author}'s note: “${note.text}”`;
+  }
   if (result.status === 'opened_player' && note) {
     return `Opened the versioned Wavi player with a ${note.timestampSeconds}s timestamp for ${note.author}'s note: “${note.text}”`;
   }
