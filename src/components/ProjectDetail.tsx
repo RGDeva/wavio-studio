@@ -11,7 +11,7 @@ import { DawLogo } from './DawLogo';
 import { SyncStatusBadge } from './SyncStatusBadge';
 import {
   DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, ROLE_ORDER,
-  buildBounceMediaUrl, deriveProjectSummary, formatFileSize, deriveNextAction,
+  buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
 import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION, type LinkResult } from '../lib/projectLinks';
@@ -28,6 +28,7 @@ import { Progress } from './ui/Progress';
 import { SectionHeader } from './ui/SectionHeader';
 import { PublishedReviewNotes } from './PublishedReviewNotes';
 import { SavedSkillsPanel } from './SavedSkillsPanel';
+import { LoudnessABPlayer } from './LoudnessABPlayer';
 import { FileRow } from './ui/FileRow';
 import { EmptyState } from './ui/EmptyState';
 import { Skeleton } from './ui/Skeleton';
@@ -103,6 +104,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playError, setPlayError] = useState(false);
+  const [comparisonProjectId, setComparisonProjectId] = useState<string | null>(null);
   const [compat, setCompat] = useState<DawCapabilityReport | null>(null);
   // Cross-DAW handoff. Null until the user asks for one: building it writes a
   // folder to disk, which is not something to do on merely opening a tab.
@@ -169,6 +171,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     setVersions([]);
     setPlaying(false);
     setPlayError(false);
+    setComparisonProjectId(null);
     setTab('overview');
     load();
   }, [project.id, load]);
@@ -270,6 +273,8 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   // Opaque, id-only media URL — never a raw filesystem path. null → no playable
   // bounce, so we never hand the <audio> element an empty or file:// src.
   const bounceMediaUrl = useMemo(() => buildBounceMediaUrl(project.id, bounce), [project.id, bounce]);
+  const comparisonBounces = useMemo(() => listComparisonBounces(project.id, files, versions), [project.id, files, versions]);
+  const comparisonOpen = comparisonBounces.length >= 2 && comparisonProjectId === project.id;
   const missingFiles = useMemo(() => files.filter((f) => f.local_status === 'missing'), [files]);
 
   // Reconcile the displayed links to THIS project with an honest per-record state.
@@ -289,6 +294,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
+    setComparisonProjectId(null);
     if (playing) { el.pause(); setPlaying(false); }
     else { el.play().then(() => setPlaying(true)).catch(() => setPlayError(true)); }
   };
@@ -572,6 +578,20 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
           ) : tab === 'overview' ? (
             <div className="p-5 space-y-5">
               {player}
+              {comparisonBounces.length >= 2 && (
+                <section className="space-y-2">
+                  <Button type="button" variant="secondary" aria-expanded={comparisonOpen} onClick={() => {
+                    if (!comparisonOpen) {
+                      audioRef.current?.pause();
+                      setPlaying(false);
+                    }
+                    setComparisonProjectId(comparisonOpen ? null : project.id);
+                  }}>
+                    {comparisonOpen ? 'Close A/B' : 'Compare A/B'}
+                  </Button>
+                  {comparisonOpen && <LoudnessABPlayer key={project.id} versions={comparisonBounces} />}
+                </section>
+              )}
               {nextAction && (
                 <div className={`flex items-start gap-2 text-xs rounded-lg px-3 py-2 border ${
                   nextAction.tone === 'warn' ? 'text-warning border-warning/20 bg-warning/[0.06]'

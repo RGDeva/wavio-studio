@@ -119,6 +119,28 @@ export function buildBounceMediaUrl(projectId: string | undefined, file: DetailF
   return `wavi-media://asset/${projectId}/${file.id}`;
 }
 
+export function listComparisonBounces(projectId: string, files: DetailFile[], versions: Array<{
+  file_path?: string;
+  checksum?: string | null;
+  label?: string | null;
+  version_type?: string;
+}>) {
+  const candidates = files.filter(file =>
+    deriveRole(file) === 'audio' && (!file.local_status || file.local_status === 'present'));
+  const latest = pickLatestBounce(candidates);
+  const ordered = latest ? [latest, ...candidates.filter(file => file !== latest)] : [];
+  const seen = new Set<string>();
+  return ordered.flatMap(file => {
+    const url = buildBounceMediaUrl(projectId, file);
+    if (!url || seen.has(url) || seen.has(file.file_path)) return [];
+    seen.add(url);
+    seen.add(file.file_path);
+    const version = file.checksum && versions.find(row => row.version_type === 'bounce'
+      && row.file_path === file.file_path && row.checksum === file.checksum);
+    return [{ id: file.id, label: file.file_name, sublabel: (version && version.label) || undefined, url }];
+  });
+}
+
 export interface ProjectSummary {
   hasNativeProject: boolean;
   hasBounce: boolean;
