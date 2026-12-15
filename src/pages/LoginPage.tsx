@@ -49,6 +49,8 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         setError('This Studio profile belongs to another Wavi account. Use a separate Studio profile to sign in.');
       } else if (reason === 'account-unverified') {
         setError('Studio could not verify your Wavi account. Check your connection and try again.');
+      } else if (reason === 'profile-archive-failed') {
+        setError('Studio could not archive the old profile. Check your profile folder permissions and try again.');
       } else {
         setError('Sign in failed. Please try again.');
       }

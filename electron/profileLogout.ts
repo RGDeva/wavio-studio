@@ -1,16 +1,37 @@
-export async function signOutProfile(deps: {
+export function boundProfileOwner(owner: string | null): string | null {
+  return owner === 'legacy-unverified' ? null : owner;
+}
+
+interface ProfileSession {
   getToken: () => string | null;
   getOwner: () => string | null;
+  hasSavedSession: () => boolean;
   verifyOwner: (token: string) => Promise<string | null>;
+}
+
+export async function resolveProfileOwner(deps: ProfileSession, incoming?: { token: string; owner: string }) {
+  const token = deps.getToken();
+  const savedOwner = deps.getOwner();
+  const hadSession = deps.hasSavedSession();
+  let owner = boundProfileOwner(savedOwner);
+  if (!owner && token) {
+    owner = incoming?.token === token ? incoming.owner : await deps.verifyOwner(token);
+  }
+  if (deps.getToken() !== token || deps.getOwner() !== savedOwner || deps.hasSavedSession() !== hadSession) {
+    return { kind: 'stale' } as const;
+  }
+  if (!owner && (hadSession || token || savedOwner)) return { kind: 'archive' } as const;
+  return { kind: 'ready', owner } as const;
+}
+
+export async function signOutProfile(deps: ProfileSession & {
   bindOwner: (owner: string) => void;
   clearSession: () => void;
+  archiveProfile: () => void;
 }): Promise<void> {
-  const token = deps.getToken();
-  if (token && !deps.getOwner()) {
-    const owner = await deps.verifyOwner(token);
-    if (deps.getToken() !== token) throw new Error('The Studio session changed.');
-    if (!owner) throw new Error('Connect to Wavi to verify this older Studio profile before signing out.');
-    deps.bindOwner(owner);
-  }
+  const result = await resolveProfileOwner(deps);
+  if (result.kind === 'stale') throw new Error('The Studio session changed.');
+  if (result.kind === 'archive') return deps.archiveProfile();
+  if (result.owner && !boundProfileOwner(deps.getOwner())) deps.bindOwner(result.owner);
   deps.clearSession();
 }

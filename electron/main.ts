@@ -19,7 +19,8 @@ import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsa
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
-import { signOutProfile } from './profileLogout';
+import { resolveProfileOwner, signOutProfile } from './profileLogout';
+import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
@@ -281,6 +282,18 @@ if (process.env.WAVI_USER_DATA_DIR && (isDev || process.env.WAVI_QA_OVERRIDE ===
     app.quit();
     process.exit(1);
   }
+}
+
+// Rotate before Electron takes the profile lock or any service opens its data.
+let archivedLegacyProfile = false;
+let restartingForProfileArchive = false;
+try {
+  const archive = archiveRequestedProfile(app.getPath('userData'));
+  if (archive === 'busy') process.exit(0);
+  archivedLegacyProfile = archive === 'archived';
+} catch {
+  dialog.showErrorBox('Wavi Studio — startup aborted', 'The old Studio profile could not be archived. Studio did not open it. Check the profile folder permissions and try again.');
+  process.exit(1);
 }
 
 // ── Single-instance lock ─────────────────────────────────────────────────────
@@ -893,6 +906,13 @@ app.whenReady().then(async () => {
   // where renderer fires projects:getAll before initDatabase() completed.
   createTray();
   createWindow();
+  if (archivedLegacyProfile && mainWindow) {
+    void dialog.showMessageBox(mainWindow, {
+      type: 'info',
+      message: 'Your old Studio profile was archived.',
+      detail: 'Your previous Studio data was kept in a timestamped archive. Sign in to continue with a clean profile.',
+    });
+  }
   // Notify renderer once the page finishes loading (DB is already initialized above)
   mainWindow?.webContents.once('did-finish-load', () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -925,6 +945,7 @@ app.whenReady().then(async () => {
 
   // Defer folder watching + scanning so the window opens without blocking on APFS disk I/O
   setTimeout(() => {
+    if (!watcherManager || restartingForProfileArchive) return;
     // E2E isolation: override watched folders so tests don't touch the user's real library
     if (process.env.WAVI_E2E === '1') {
       const e2eFolder = process.env.WAVI_E2E_FOLDER ?? '/tmp/wavi-e2e';
@@ -941,7 +962,7 @@ app.whenReady().then(async () => {
     // Auto-discover specific DAW project subfolders on first launch.
     // NOTE: ~/Music, ~/Desktop, ~/Downloads are NOT added as root watch paths —
     // scanning those entire trees on machines with large libraries causes OOM → SIGKILL.
-    if (!store.get('didAutoDiscover', false)) {
+    if (!shouldSkipAutoDiscovery(app.getPath('userData')) && !store.get('didAutoDiscover', false)) {
       store.set('didAutoDiscover', true);
       const discovered = discoverDawFolders();
       for (const folder of discovered) {
@@ -1117,6 +1138,7 @@ async function exchangePrivyJwt(privyJwt: string): Promise<string | null> {
 }
 
 async function handleDeepLink(url: string) {
+  if (restartingForProfileArchive) return;
   try {
     // Explicit allowlist + path/credential validation, shared with unit tests
     // (see electron/deepLinkValidator.ts). This build only ever accepts its
@@ -1174,19 +1196,14 @@ async function handleDeepLink(url: string) {
       return;
     }
     const owner = toRendererAccountHandle(accountId);
-    const profileOwner = store.get('profileAccount', null);
-    const previousToken = getDecryptedToken();
-    let previousOwner = profileOwner;
-    if (!previousOwner && previousToken && previousToken !== finalToken) {
-      const previousAccount = await verifyDesktopAccount(previousToken);
-      if (!previousAccount) {
-        mainWindow?.webContents.send('auth:error', 'account-unverified');
-        return;
-      }
-      previousOwner = toRendererAccountHandle(previousAccount);
+    const profile = await resolveProfileOwner(profileSession, { token: finalToken, owner });
+    if (restartingForProfileArchive) return;
+    if (profile.kind === 'archive') {
+      try { restartWithCleanProfile(); }
+      catch { mainWindow?.webContents.send('auth:error', 'profile-archive-failed'); }
+      return;
     }
-    if ((previousOwner && previousOwner !== owner) || getDecryptedToken() !== previousToken ||
-        (store.get('profileAccount', null) ?? profileOwner) !== profileOwner) {
+    if (profile.kind === 'stale' || (profile.owner && profile.owner !== owner)) {
       mainWindow?.webContents.send('auth:error', 'different-profile-account');
       return;
     }
@@ -1410,18 +1427,32 @@ ipcMain.handle('auth:getToken', () => {
 ipcMain.handle('auth:setToken', (_e, token: string) => {
   if (!token || token !== getDecryptedToken()) throw new Error('Unverified sign-in');
 });
-ipcMain.handle('auth:clearToken', () => signOutProfile({
+const profileSession = {
   getToken: getDecryptedToken,
   getOwner: () => store.get('profileAccount', null) as string | null,
-  verifyOwner: async (token) => {
-    const known = rendererAccountHandle();
-    if (known) return known;
+  hasSavedSession: () => store.has('authToken'),
+  verifyOwner: async (token: string) => {
     const account = await verifyDesktopAccount(token);
     return account ? toRendererAccountHandle(account) : null;
   },
+};
+
+ipcMain.handle('auth:clearToken', () => signOutProfile({
+  ...profileSession,
   bindOwner: owner => store.set('profileAccount', owner),
   clearSession: clearDesktopSession,
+  archiveProfile: restartWithCleanProfile,
 }));
+
+function restartWithCleanProfile() {
+  if (restartingForProfileArchive) return;
+  requestProfileArchive(app.getPath('userData'));
+  restartingForProfileArchive = true;
+  clearDesktopSession();
+  syncAgent?.stop();
+  app.relaunch({ args: process.argv.slice(1).filter(arg => !arg.includes('://')) });
+  app.quit();
+}
 
 function clearDesktopSession() {
   store.delete('authToken');
