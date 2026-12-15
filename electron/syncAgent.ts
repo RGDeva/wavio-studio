@@ -704,6 +704,8 @@ export class SyncAgent {
     signal.throwIfAborted();
     assertUnchanged();
     if (!regData.assetId) throw new Error('Asset registration was not confirmed');
+    const currentFile = getFileById(file.id) as { project_id: string | null } | undefined;
+    if (!currentFile || (currentFile.project_id ?? null) !== (file.project_id ?? null)) return;
     if (isBounce && cloudProjectId && cloudVersionId) {
       recordSyncedBounce({
         id: cloudVersionId,

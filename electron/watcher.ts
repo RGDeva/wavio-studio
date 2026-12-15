@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
-import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, markFilePresent, findProjectForDirectory, associateUnclaimedFilesInDirectory } from './db';
+import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, findProjectForDirectory, associateUnclaimedFilesInDirectory, getFileByPath } from './db';
 import { BPM_EXTENSIONS, readAudioMetadata } from './audioMetadata';
 import { classifyFile as classifyFileLegacy } from './classifier';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
@@ -33,6 +33,16 @@ function isInExportFolder(filePath: string): boolean {
 
 function generateId(): string {
   return crypto.randomUUID();
+}
+
+function isSameFileSnapshot(filePath: string, previous: fs.Stats): boolean {
+  try {
+    const current = fs.statSync(filePath);
+    return current.isFile() && current.ino === previous.ino && current.size === previous.size &&
+      current.mtimeMs === previous.mtimeMs && current.ctimeMs === previous.ctimeMs;
+  } catch {
+    return false;
+  }
 }
 
 export async function fileChecksum(filePath: string): Promise<string> {
@@ -455,10 +465,9 @@ export class WatcherManager {
     const role = classifyFileLegacy(fileName);
 
     // Reconciliation: check if this new file matches a recently-unlinked missing file
-    // If a confident match is found, repoint the existing record and skip the normal upsert.
+    // A match keeps the existing row; only a reusable asset skips ingestion.
     if (event === 'add') {
-      const reconciled = await this.tryReconcile(filePath, stats, projectId);
-      if (reconciled) return;
+      if (await this.tryReconcile(filePath, stats, projectId)) return;
     }
 
     // Async analysis pipeline — does not block watcher or upload queue
@@ -466,13 +475,16 @@ export class WatcherManager {
       // Pre-enqueue hash guard: if the file content is unchanged and already uploaded,
       // skip all processing. Mtime-only touches produce zero network activity.
       const existingRow = this.db
-        .prepare('SELECT checksum, sync_status, cloud_asset_id FROM files WHERE file_path = ?')
-        .get(filePath) as { checksum: string; sync_status: string; cloud_asset_id: string } | undefined;
-      if (existingRow?.cloud_asset_id && existingRow.checksum === checksum) {
+        .prepare('SELECT checksum, project_id, local_status, sync_status, cloud_asset_id FROM files WHERE file_path = ?')
+        .get(filePath) as { checksum: string; project_id: string | null; local_status: string; sync_status: string; cloud_asset_id: string } | undefined;
+      const ownerProjectId = existingRow?.project_id ?? projectId;
+      if (existingRow?.cloud_asset_id && existingRow.sync_status === 'synced' && existingRow.checksum === checksum &&
+          existingRow.project_id === (ownerProjectId ?? null) && existingRow.local_status !== 'missing') {
         return; // same content, already registered — nothing to do
       }
 
       const { bpm, key_note, duration } = await readAudioMetadata(filePath);
+      if (!isSameFileSnapshot(filePath, stats)) return;
 
       // IMPORTANT: when the path already exists, the upserts keep the EXISTING
       // row's id — the freshly generated fileId above never lands in the files
@@ -481,10 +493,10 @@ export class WatcherManager {
       // dangling id both defeats dedup (duplicate active rows per rescan) and
       // forces syncAgent into its file_name fallback lookup.
       let resolvedFileId = fileId;
-      if (projectId) {
+      if (ownerProjectId) {
         upsertFile({
           id: fileId,
-          project_id: projectId,
+          project_id: ownerProjectId,
           file_path: filePath,
           file_name: fileName,
           file_type: ext.slice(1),
@@ -555,16 +567,20 @@ export class WatcherManager {
           id: generateId(),
           type: 'file_analyzed',
           message: `${fileName}: ${parts.join(' · ')}`,
-          project_id: projectId,
+          project_id: ownerProjectId,
           metadata: { filePath, bpm, key_note, duration, role },
         });
       }
+
+      if (existingRow?.local_status === 'missing' && this.db
+        .prepare("SELECT 1 FROM files WHERE id = ? AND local_status = 'present' AND sync_status = 'synced'")
+        .get(resolvedFileId)) return;
 
       // Enqueue for sync AFTER DB row exists (avoids race condition).
       // Uses resolvedFileId — see the upsert comment above.
       enqueueSyncItemIdempotent({
         id: generateId(),
-        project_id: projectId ?? '__standalone__',
+        project_id: ownerProjectId ?? '__standalone__',
         file_id: resolvedFileId,
         file_name: path.basename(filePath),
         type: 'dependency_upload',
@@ -653,7 +669,7 @@ export class WatcherManager {
    * handleDependencyFile calls tryReconcile() which checks whether the new
    * file matches the missing candidate by checksum+size. On high-confidence
    * match the record is repointed to the new path (preserving id, cloud_asset_id,
-   * project_id). No new upload is enqueued — the cloud already has the content.
+   * project_id). Only records with a verified asset skip upload.
    *
    * Confidence rules:
    *  HIGH  (reconcile): same checksum (SHA-256)
@@ -676,32 +692,42 @@ export class WatcherManager {
   /**
    * Called from handleDependencyFile on 'add' events for supported file types.
    * Checks whether the new file matches any missing candidate and reconciles.
-   * Returns true if reconciliation happened (caller should skip normal upsert).
+   * Returns true if neither ingestion nor bounce detection needs to run.
    */
   private async tryReconcile(newPath: string, stats: fs.Stats, projectId?: string): Promise<boolean> {
+    if (getFileByPath(newPath)) return false;
     const missing = getMissingFiles().filter(file => (file.project_id ?? undefined) === projectId);
     if (missing.length === 0) return false;
 
     const newName = path.basename(newPath);
+    const reconcile = (candidate: typeof missing[number], confidence: 'high' | 'medium') => {
+      const canSkipIngestion = reconcileMovedFile({
+        id: candidate.id,
+        newPath,
+        newSize: stats.size,
+        newMtime: stats.mtime.toISOString(),
+        verifiedChecksum: confidence === 'high' ? candidate.checksum : null,
+      });
+      const timer = this.pendingReconciliation.get(candidate.file_path);
+      if (timer) { clearTimeout(timer); this.pendingReconciliation.delete(candidate.file_path); }
+      const event = confidence === 'high' ? 'Moved/renamed' : 'Moved/renamed (name+size)';
+      logActivity({ id: generateId(), type: 'file_reconciled', message: `${event}: ${path.basename(candidate.file_path)} → ${newName}`, metadata: { from: candidate.file_path, to: newPath, confidence } });
+      this.onEvent({ type: 'dependency_found', filePath: newPath, projectId, timestamp: new Date().toISOString() });
+      return canSkipIngestion;
+    };
 
     // Fast path: match by checksum (most reliable — requires reading file)
     let newChecksum: string | null = null;
     try {
       newChecksum = await fileChecksum(newPath);
     } catch { /* unreadable */ }
+    if (!isSameFileSnapshot(newPath, stats) || getFileByPath(newPath)) return false;
 
     if (newChecksum) {
       const byChecksum = missing.filter(m => m.checksum === newChecksum);
       if (byChecksum.length === 1) {
         // Unique checksum match — high confidence
-        const candidate = byChecksum[0];
-        reconcileMovedFile({ id: candidate.id, newPath, newSize: stats.size, newMtime: stats.mtime.toISOString() });
-        // Cancel the reconciliation timer so we don't emit a stale warning
-        const timer = this.pendingReconciliation.get(candidate.file_path);
-        if (timer) { clearTimeout(timer); this.pendingReconciliation.delete(candidate.file_path); }
-        logActivity({ id: generateId(), type: 'file_reconciled', message: `Moved/renamed: ${path.basename(candidate.file_path)} → ${newName}`, metadata: { from: candidate.file_path, to: newPath, confidence: 'high' } });
-        markFilePresent(newPath);
-        return true;
+        return reconcile(byChecksum[0], 'high');
       } else if (byChecksum.length > 1) {
         // Ambiguous — leave missing, log for review
         console.warn('[watcher] Ambiguous reconciliation: multiple missing files share checksum', newChecksum);
@@ -719,13 +745,7 @@ export class WatcherManager {
       !m.cloud_asset_id  // never remap cloud-linked files without checksum proof
     );
     if (byNameSize.length === 1) {
-      const candidate = byNameSize[0];
-      reconcileMovedFile({ id: candidate.id, newPath, newSize: stats.size, newMtime: stats.mtime.toISOString() });
-      const timer = this.pendingReconciliation.get(candidate.file_path);
-      if (timer) { clearTimeout(timer); this.pendingReconciliation.delete(candidate.file_path); }
-      logActivity({ id: generateId(), type: 'file_reconciled', message: `Moved/renamed (name+size): ${path.basename(candidate.file_path)} → ${newName}`, metadata: { from: candidate.file_path, to: newPath, confidence: 'medium' } });
-      markFilePresent(newPath);
-      return true;
+      return reconcile(byNameSize[0], 'medium');
     }
 
     return false;

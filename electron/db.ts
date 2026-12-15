@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import { app } from 'electron';
 import crypto from 'crypto';
+import { statSync } from 'node:fs';
 
 let db: Database.Database;
 
@@ -753,6 +754,11 @@ export function updateProjectAssetId(id: string, assetId: string) {
 
 // ── Files ─────────────────────────────────────────────────────────────────────
 
+function isLocalFile(filePath: string): boolean {
+  try { return statSync(filePath).isFile(); }
+  catch { return false; }
+}
+
 export function upsertStandaloneFile(file: {
   id: string;
   file_path: string;
@@ -780,19 +786,22 @@ export function upsertStandaloneFile(file: {
         -- Observed again: refresh last_seen_at, but NEVER touch discovered_at.
         -- A rescan must not make a long-known file look newly found.
         last_seen_at = ?,
+        local_status = 'present',
         sync_status = CASE
-          WHEN ? != file_size OR ? != modified_at THEN 'pending'
+          WHEN local_status = 'missing' AND sync_status = 'synced' AND NULLIF(cloud_asset_id, '') IS NOT NULL
+            AND checksum = NULLIF(?, '') THEN 'synced'
+          WHEN local_status = 'missing' OR ? != file_size OR ? != modified_at THEN 'pending'
           ELSE sync_status
         END
-      WHERE id = ?
+      WHERE id = ? AND (local_status IS NOT 'missing' OR ?)
     `).run(
       file.file_size, file.checksum ?? null,
       file.bpm ?? null, file.key_note ?? null,
       file.duration ?? null, file.role ?? 'unknown',
       file.modified_at,
       file.modified_at,
-      file.file_size, file.modified_at,
-      existing.id
+      file.checksum ?? null, file.file_size, file.modified_at,
+      existing.id, Number(isLocalFile(file.file_path))
     );
     return existing.id;
   }
@@ -835,6 +844,8 @@ export function upsertFile(file: {
       discovered_at = COALESCE(files.discovered_at, excluded.discovered_at),
       last_seen_at = excluded.last_seen_at,
       project_id = COALESCE(files.project_id, excluded.project_id),
+      cloud_url = CASE WHEN files.project_id IS NULL THEN NULL ELSE files.cloud_url END,
+      cloud_asset_id = CASE WHEN files.project_id IS NULL THEN NULL ELSE files.cloud_asset_id END,
       file_size = excluded.file_size,
       checksum = excluded.checksum,
       bpm = COALESCE(excluded.bpm, files.bpm),
@@ -842,12 +853,17 @@ export function upsertFile(file: {
       duration = COALESCE(excluded.duration, files.duration),
       role = COALESCE(excluded.role, files.role),
       modified_at = excluded.modified_at,
+      local_status = 'present',
       sync_status = CASE
-        WHEN excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
+        WHEN files.project_id IS NULL THEN 'pending'
+        WHEN files.local_status = 'missing' AND files.sync_status = 'synced' AND NULLIF(files.cloud_asset_id, '') IS NOT NULL
+          AND files.checksum = NULLIF(excluded.checksum, '') THEN 'synced'
+        WHEN files.local_status = 'missing' OR excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
         THEN 'pending'
         ELSE files.sync_status
       END
-  `).run({ bpm: null, key_note: null, duration: null, role: 'unknown', ...file });
+    WHERE files.local_status IS NOT 'missing' OR @observed_on_disk
+  `).run({ bpm: null, key_note: null, duration: null, role: 'unknown', ...file, observed_on_disk: Number(isLocalFile(file.file_path)) });
 }
 
 export function getFilesByProject(projectId: string) {
@@ -877,7 +893,7 @@ export function associateUnclaimedFilesInDirectory(projectId: string, dir: strin
   if (rows.length === 0) return 0;
 
   const update = db.prepare(
-    "UPDATE files SET project_id = ? WHERE id = ? AND project_id IS NULL"
+    "UPDATE files SET project_id = ?, sync_status = 'pending', cloud_asset_id = NULL, cloud_url = NULL WHERE id = ? AND project_id IS NULL"
   );
   const tx = db.transaction(() => {
     let count = 0;
@@ -1464,25 +1480,45 @@ export function getMissingFiles(): Array<{ id: string; file_path: string; file_n
 
 /**
  * Reconcile a rename/move: repoint an existing file record to its new path.
- * Preserves the original id, project_id, cloud_asset_id, tags, and analysis.
- * Does NOT enqueue an upload — cloud already has the content by checksum.
+ * Preserves the original id, project_id, cloud_asset_id, tags, and analysis,
+ * and retargets a pending bounce confirmation only for verified content at an untracked destination.
+ * Returns whether the existing asset can be reused without running ingestion or bounce detection.
  */
 export function reconcileMovedFile(opts: {
   id: string;
   newPath: string;
   newSize: number;
   newMtime: string;
-}): void {
-  db.prepare(`
-    UPDATE files
-    SET file_path=?, file_name=?, file_size=?, modified_at=?,
-        -- A move is the SAME file observed elsewhere: the row is updated in
-        -- place, so discovered_at survives and no fake new identity is created.
-        last_seen_at=?,
-        local_status='present', reconciled_from=file_path,
-        sync_status=CASE WHEN sync_status='missing' THEN 'synced' ELSE sync_status END
-    WHERE id=?
-  `).run(opts.newPath, require('path').basename(opts.newPath), opts.newSize, opts.newMtime, opts.newMtime, opts.id);
+  verifiedChecksum: string | null;
+}): boolean {
+  return db.transaction(() => {
+    const fileName = path.basename(opts.newPath);
+    const moved = db.prepare(`
+      UPDATE files
+      SET file_path=?, file_name=?, file_size=?, modified_at=?,
+          -- A move is the SAME file observed elsewhere: the row is updated in
+          -- place, so discovered_at survives and no fake new identity is created.
+          last_seen_at=?,
+          local_status='present', reconciled_from=file_path,
+          sync_status=CASE WHEN sync_status='synced' AND NULLIF(cloud_asset_id, '') IS NOT NULL THEN 'synced' ELSE 'pending' END
+      WHERE id=?
+      RETURNING sync_status, reconciled_from, project_id
+    `).get(opts.newPath, fileName, opts.newSize, opts.newMtime, opts.newMtime, opts.id) as
+      { sync_status: string; reconciled_from: string; project_id: string | null } | undefined;
+    if (!moved) return false;
+
+    const retargeted = db.prepare(`
+      UPDATE bounce_candidates
+      SET file_path = ?, file_name = ?, file_size = ?, project_id = ?
+      WHERE file_path = ? AND status = 'pending'
+        AND checksum = ?
+        AND NOT EXISTS (SELECT 1 FROM bounce_candidates WHERE file_path = ?)
+    `).run(opts.newPath, fileName, opts.newSize, moved.project_id, moved.reconciled_from, opts.verifiedChecksum, opts.newPath);
+    const retired = retargeted.changes ? 0 : db.prepare(
+      "DELETE FROM bounce_candidates WHERE file_path = ? AND status = 'pending'"
+    ).run(moved.reconciled_from).changes;
+    return moved.sync_status === 'synced' && !retired;
+  })();
 }
 
 /** Mark a previously-missing file as present again (e.g. restored from backup). */
