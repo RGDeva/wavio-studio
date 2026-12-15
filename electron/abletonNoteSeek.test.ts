@@ -73,7 +73,8 @@ function reviewNotes(adapter: ReturnType<typeof createAbletonNoteSeek>) {
     getToken: () => 'authenticated',
     generation: () => generation,
     openExternal,
-    seekAbleton: (_projectId, seconds, current) => adapter.seekAndPlay(setPath, seconds, current),
+    seekAbleton: async (_projectId, seconds, current) =>
+      await adapter.seekAndPlay(setPath, seconds, current) ? { modifiedAtMs: null } : null,
   });
   return { service, openExternal, changeSession: () => generation++ };
 }

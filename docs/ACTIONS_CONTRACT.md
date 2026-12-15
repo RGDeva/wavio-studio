@@ -162,11 +162,18 @@ matches do not execute. Valid JSON action requests get HTTP 200 and a result:
 ```
 
 Statuses: `opened_player`, `seek_verified`, `ambiguous`, `not_found`,
-`denied`, `unavailable`. `target`, `note`, and human-readable `reason` are
+`denied`, `unavailable`. `target`, `note`, `warning`, and human-readable `reason` are
 optional. The bridge may return HTTP 400 for invalid bodies or 401/403 for
 failed bridge auth. `seek_verified` with `target: "ableton"` means the matching
 local Live Set reported playback at the requested position. The note source
 currently provides seconds, which Studio converts using Live's current tempo.
+If the saved Set's modification time is later than the resolved mix's
+`publishedAt`, Studio still seeks and includes
+`"warning": "Set changed since this mix"` in the result and Copilot reply.
+When the source omits `publishedAt`, a save after the note's `createdAt` also
+proves the Set was saved after publication. If neither timestamp is known,
+or the file modification time is unavailable, Studio does not infer a
+change. Unsaved edits cannot be detected from the file timestamp.
 If Live is unavailable, the matching set isn't open, or the seek cannot be
 confirmed, Studio opens only the resolved version's Project Link on its
 configured `WEB_BASE`, adding `?t=<timestampSeconds>`. `opened_player` means
@@ -204,6 +211,7 @@ HTTP 200 response:
     {
       "versionId": "published-v1-id",
       "versionNumber": 1,
+      "publishedAt": "2026-12-01T15:00:00Z",
       "playerUrl": "/project-link/authorized-v1-token",
       "notes": [
         { "commentId": "comment-id", "author": "Maya", "text": "Bring the vocal up at 0:12", "timestampSeconds": 12 }
@@ -215,7 +223,9 @@ HTTP 200 response:
 ```
 
 `playerUrl` is the authorized pinned Project Link (same-origin absolute URL,
-root-relative path, or `null` if none). An empty `versions` array is valid.
+root-relative path, or `null` if none). `publishedAt` is optional and refers
+to when that immutable mix was published, not when its link was created. An
+empty `versions` array is valid.
 401/403 become `denied`; 404, other failures and malformed responses become
 `unavailable`. Studio does not read `asset_comments` directly. The web
 endpoint and player support for `?t=` are separate integration work.

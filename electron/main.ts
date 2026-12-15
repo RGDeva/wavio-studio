@@ -2060,7 +2060,9 @@ const reviewNotes = createReviewNotesService({
   openExternal: url => shell.openExternal(url),
   seekAbleton: async (projectId, seconds, current) => {
     const project = getProjectById(projectId) as { file_path: string } | undefined;
-    return project ? abletonNoteSeek.seekAndPlay(project.file_path, seconds, current) : false;
+    if (!project || !await abletonNoteSeek.seekAndPlay(project.file_path, seconds, current)) return null;
+    const modifiedAtMs = await fs.promises.stat(project.file_path).then(stat => stat.mtimeMs, () => null);
+    return { modifiedAtMs };
   },
 });
 ipcMain.handle('review:listNotes', (_e, projectId: unknown) => reviewNotes.listNotes(projectId));
