@@ -22,7 +22,7 @@ export interface SkillPreview {
 export type SavedSkillResult =
   | { status: 'preview'; previewId: string; preview: SkillPreview }
   | { status: 'executed'; output: SkillPreview }
-  | { status: 'denied' | 'not_found' | 'unavailable' | 'expired'; reason: string };
+  | { status: 'denied' | 'not_found' | 'unavailable' | 'expired' | 'ambiguous'; reason: string };
 
 const actions = {
   review_checklist: 'show_checklist',

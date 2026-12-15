@@ -270,7 +270,8 @@ function registerIpcHandlers(answerMixQuestion: (question: string, projectId: st
     const latest = messages.at(-1);
     if (latest?.role === 'user' && typeof latest.content === 'string') {
       const action = await executeTypedStudioAction(latest.content, context?.projectId ?? null, {
-        projectIds: () => (getProjects() as { id: string }[]).map(project => project.id),
+        projects: () => token ? (getProjects() as Array<{ id: string; project_name: string }>)
+          .map(project => ({ id: project.id, name: project.project_name })) : [],
         execute: executeStudioAction,
       });
       if (action) {

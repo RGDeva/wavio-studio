@@ -10,20 +10,20 @@ export function typedStudioAction(text: string, projectId: string | null) {
 }
 
 export async function executeTypedStudioAction(text: string, projectId: string | null, deps: {
-  projectIds: () => string[];
+  projects: () => Array<{ id: string; name: string }>;
   execute: ExecuteStudioAction;
 }) {
-  const action = typedStudioAction(text, projectId);
+  let action = typedStudioAction(text, projectId);
   if (!action) return null;
-  if (action.tool === 'navigate_to_comment' && !projectId) {
-    const ids = deps.projectIds();
-    if (ids.length !== 1) {
-      const result: NavigateToCommentResult = ids.length === 0
+  if (!projectId) {
+    const projects = deps.projects();
+    if (projects.length !== 1) {
+      const result: NavigateToCommentResult = projects.length === 0
         ? { status: 'not_found', reason: 'No Studio project is available.' }
-        : { status: 'ambiguous', reason: 'More than one Studio project is available. Select the project in Copilot and try again.' };
+        : { status: 'ambiguous', reason: `More than one Studio project is available: ${projects.map(project => project.name).join(', ')}. Select one on the Studio Copilot page and try again.` };
       return { tool: action.tool, result };
     }
-    action.arguments.projectId = ids[0];
+    action = typedStudioAction(text, projects[0].id) ?? action;
   }
   return { tool: action.tool, result: await deps.execute(action) };
 }

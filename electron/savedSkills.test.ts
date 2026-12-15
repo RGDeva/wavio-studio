@@ -6,11 +6,24 @@ import { copilotHistory } from '../src/lib/copilotHistory';
 it('lets a projectless overlay navigate with one project, but does not guess when there are two', async () => {
   const text = "Take me to Maya's vocal note";
   const execute = vi.fn(async () => ({ status: 'opened_player' as const }));
-  expect(await executeTypedStudioAction(text, null, { projectIds: () => ['vocal-project'], execute }))
+  const vocal = { id: 'vocal-project', name: 'Glass Harbor' };
+  const bass = { id: 'bass-project', name: 'Blue Tide' };
+  expect(await executeTypedStudioAction(text, null, { projects: () => [vocal], execute }))
     .toMatchObject({ result: { status: 'opened_player' } });
   expect(execute).toHaveBeenCalledWith(typedStudioAction(text, 'vocal-project'));
-  expect(await executeTypedStudioAction(text, null, { projectIds: () => ['p1', 'p2'], execute }))
+  expect(await executeTypedStudioAction(text, null, { projects: () => [vocal, bass], execute }))
     .toMatchObject({ result: { status: 'ambiguous' } });
+  expect(execute).toHaveBeenCalledOnce();
+});
+
+it.each(['Preview skill Bounce review', 'Run skill abcd'])('resolves a projectless overlay skill: %s', async text => {
+  const projects = [{ id: 'glass', name: 'Glass Harbor' }, { id: 'blue', name: 'Blue Tide' }];
+  const execute = vi.fn(async () => ({ status: 'expired' as const, reason: 'Test result' }));
+  expect(await executeTypedStudioAction(text, null, { projects: () => projects.slice(0, 1), execute }))
+    .toMatchObject({ tool: 'run_saved_skill', result: { status: 'expired' } });
+  expect(execute).toHaveBeenCalledWith(typedStudioAction(text, 'glass'));
+  expect(await executeTypedStudioAction(text, null, { projects: () => projects, execute }))
+    .toMatchObject({ result: { status: 'ambiguous', reason: expect.stringContaining('Glass Harbor, Blue Tide') } });
   expect(execute).toHaveBeenCalledOnce();
 });
 
