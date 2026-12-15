@@ -23,12 +23,24 @@ import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { getProjectShareExclusions, getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, setProjectShareExclusion, upsertFile, upsertProject } from './db';
+import { getProjectById, getProjectShareExclusions, getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, setProjectShareExclusion, updateProjectAsset, upsertFile, upsertProject } from './db';
 import { selectPublishFiles } from './adapters/common';
 
 vi.mock('better-sqlite3', async () => {
   const { NATIVE_SQLITE_PATH } = await import('./test-helpers/native-sqlite');
   return { default: require(NATIVE_SQLITE_PATH) };
+});
+
+it('keeps the DAW asset and its pinned checksum together on resync', () => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const now = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: 'song', project_name: 'Song', file_path: '/Song.als', daw_type: 'ableton', file_size: 100, created_at: now, modified_at: now });
+    updateProjectAsset('song', 'asset-1', 'a'.repeat(64));
+    expect(getProjectById('song')).toMatchObject({ project_asset_id: 'asset-1', project_asset_checksum: 'a'.repeat(64) });
+    updateProjectAsset('song', 'asset-2', 'b'.repeat(64));
+    expect(getProjectById('song')).toMatchObject({ project_asset_id: 'asset-2', project_asset_checksum: 'b'.repeat(64) });
+  } finally { db.close(); }
 });
 
 it('the Versions query shows overwritten and renamed bounces without retry duplicates', () => {
