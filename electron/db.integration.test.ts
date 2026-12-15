@@ -16,12 +16,37 @@
  *   6. cloud_version_id is persisted on project update
  *   7. projects.desktop_id uniqueness is enforced per-local (no cloud dependency)
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { join } from 'path';
 import { existsSync, readFileSync } from 'fs';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
+import { getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, upsertProject } from './db';
+
+vi.mock('better-sqlite3', async () => {
+  const { NATIVE_SQLITE_PATH } = await import('./test-helpers/native-sqlite');
+  return { default: require(NATIVE_SQLITE_PATH) };
+});
+
+it('the Versions query shows overwritten and renamed bounces without retry duplicates', () => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const project = 'song';
+    const now = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: project, project_name: 'Song', file_path: '/song.rpp', daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    const first = { id: 'revision-1', project_id: project, file_path: '/Mix.wav', file_size: 5_000_000, checksum: 'first', label: 'Mix.wav', created_at: now };
+    const overwrite = { ...first, id: 'revision-2', checksum: 'overwrite', created_at: '2026-10-01T12:01:00.000Z' };
+    const renamed = { ...first, id: 'revision-3', file_path: '/Mix v2.wav', label: 'Mix v2.wav', checksum: 'renamed', created_at: '2026-10-01T12:02:00.000Z' };
+    recordSyncedBounce(first);
+    recordSyncedBounce(overwrite);
+    recordSyncedBounce(renamed);
+    recordSyncedBounce(overwrite);
+    expect(getVersionsByProject(project)).toMatchObject([
+      { id: 'revision-3', label: 'Mix v2.wav' }, { id: 'revision-2', label: 'Mix.wav' }, { id: 'revision-1', label: 'Mix.wav' },
+    ]);
+  } finally { db.close(); }
+});
 
 // If the arm64 binary isn't present, skip gracefully rather than fail CI.
 // Resolved automatically from the repo's node_modules via ./test-helpers/native-sqlite.

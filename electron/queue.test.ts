@@ -20,9 +20,6 @@ import {
   enqueueSyncItemIdempotent,
   repairStalledQueue,
   getDb,
-  getVersionsByProject,
-  recordSyncedBounce,
-  upsertProject,
 } from './db';
 
 function generateId() {
@@ -51,22 +48,6 @@ function makeItem(overrides: Partial<{
 beforeEach(() => {
   // Fresh in-memory DB for every test
   initDatabaseForTesting(':memory:');
-});
-
-test('the Versions query shows both overwritten and renamed synced bounces without retry duplicates', () => {
-  const project = 'song';
-  const now = '2026-10-01T12:00:00.000Z';
-  upsertProject({ id: project, project_name: 'Song', file_path: '/song.rpp', daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
-  const first = { id: 'revision-1', project_id: project, file_path: '/Mix.wav', file_size: 5_000_000, checksum: 'first', label: 'Mix.wav', created_at: now };
-  const overwrite = { ...first, id: 'revision-2', checksum: 'overwrite', created_at: '2026-10-01T12:01:00.000Z' };
-  const renamed = { ...first, id: 'revision-3', file_path: '/Mix v2.wav', label: 'Mix v2.wav', checksum: 'renamed', created_at: '2026-10-01T12:02:00.000Z' };
-  recordSyncedBounce(first);
-  recordSyncedBounce(overwrite);
-  recordSyncedBounce(renamed);
-  recordSyncedBounce(overwrite);
-  expect(getVersionsByProject(project)).toMatchObject([
-    { id: 'revision-3', label: 'Mix v2.wav' }, { id: 'revision-2', label: 'Mix.wav' }, { id: 'revision-1', label: 'Mix.wav' },
-  ]);
 });
 
 // ── Test 1: repairStalledQueue resets uploading→pending ────────────────────────
