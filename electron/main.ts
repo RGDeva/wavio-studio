@@ -19,6 +19,7 @@ import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsa
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
+import { signOutProfile } from './profileLogout';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
@@ -1164,10 +1165,8 @@ async function handleDeepLink(url: string) {
       finalToken = exchanged;
     }
 
-    const identity = await postDesktopAction(finalToken, 'list-project-links', { limit: 1 });
-    const identityBody = identity.json as { accountId?: unknown } | undefined;
-    const accountId = identityBody?.accountId;
-    if (identity.status !== 200 || typeof accountId !== 'string' || !accountId) {
+    const accountId = await verifyDesktopAccount(finalToken);
+    if (!accountId) {
       mainWindow?.webContents.send('auth:error', 'account-unverified');
       return;
     }
@@ -1176,10 +1175,12 @@ async function handleDeepLink(url: string) {
     const previousToken = getDecryptedToken();
     let previousOwner = profileOwner;
     if (!previousOwner && previousToken && previousToken !== finalToken) {
-      const previous = await postDesktopAction(previousToken, 'list-project-links', { limit: 1 });
-      const previousAccount = (previous.json as { accountId?: unknown } | undefined)?.accountId;
-      previousOwner = previous.status === 200 && typeof previousAccount === 'string' && previousAccount
-        ? toRendererAccountHandle(previousAccount) : 'legacy-unverified';
+      const previousAccount = await verifyDesktopAccount(previousToken);
+      if (!previousAccount) {
+        mainWindow?.webContents.send('auth:error', 'account-unverified');
+        return;
+      }
+      previousOwner = toRendererAccountHandle(previousAccount);
     }
     if ((previousOwner && previousOwner !== owner) || getDecryptedToken() !== previousToken ||
         (store.get('profileAccount', null) ?? profileOwner) !== profileOwner) {
@@ -1406,12 +1407,20 @@ ipcMain.handle('auth:getToken', () => {
 ipcMain.handle('auth:setToken', (_e, token: string) => {
   if (!token || token !== getDecryptedToken()) throw new Error('Unverified sign-in');
 });
-ipcMain.handle('auth:clearToken', () => {
-  if (getDecryptedToken() && !store.get('profileAccount', null)) {
-    // A legacy authenticated library has no recorded owner yet. Do not let
-    // a later login claim its cache and unsent queue.
-    store.set('profileAccount', rendererAccountHandle() ?? 'legacy-unverified');
-  }
+ipcMain.handle('auth:clearToken', () => signOutProfile({
+  getToken: getDecryptedToken,
+  getOwner: () => store.get('profileAccount', null) as string | null,
+  verifyOwner: async (token) => {
+    const known = rendererAccountHandle();
+    if (known) return known;
+    const account = await verifyDesktopAccount(token);
+    return account ? toRendererAccountHandle(account) : null;
+  },
+  bindOwner: owner => store.set('profileAccount', owner),
+  clearSession: clearDesktopSession,
+}));
+
+function clearDesktopSession() {
   store.delete('authToken');
   syncAgent?.setAuthToken(null);
   // Logout: drop the active account DID so no account-scoped cache is served,
@@ -1424,7 +1433,7 @@ ipcMain.handle('auth:clearToken', () => {
   multiplayerRefs.clear();   // …as does every pmember_/pcontrib_ handle
   contributionOps.clear();   // …and every retained contribution operation key
   mainWindow?.webContents.send('auth:account', { accountId: null });
-});
+}
 
 // Share links — create or retrieve a share link for a synced asset
 ipcMain.handle('share:createLink', async (_e, opts: {
@@ -1890,6 +1899,12 @@ function toRendererRows(rows: any[]): any[] {
 
 function plServiceDeps(token: string): ProjectLinkServiceDeps {
   return { postDesktop: (action, body) => postDesktopAction(token, action, body), isOnline: () => true };
+}
+
+async function verifyDesktopAccount(token: string): Promise<string | null> {
+  const identity = await postDesktopAction(token, 'list-project-links', { limit: 1 });
+  const accountId = (identity.json as { accountId?: unknown } | undefined)?.accountId;
+  return identity.status === 200 && typeof accountId === 'string' && accountId ? accountId : null;
 }
 
 // List + reconcile the local cache against server truth for the active account.

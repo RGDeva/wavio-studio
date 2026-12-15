@@ -13,6 +13,27 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import crypto from 'crypto';
+import { signOutProfile } from './profileLogout';
+
+it('binds the verified owner before clearing a legacy profile session', async () => {
+  let owner: string | null = null;
+  let token: string | null = 'desktop-token';
+  const verifyOwner = vi.fn<(token: string) => Promise<string | null>>().mockResolvedValueOnce(null).mockResolvedValueOnce('acct_original');
+  const deps = {
+    getToken: () => token, getOwner: () => owner, verifyOwner,
+    bindOwner: (value: string) => { owner = value; },
+    clearSession: () => {
+      expect(owner).toBe('acct_original');
+      token = null;
+    },
+  };
+  await expect(signOutProfile(deps)).rejects.toThrow('verify this older Studio profile');
+  expect(owner).toBeNull();
+  expect(token).toBe('desktop-token');
+  await signOutProfile(deps);
+  expect(owner).toBe('acct_original');
+  expect(token).toBeNull();
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pure logic extracted from main.ts for testability
