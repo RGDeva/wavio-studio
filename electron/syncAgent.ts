@@ -21,6 +21,7 @@ import { fileChecksum } from './watcher';
 import crypto from 'crypto';
 import { API_BASE } from './config';
 import { MIX_EXPORT_RE, PREVIEW_FILENAME_RE } from './adapters/common';
+import { readAudioMetadata } from './audioMetadata';
 function formatSyncError(err: any): string {
   const msg: string = err?.message ?? 'Unknown error';
   // Node native fetch AbortError: cause is DOMException with name 'AbortError'
@@ -564,6 +565,8 @@ export class SyncAgent {
         throw new Error('File changed during sync; retrying the latest revision');
       }
     };
+    const metadata = file.checksum === checksum ? file : await readAudioMetadata(file.file_path);
+    assertUnchanged();
 
     // Step 1: Get pre-signed upload URL (handles dedup check server-side)
     const presignRes = await fetchWithTimeout(`${API_BASE}/storage/presign`, {
@@ -683,9 +686,9 @@ export class SyncAgent {
         sha256: checksum,
         projectId: cloudProjectId,       // cloud UUID or null — not the local ID
         projectVersionId: cloudVersionId, // current project version for history tracking
-        bpm: file.bpm ?? null,
-        keyNote: file.key_note ?? null,
-        duration: file.duration ?? null,
+        bpm: metadata.bpm ?? null,
+        keyNote: metadata.key_note ?? null,
+        duration: metadata.duration ?? null,
         role: file.role ?? null,
         daw,
         projectName,
@@ -713,7 +716,10 @@ export class SyncAgent {
       });
     }
     // Store cloud asset ID so share link creation can use it without a round-trip
-    updateFileSyncStatus(file.id, 'synced', regData.fileUrl ?? presignData.storageKey, regData.assetId, checksum);
+    updateFileSyncStatus(file.id, 'synced', regData.fileUrl ?? presignData.storageKey, regData.assetId, {
+      checksum, size: stats.size, modifiedAt: stats.mtime.toISOString(),
+      bpm: metadata.bpm ?? null, keyNote: metadata.key_note ?? null, duration: metadata.duration ?? null,
+    });
 
     this.onProgress({
       itemId: item.id,

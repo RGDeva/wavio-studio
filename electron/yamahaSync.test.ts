@@ -7,6 +7,8 @@ import { SyncAgent } from './syncAgent';
 import * as db from './db';
 
 vi.mock('./config', () => ({ API_BASE: 'https://api.test/api' }));
+vi.mock('./bpmDetector', () => ({ detectBpm: vi.fn(async () => 120) }));
+vi.mock('./audioAnalyzer', () => ({ analyzeAudio: vi.fn(async () => ({ key: 'C', duration: 30 })) }));
 vi.mock('./db', () => ({
   getFileById: vi.fn(), getFilesByProject: vi.fn(() => []), getProjectById: vi.fn(),
   updateProjectSyncStatus: vi.fn(), updateFileSyncStatus: vi.fn(), updateSyncItem: vi.fn(), logActivity: vi.fn(),
@@ -133,7 +135,7 @@ it('restarts a large interrupted bounce, recovers a lost confirmation, and scope
   vi.stubGlobal('fetch', fetchStub);
   vi.mocked(db.getProjectById).mockImplementation(id => ({ cloud_id: `cloud-${id}` }));
   const attempt = (file: string, id: string, project: string, queueProject = project) => {
-    vi.mocked(db.getFileById).mockReturnValue({ id, file_path: file, file_name: file.split('/').pop(), project_id: project, checksum: createHash('sha256').update(Buffer.alloc(5_000_000, 1)).digest('hex') });
+    vi.mocked(db.getFileById).mockReturnValue({ id, file_path: file, file_name: file.split('/').pop(), project_id: project, checksum: createHash('sha256').update(Buffer.alloc(5_000_000, 1)).digest('hex'), file_size: 4, duration: 1, bpm: 90 });
     const agent = new SyncAgent({} as never, () => {});
     agent.setAuthToken('test-token');
     return agent['syncFile']({ id: 'queue', file_id: id, project_id: queueProject }, new AbortController().signal);
@@ -149,7 +151,11 @@ it('restarts a large interrupted bounce, recovers a lost confirmation, and scope
     writeFileSync(original, Buffer.alloc(5_000_000, 2));
     await attempt(original, 'mix', 'song-a');
     const uploadedHash = createHash('sha256').update(Buffer.alloc(5_000_000, 2)).digest('hex');
-    expect(db.updateFileSyncStatus).toHaveBeenLastCalledWith('mix', 'synced', 'https://storage.test/read', 'asset', uploadedHash);
+    expect(db.updateFileSyncStatus).toHaveBeenLastCalledWith('mix', 'synced', 'https://storage.test/read', 'asset', expect.objectContaining({
+      checksum: uploadedHash, size: 5_000_000, bpm: 120, keyNote: 'C', duration: 30,
+    }));
+    const registration = fetchStub.mock.calls.at(-1)?.[1];
+    expect(JSON.parse(registration?.body as string)).toMatchObject({ sha256: uploadedHash, fileSize: 5_000_000, bpm: 120, keyNote: 'C', duration: 30 });
     writeFileSync(renamed, Buffer.alloc(5_000_000, 2));
     await attempt(renamed, 'mix-v2', 'song-a');
     await attempt(renamed, 'mix-v2', 'song-a');

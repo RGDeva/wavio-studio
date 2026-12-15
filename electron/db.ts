@@ -934,9 +934,16 @@ export function getFileStats() {
   };
 }
 
-export function updateFileSyncStatus(id: string, status: string, cloudUrl?: string, cloudAssetId?: string, uploadedChecksum?: string) {
-  db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = COALESCE(?, checksum) WHERE id = ?')
-    .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploadedChecksum ?? null, id);
+export function updateFileSyncStatus(id: string, status: string, cloudUrl?: string, cloudAssetId?: string, uploaded?: {
+  checksum: string; size: number; modifiedAt: string; bpm: number | null; keyNote: string | null; duration: number | null;
+}) {
+  if (uploaded) {
+    db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?, bpm = ?, key_note = ?, duration = ? WHERE id = ?')
+      .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, uploaded.bpm, uploaded.keyNote, uploaded.duration, id);
+  } else {
+    db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
+      .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);
+  }
 }
 
 // ── Sync Queue ────────────────────────────────────────────────────────────────

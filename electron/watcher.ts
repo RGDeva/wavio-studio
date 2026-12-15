@@ -4,13 +4,10 @@ import fs from 'fs';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, markFilePresent, findProjectForDirectory, associateUnclaimedFilesInDirectory } from './db';
-import { detectBpm } from './bpmDetector';
-import { analyzeAudio } from './audioAnalyzer';
+import { BPM_EXTENSIONS, readAudioMetadata } from './audioMetadata';
 import { classifyFile as classifyFileLegacy } from './classifier';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { runAssociationEngine } from './projectAssociation/projectAssociationEngine';
-
-const BPM_EXTENSIONS = new Set(['.wav', '.aif', '.aiff', '.flac', '.mp3', '.m4a']);
 
 const DAW_EXTENSIONS = new Set(['.flp', '.ptx', '.ptf', '.als', '.logic', '.logicx', '.rpp', '.cpr', '.band', '.sesx', '.song', '.reason', '.bwproject', '.npr']);
 // .asd = Ableton's per-sample analysis/waveform cache file. Tracked as an optional
@@ -475,20 +472,7 @@ export class WatcherManager {
         return; // same content, already registered — nothing to do
       }
 
-      let bpm: number | null = null;
-      let key_note: string | null = null;
-      let duration: number | null = null;
-
-      if (BPM_EXTENSIONS.has(ext)) {
-        // Run BPM + full audio analysis in parallel
-        const [detectedBpm, analysis] = await Promise.all([
-          detectBpm(filePath).catch(() => null),
-          analyzeAudio(filePath).catch(() => null),
-        ]);
-        bpm = detectedBpm;
-        key_note = analysis?.key ?? null;
-        duration = analysis?.duration ?? null;
-      }
+      const { bpm, key_note, duration } = await readAudioMetadata(filePath);
 
       // IMPORTANT: when the path already exists, the upserts keep the EXISTING
       // row's id — the freshly generated fileId above never lands in the files
