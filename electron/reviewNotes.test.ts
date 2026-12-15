@@ -43,6 +43,13 @@ describe('navigate_to_comment', () => {
     expect(await open('Take me to the note about Rishi')).toEqual({ status: 'not_found' });
     expect(await open("Take me to Maya’s note about Rishi")).toEqual({ status: 'not_found' });
   });
+  it('distinguishes A minor from other minor keys without matching the article a', async () => {
+    const aMinor = { ...note, text: 'Try an A minor chord' };
+    const dMinor = { ...note, commentId: 'd-minor', text: 'Try a different D minor chord' };
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [aMinor, dMinor] }] }));
+    expect(await service.execute(typedCommentAction("Take me to Maya’s note about A minor", projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: aMinor.commentId } });
+  });
   it('runs typed and Agent proposals identically and opens v1 when v2 exists and no DAW can seek', async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ versions: [v2, v1] }));
     const { service, openExternal } = setup(fetcher);

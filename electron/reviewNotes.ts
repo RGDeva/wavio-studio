@@ -97,14 +97,15 @@ function parseNoteSelector(query: string) {
 
 function matchesNote(note: ReviewNote, selector: NonNullable<ReturnType<typeof parseNoteSelector>>) {
   const author = words(note.author);
-  const text = words(note.text);
+  const text = searchTerms(note.text);
   return selector.author.every(word => author.includes(word)) &&
     selector.topic.every(word => text.includes(word));
 }
 
 const searchStopwords = new Set(['a', 'an', 'the', 'about', 'on', 'for']);
 function searchTerms(value: string) {
-  return words(value.replace(/['’]s\b/giu, '')).filter(word => !searchStopwords.has(word));
+  return words(value.replace(/['’]s\b/giu, '')).filter((word, i, terms) =>
+    !searchStopwords.has(word) || (word === 'a' && ['major', 'minor'].includes(terms[i + 1])));
 }
 
 function playerAt(playerUrl: string | null, webBase: string, seconds: number): string | null {
