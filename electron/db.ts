@@ -130,6 +130,7 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   try { db.exec("ALTER TABLE versions ADD COLUMN label TEXT DEFAULT 'version'"); } catch { /* already exists */ }
   try { db.exec("ALTER TABLE versions ADD COLUMN version_type TEXT DEFAULT 'project'"); } catch { /* already exists */ }
   try { db.exec("ALTER TABLE versions ADD COLUMN confirmed INTEGER DEFAULT 1"); } catch { /* already exists */ }
+  try { db.exec('ALTER TABLE versions ADD COLUMN cloud_version_id TEXT'); } catch { /* already exists */ }
   // Bounce candidates — files awaiting user confirmation
   try { db.exec(`CREATE TABLE IF NOT EXISTS bounce_candidates (
     id TEXT PRIMARY KEY,
@@ -169,8 +170,8 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   } catch { /* tables may not exist in edge-case fresh DBs */ }
   // Unique constraint on file_path so the same file can't produce duplicate candidates
   try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_bounce_candidates_path ON bounce_candidates(file_path)'); } catch { /* already exists */ }
-  // Unique constraint on versions to prevent same checksum being stored twice per project
-  try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_versions_project_checksum ON versions(project_id, checksum) WHERE checksum IS NOT NULL'); } catch { /* already exists */ }
+  db.exec('DROP INDEX IF EXISTS idx_versions_project_checksum');
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_native_versions_checksum ON versions(project_id, checksum) WHERE checksum IS NOT NULL AND version_type = 'project'");
   // P3-2c: account-scope Project Link cache rows to their owning account (server
   // Privy DID). Nullable + additive: existing rows stay account_id=NULL (legacy,
   // ownership-unknown), never destructively deleted or auto-assigned.
@@ -1217,7 +1218,7 @@ export function createVersion(version: {
 
 export function getVersionsByProject(projectId: string) {
   return db.prepare(
-    'SELECT * FROM versions WHERE project_id = ? ORDER BY created_at DESC LIMIT 50'
+    'SELECT * FROM versions WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50'
   ).all(projectId);
 }
 
@@ -1231,13 +1232,17 @@ export function recordSyncedBounce(version: {
   created_at: string;
 }) {
   db.transaction(() => {
-    const existing = db.prepare(
-      'SELECT id FROM versions WHERE id = ? OR (project_id = ? AND file_path = ? AND checksum = ?)',
-    ).get(version.id, version.project_id, version.file_path, version.checksum) as { id: string } | undefined;
+    const existing = db.prepare(`
+      SELECT id FROM versions WHERE project_id = @project_id AND (id = @id OR cloud_version_id = @id OR (
+        file_path = @file_path AND checksum = @checksum AND cloud_version_id IS NULL AND version_type <> 'project'
+        AND id = (SELECT id FROM versions WHERE project_id = @project_id AND file_path = @file_path ORDER BY created_at DESC, rowid DESC LIMIT 1)
+      )) ORDER BY (id = @id OR cloud_version_id = @id) DESC LIMIT 1
+    `).get(version) as { id: string } | undefined;
     if (existing) {
-      db.prepare('UPDATE versions SET label = ? WHERE id = ?').run(version.label, existing.id);
+      db.prepare('UPDATE versions SET label = ?, cloud_version_id = ? WHERE id = ?').run(version.label, version.id, existing.id);
     } else {
       createVersion({ ...version, version_type: 'bounce' });
+      db.prepare('UPDATE versions SET cloud_version_id = ? WHERE id = ?').run(version.id, version.id);
     }
   })();
 }

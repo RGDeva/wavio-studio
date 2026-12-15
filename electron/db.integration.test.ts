@@ -47,6 +47,12 @@ it('the Versions query shows overwritten and renamed bounces without retry dupli
     expect(getVersionsByProject(project)).toMatchObject([
       { id: 'revision-3', label: 'Mix v2.wav' }, { id: 'revision-2', label: 'Mix.wav' }, { id: 'revision-1', label: 'Mix.wav' },
     ]);
+    const revert = { ...first, id: 'revision-4', created_at: '2026-10-01T12:03:00.000Z' };
+    recordSyncedBounce(revert);
+    recordSyncedBounce(revert);
+    expect(getVersionsByProject(project)).toMatchObject([
+      { id: 'revision-4', checksum: 'first' }, { id: 'revision-3' }, { id: 'revision-2' }, { id: 'revision-1' },
+    ]);
   } finally { db.close(); }
 });
 
