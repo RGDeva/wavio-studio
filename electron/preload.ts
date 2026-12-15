@@ -21,6 +21,7 @@ const ALLOWED_CHANNELS = new Set(['watcher:event', 'sync:progress', 'auth:token-
 const ALLOWED_SETTINGS_KEYS = new Set(['theme', 'autoSync', 'syncInterval', 'serverUrl', 'autoStart', 'syncOnSave', 'chunkSizeMB', 'maxConcurrent', 'dawPaths', 'folderScanMeta']);
 
 contextBridge.exposeInMainWorld('waviAPI', {
+  readMediaBuffer: (mediaUrl: string) => ipcRenderer.invoke('media:readBuffer', mediaUrl),
   // Auth
   auth: {
     getToken: () => ipcRenderer.invoke('auth:getToken'),

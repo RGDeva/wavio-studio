@@ -15,8 +15,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background: #000;
-    color: #fff;
+    background: var(--bg-primary);
+    color: var(--text-primary);
     font-family: 'Inter', system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
@@ -30,6 +30,16 @@
 }
 
 @layer utilities {
+  .audio-readout {
+    font-family: var(--font-mono);
+    font-variant-numeric: var(--audio-numerals);
+  }
+
+  .control-focus:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+
   .titlebar-drag {
     -webkit-app-region: drag;
   }

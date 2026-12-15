@@ -1,6 +1,6 @@
 /** Project Detail presentation logic (Phase D). */
 import { describe, it, expect } from 'vitest';
-import { deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, deriveProjectSummary, formatFileSize, deriveNextAction, DetailFile } from './projectDetailView';
+import { deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, DetailFile } from './projectDetailView';
 
 function f(overrides: Partial<DetailFile> = {}): DetailFile {
   return {
@@ -89,6 +89,30 @@ describe('buildBounceMediaUrl (renderer gets an opaque url, never a raw path)', 
     expect(buildBounceMediaUrl('proj-1', f({ id: 'a', local_status: 'missing' }))).toBeNull();
     expect(buildBounceMediaUrl('proj-1', f({ id: '../etc/passwd' }))).toBeNull();
     expect(buildBounceMediaUrl(undefined, f({ id: 'a' }))).toBeNull();
+  });
+});
+
+describe('listComparisonBounces', () => {
+  it('uses distinct local file IDs and only labels the revision still on disk', () => {
+    const mix = f({ id: 'mix', file_name: 'mix.wav', file_path: '/p/mix.wav', checksum: 'mix-hash' });
+    const master = f({ id: 'master', file_name: 'master.wav', file_path: '/p/master.wav', classifier_role: 'master', checksum: 'new' });
+    const bounces = listComparisonBounces('project', [mix, master, { ...mix, id: 'duplicate' }], [
+      { version_type: 'bounce', file_path: master.file_path, checksum: 'old', label: 'Overwritten' },
+      { version_type: 'bounce', file_path: master.file_path, checksum: 'new', label: 'Master v2' },
+    ]);
+    expect(bounces).toEqual([
+      { id: 'master', label: 'master.wav', sublabel: 'Master v2', url: 'wavi-media://asset/project/master' },
+      { id: 'mix', label: 'mix.wav', sublabel: undefined, url: 'wavi-media://asset/project/mix' },
+    ]);
+  });
+
+  it('does not offer missing, stale, unsupported, unsafe, stem, or sample files', () => {
+    expect(listComparisonBounces('project', [
+      f({ local_status: 'missing' }), f({ local_status: 'stale' }),
+      f({ file_name: 'p.als' }), f({ id: '../p' }),
+      f({ classifier_role: 'stem' }), f({ role: 'sample' }),
+    ], [])).toEqual([]);
+    expect(listComparisonBounces('project', [], [])).toEqual([]);
   });
 });
 
