@@ -86,8 +86,10 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [sharingProject, setSharingProject] = useState(false);
-  const [shareSelection, setShareSelection] = useState<{ projectId: string; excluded: string[] }>({ projectId: project.id, excluded: [] });
-  const excludedFileIds = shareSelection.projectId === project.id ? shareSelection.excluded : [];
+  const [shareSelection, setShareSelection] = useState<{ projectId: string; excluded: string[] } | null>(null);
+  const [savingShareSelection, setSavingShareSelection] = useState(false);
+  const selectionReady = shareSelection?.projectId === project.id;
+  const excludedFileIds = selectionReady ? shareSelection.excluded : [];
   const [prioritizing, setPrioritizing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(ROLE_ORDER));
   const [showListenPanel, setShowListenPanel] = useState(false);
@@ -166,6 +168,31 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     setTab('overview');
     load();
   }, [project.id, load]);
+
+  useEffect(() => {
+    let active = true;
+    setShareSelection(null);
+    api.project.getShareExclusions(project.id).then(excluded => {
+      if (active) setShareSelection({ projectId: project.id, excluded });
+    }).catch(() => {
+      if (active) setStatusMsg('Could not load the saved Project Link file selection.');
+    });
+    return () => { active = false; };
+  }, [project.id]);
+
+  const updateShareSelection = async (fileId: string, excluded: boolean) => {
+    const forProject = project.id;
+    setSavingShareSelection(true);
+    setStatusMsg(null);
+    try {
+      const saved = await api.project.setShareExclusion(forProject, fileId, excluded);
+      if (loadedProjectRef.current === forProject) setShareSelection({ projectId: forProject, excluded: saved });
+    } catch {
+      if (loadedProjectRef.current === forProject) setStatusMsg('Could not save the Project Link file selection.');
+    } finally {
+      setSavingShareSelection(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -442,24 +469,20 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                 {!publishingBack && <ArrowRight />} {returnAffordance.label}
               </Button>
             )}
-            <Button variant="secondary" onClick={handleShareProject} loading={sharingProject} disabled={!cloudReady || loading}
+            <Button variant="secondary" onClick={handleShareProject} loading={sharingProject} disabled={!cloudReady || loading || !selectionReady || savingShareSelection}
               title={cloudReady ? 'Share a version with the selected files' : 'Available once the project is synced'}>
               {!sharingProject && <Package />} Share Project
             </Button>
           </div>
           <details className="text-xs text-foreground/70">
-            <summary className="cursor-pointer">Project Link files · {excludedFileIds.length} excluded</summary>
+            <summary className="cursor-pointer">Project Link files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
             <p className="my-2">Uncheck files to keep them out of the new Project Link. This does not change existing links.</p>
             <div className="max-h-36 overflow-y-auto space-y-1">
               {files.filter(file => file.role !== 'project').map(file => (
                 <label key={file.id} className="flex gap-2 items-center" title={file.file_path}>
-                  <input type="checkbox" checked={!excludedFileIds.includes(file.id)} disabled={sharingProject} onChange={event => {
-                    const include = event.target.checked;
-                    setShareSelection(previous => {
-                      const current = previous.projectId === project.id ? previous.excluded : [];
-                      return { projectId: project.id, excluded: include ? current.filter(id => id !== file.id) : [...current, file.id] };
-                    });
-                  }} />
+                  <input type="checkbox" checked={!excludedFileIds.includes(file.id)}
+                    disabled={sharingProject || !selectionReady || savingShareSelection}
+                    onChange={event => void updateShareSelection(file.id, !event.target.checked)} />
                   {file.file_name}
                 </label>
               ))}

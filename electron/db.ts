@@ -150,6 +150,7 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   try { db.exec('ALTER TABLE files ADD COLUMN cloud_asset_id TEXT'); } catch { /* already exists */ }
   // Store cloud project_version ID returned by daw-sync so share links can reference versions
   try { db.exec('ALTER TABLE projects ADD COLUMN cloud_version_id TEXT'); } catch { /* already exists */ }
+  try { db.exec("ALTER TABLE projects ADD COLUMN share_excluded_file_ids TEXT NOT NULL DEFAULT '[]'"); } catch { /* already exists */ }
   // Rename/move reconciliation: track files that have gone missing so UI can show them
   // and reconciliation logic can relink them if they reappear at a new path.
   try { db.exec("ALTER TABLE files ADD COLUMN local_status TEXT DEFAULT 'present'"); } catch { /* already exists */ }
@@ -562,6 +563,27 @@ export function getProjects() {
 
 export function getProjectById(id: string) {
   return db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
+}
+
+export function getProjectShareExclusions(projectId: string): string[] {
+  const row = db.prepare('SELECT share_excluded_file_ids FROM projects WHERE id = ?')
+    .get(projectId) as { share_excluded_file_ids: string } | undefined;
+  return row ? JSON.parse(row.share_excluded_file_ids) : [];
+}
+
+export function setProjectShareExclusion(projectId: string, fileId: string, excluded: boolean): string[] {
+  return db.transaction(() => {
+    if (!db.prepare('SELECT 1 FROM files WHERE id = ? AND project_id = ?').get(fileId, projectId)) {
+      throw new Error('File is not part of this project.');
+    }
+    const ids = new Set(getProjectShareExclusions(projectId));
+    if (excluded) ids.add(fileId);
+    else ids.delete(fileId);
+    const next = [...ids];
+    db.prepare('UPDATE projects SET share_excluded_file_ids = ? WHERE id = ?')
+      .run(JSON.stringify(next), projectId);
+    return next;
+  })();
 }
 
 export function updateProjectSyncStatus(

@@ -18,11 +18,13 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { join } from 'path';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
+import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, upsertProject } from './db';
+import { getProjectShareExclusions, getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, setProjectShareExclusion, upsertFile, upsertProject } from './db';
+import { selectPublishFiles } from './adapters/common';
 
 vi.mock('better-sqlite3', async () => {
   const { NATIVE_SQLITE_PATH } = await import('./test-helpers/native-sqlite');
@@ -46,6 +48,30 @@ it('the Versions query shows overwritten and renamed bounces without retry dupli
       { id: 'revision-3', label: 'Mix v2.wav' }, { id: 'revision-2', label: 'Mix.wav' }, { id: 'revision-1', label: 'Mix.wav' },
     ]);
   } finally { db.close(); }
+});
+
+it('keeps the private take excluded after reopening the database, only for its project', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-share-exclusions-'));
+  const file = join(root, 'profile.db');
+  let db = initDatabaseForTesting(file);
+  const now = '2026-10-01T12:00:00.000Z';
+  try {
+    for (const id of ['song', 'other']) {
+      upsertProject({ id, project_name: id, file_path: `/${id}.rpp`, daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    }
+    upsertFile({ id: 'private', project_id: 'song', file_path: '/Private/Take.wav', file_name: 'Take.wav', file_type: 'wav', file_size: 100, checksum: 'take', created_at: now, modified_at: now });
+    expect(setProjectShareExclusion('song', 'private', true)).toEqual(['private']);
+    expect(() => setProjectShareExclusion('other', 'private', true)).toThrow('not part of this project');
+    db.close();
+    db = initDatabaseForTesting(file);
+    const files = ['mix', 'private'].map(id => ({ id, sync_status: 'synced', cloud_asset_id: id, file_path: `/${id}.wav` }));
+    expect(selectPublishFiles(files, getProjectShareExclusions('song')).map(f => f.id)).toEqual(['mix']);
+    expect(getProjectShareExclusions('other')).toEqual([]);
+    expect(setProjectShareExclusion('song', 'private', false)).toEqual([]);
+  } finally {
+    if (db.open) db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // If the arm64 binary isn't present, skip gracefully rather than fail CI.

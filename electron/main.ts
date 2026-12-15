@@ -21,6 +21,7 @@ import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SC
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
 import { signOutProfile } from './profileLogout';
 import { resolvePublishTempo } from './publishTempo';
+import { getProjectShareExclusions, setProjectShareExclusion } from './db';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
@@ -1719,18 +1720,23 @@ async function doPublishVersion(opts: { localProjectId: string }) {
 }
 
 ipcMain.handle('project:publishVersion', (_e, opts: { localProjectId: string }) => doPublishVersion(opts));
+ipcMain.handle('project:getShareExclusions', (_e, projectId: string) => getProjectShareExclusions(projectId));
+ipcMain.handle('project:setShareExclusion', (_e, projectId: string, fileId: string, excluded: boolean) =>
+  setProjectShareExclusion(projectId, fileId, excluded));
 
-ipcMain.handle('project:createLink', async (_e, opts: {
+ipcMain.handle('project:createLink', (_e, opts: Parameters<typeof createLocalProjectLink>[0]) => createLocalProjectLink(opts));
+
+async function createLocalProjectLink(opts: {
   projectId: string;           // local SQLite project id
   cloudProjectId?: string;     // cloud project UUID (if already known)
   projectVersionId?: string;   // if explicit version to link — skips publish step
   excludedFileIds?: string[];
   allowDownload?: boolean;
-  expiresAt?: string;
+  expiresAt?: string | null;
   collaboratorMode?: 'view' | 'comment' | 'edit';
-}) => {
+}) {
   const token = getDecryptedToken();
-  if (!token) return { error: 'Not authenticated' };
+  if (!token) return { error: 'Not authenticated', reason: 'unauthorized' };
   if (opts.excludedFileIds && (!Array.isArray(opts.excludedFileIds) || opts.excludedFileIds.some(id => typeof id !== 'string'))) {
     return { error: 'Invalid file selection' };
   }
@@ -1746,9 +1752,10 @@ ipcMain.handle('project:createLink', async (_e, opts: {
   if (!versionId) {
     // Same single manifest builder as project:publishVersion — one snapshot
     // definition for every publish path in the app.
-    const built = await buildPublishManifestBody(opts.projectId, opts.excludedFileIds);
-    if ('error' in built) return { error: built.error };
-    if (getDecryptedToken() !== token) return { error: 'Session changed while preparing the manifest.' };
+    const excluded = [...getProjectShareExclusions(opts.projectId), ...(opts.excludedFileIds ?? [])];
+    const built = await buildPublishManifestBody(opts.projectId, excluded);
+    if ('error' in built) return { error: built.error, reason: 'rejected' };
+    if (getDecryptedToken() !== token) return { error: 'Session changed while preparing the manifest.', reason: 'stale-session' };
     const published = await desktopApiPost(token, 'publish-project-version', built.body);
 
     if (!published || (published as any).error) return { error: (published as any)?.error ?? 'Failed to publish project version' };
@@ -1756,7 +1763,7 @@ ipcMain.handle('project:createLink', async (_e, opts: {
     if (!versionId) return { error: 'Published version was not confirmed' };
     previewName = built.previewName;
   }
-  if (getDecryptedToken() !== token) return { error: 'Session changed while publishing.' };
+  if (getDecryptedToken() !== token) return { error: 'Session changed while publishing.', reason: 'stale-session' };
 
   // Step 2: create the Project Link referencing this exact immutable version.
   // ROUTED through the authoritative service (locked /api/desktop contract,
@@ -1772,8 +1779,8 @@ ipcMain.handle('project:createLink', async (_e, opts: {
       collaboratorMode: opts.collaboratorMode === 'comment' ? 'comment' : 'view',
     }),
   );
-  if (stale) return { error: 'Session changed while creating — refresh Links to check the result.' };
-  if (created.kind === 'failure') return { error: created.message ?? created.reason };
+  if (stale) return { error: 'Session changed while creating — refresh Links to check the result.', reason: 'stale-session' };
+  if (created.kind === 'failure') return { error: created.message ?? created.reason, reason: created.reason };
   captureAccountId(created.accountId);
   // Desktop-owned recipient URL (always points at this app's deployment).
   const linkUrl = `${WEB_BASE}/project-link/${created.item.trackingId}`;
@@ -1795,7 +1802,7 @@ ipcMain.handle('project:createLink', async (_e, opts: {
     metadata: { previewName, account: toRendererAccountHandle(created.accountId) },
   });
   return { trackingId: created.item.trackingId, linkUrl, versionId: created.item.projectVersionId };
-});
+}
 
 ipcMain.handle('project:revokeLink', async (_e, opts: { trackingId: string }) => {
   const token = getDecryptedToken();
@@ -1973,6 +1980,16 @@ async function projectLinksCreateAuthoritative(opts: {
 }): Promise<{ ok: true; trackingId: string; url: string; accountId: string } | { ok: false; reason: string; message?: string }> {
   const token = getDecryptedToken();
   if (!token) return { ok: false, reason: 'unauthorized', message: 'Not authenticated' };
+  if (!opts.projectVersionId) {
+    const local = (getProjects() as Array<{ id: string; cloud_id?: string }>).find(p => p.cloud_id === opts.projectId || p.id === opts.projectId);
+    if (local && getProjectShareExclusions(local.id).length) {
+      const created = await createLocalProjectLink({ ...opts, projectId: local.id });
+      if (!created.trackingId || !created.linkUrl || !currentAccountId) {
+        return { ok: false, reason: created.reason ?? 'rejected', message: created.error };
+      }
+      return { ok: true, trackingId: created.trackingId, url: created.linkUrl, accountId: currentAccountId };
+    }
+  }
   const { stale, value: r } = await plCoordinator.runCreate(
     normalizeCreateKey(opts),
     () => createProjectLinkFlow(plServiceDeps(token), opts),

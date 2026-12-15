@@ -192,6 +192,9 @@ contextBridge.exposeInMainWorld('waviAPI', {
 
   // Project Links
   project: {
+    getShareExclusions: (projectId: string) => ipcRenderer.invoke('project:getShareExclusions', projectId),
+    setShareExclusion: (projectId: string, fileId: string, excluded: boolean) =>
+      ipcRenderer.invoke('project:setShareExclusion', projectId, fileId, excluded),
     publishVersion: (opts: { localProjectId: string }) => ipcRenderer.invoke('project:publishVersion', opts),
     createLink: (opts: {
       projectId: string;
