@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { getFilesByProject, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
+import { associateUnclaimedFilesInDirectory, getFileById, getFilesByProject, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
 
@@ -77,17 +77,20 @@ it.each([
   ['change', 'different second export', 'synced'],
   ['change', 'first export', 'synced'],
   ['change', 'first export', 'pending'],
-] as const)('indexes a reappearing export after unlink and %s (%s, previously %s)', async (event, second, previousSyncStatus) => {
+  ['add', 'first export', 'synced', 'claim'],
+  ['add', 'first export', 'synced', 'upsert'],
+] as const)('indexes a reappearing export after unlink and %s (%s, previously %s, ownership change: %s)', async (event, second, previousSyncStatus, adoption) => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-reexport-watcher-'));
   const db = initDatabaseForTesting(':memory:');
   const watcher = new WatcherManager(db, () => {});
   try {
     const now = new Date().toISOString();
-    upsertProject({ id: 'song', project_name: 'Song', file_path: join(root, 'song.rpp'), daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    const project = { id: 'song', project_name: 'Song', file_path: join(root, 'song.rpp'), daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now };
+    if (!adoption) upsertProject(project);
     const filePath = join(root, 'Mix.wav');
     writeFileSync(filePath, 'first export');
     watcher['handleFileEvent']('add', filePath);
-    await vi.waitFor(() => expect(getSyncQueue()).toMatchObject([{ project_id: 'song', status: 'pending' }]));
+    await vi.waitFor(() => expect(getSyncQueue()).toMatchObject([{ project_id: adoption ? '__standalone__' : 'song', status: 'pending' }]));
     const first = getSyncQueue()[0] as { id: string; file_id: string };
     updateSyncItem(first.id, { status: 'completed' });
     updateFileSyncStatus(first.file_id, previousSyncStatus, undefined, 'original-asset');
@@ -95,11 +98,13 @@ it.each([
     rmSync(filePath);
     watcher['handleFileEvent']('unlink', filePath);
     watcher['handleFileEvent'](event, filePath);
-    expect(getFilesByProject('song')).toMatchObject([{ id: first.file_id, local_status: 'missing' }]);
+    expect(getFileById(first.file_id)).toMatchObject({ local_status: 'missing' });
+    if (adoption) upsertProject(project);
+    if (adoption === 'claim') expect(associateUnclaimedFilesInDirectory(project.id, root)).toBe(1);
 
     writeFileSync(filePath, second);
     watcher['handleFileEvent'](event, filePath);
-    const canReuseAsset = second === 'first export' && previousSyncStatus === 'synced';
+    const canReuseAsset = !adoption && second === 'first export' && previousSyncStatus === 'synced';
     await vi.waitFor(() => {
       expect(getFilesByProject('song')).toMatchObject([{
         id: first.file_id, local_status: 'present', sync_status: canReuseAsset ? 'synced' : 'pending',
@@ -113,8 +118,9 @@ it.each([
         });
         expect(getSyncQueue()).toMatchObject([{ id: first.id, status: 'completed' }]);
       } else {
+        if (adoption) expect(getFileById(first.file_id)).toMatchObject({ project_id: 'song', cloud_asset_id: null });
         expect(getSyncQueue()).toEqual(expect.arrayContaining([expect.objectContaining({
-          file_id: first.file_id, status: 'pending', type: 'dependency_upload',
+          file_id: first.file_id, project_id: 'song', status: 'pending', type: 'dependency_upload',
         })]));
       }
     });

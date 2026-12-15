@@ -476,9 +476,10 @@ export class WatcherManager {
       // Pre-enqueue hash guard: if the file content is unchanged and already uploaded,
       // skip all processing. Mtime-only touches produce zero network activity.
       const existingRow = this.db
-        .prepare('SELECT checksum, local_status, sync_status, cloud_asset_id FROM files WHERE file_path = ?')
-        .get(filePath) as { checksum: string; local_status: string; sync_status: string; cloud_asset_id: string } | undefined;
-      if (existingRow?.cloud_asset_id && existingRow.sync_status === 'synced' && existingRow.checksum === checksum && existingRow.local_status !== 'missing') {
+        .prepare('SELECT checksum, project_id, local_status, sync_status, cloud_asset_id FROM files WHERE file_path = ?')
+        .get(filePath) as { checksum: string; project_id: string | null; local_status: string; sync_status: string; cloud_asset_id: string } | undefined;
+      if (existingRow?.cloud_asset_id && existingRow.sync_status === 'synced' && existingRow.checksum === checksum &&
+          existingRow.project_id === (projectId ?? null) && existingRow.local_status !== 'missing') {
         return; // same content, already registered — nothing to do
       }
 

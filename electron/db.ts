@@ -844,6 +844,8 @@ export function upsertFile(file: {
       discovered_at = COALESCE(files.discovered_at, excluded.discovered_at),
       last_seen_at = excluded.last_seen_at,
       project_id = COALESCE(files.project_id, excluded.project_id),
+      cloud_url = CASE WHEN files.project_id IS NULL THEN NULL ELSE files.cloud_url END,
+      cloud_asset_id = CASE WHEN files.project_id IS NULL THEN NULL ELSE files.cloud_asset_id END,
       file_size = excluded.file_size,
       checksum = excluded.checksum,
       bpm = COALESCE(excluded.bpm, files.bpm),
@@ -853,6 +855,7 @@ export function upsertFile(file: {
       modified_at = excluded.modified_at,
       local_status = 'present',
       sync_status = CASE
+        WHEN files.project_id IS NULL THEN 'pending'
         WHEN files.local_status = 'missing' AND files.sync_status = 'synced' AND NULLIF(files.cloud_asset_id, '') IS NOT NULL
           AND files.checksum = NULLIF(excluded.checksum, '') THEN 'synced'
         WHEN files.local_status = 'missing' OR excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
@@ -890,7 +893,7 @@ export function associateUnclaimedFilesInDirectory(projectId: string, dir: strin
   if (rows.length === 0) return 0;
 
   const update = db.prepare(
-    "UPDATE files SET project_id = ? WHERE id = ? AND project_id IS NULL"
+    "UPDATE files SET project_id = ?, sync_status = 'pending', cloud_asset_id = NULL, cloud_url = NULL WHERE id = ? AND project_id IS NULL"
   );
   const tx = db.transaction(() => {
     let count = 0;
