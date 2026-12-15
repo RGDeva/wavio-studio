@@ -45,11 +45,18 @@ interface Version {
   confirmed: number;
 }
 
+type IndexedFile = { id: string; file_name: string; role: string; classifier_role?: string | null };
+
+export function isIndexedAudioStem(file: IndexedFile): boolean {
+  return (file.classifier_role === 'stem' || file.role === 'stem') &&
+    /\.(wav|aiff?|flac|mp3|m4a|aac|ogg|opus)$/i.test(file.file_name);
+}
+
 interface CommandDependencies {
   session: () => string | null;
   project: (id: string) => { name: string; source: string } | null;
   versions: (id: string) => Version[];
-  files: (id: string) => Array<{ id: string; file_name: string; role: string; classifier_role?: string | null }>;
+  files: (id: string) => IndexedFile[];
   package: (id: string) => Promise<{ root: string; assets: number } | null>;
   links?: LinkCommands;
   now?: () => number;
@@ -77,8 +84,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const words = (value: string) => value.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? '';
       const role = words(args.role as string);
       const files = role ? deps.files(projectId).filter(file =>
-        /\.(wav|aiff?|flac|mp3|m4a|aac|ogg|opus)$/i.test(file.file_name) &&
-        (file.classifier_role === 'stem' || ((!file.classifier_role || file.classifier_role === 'misc') && file.role === 'stem')) &&
+        isIndexedAudioStem(file) &&
         ` ${words(file.file_name.replace(/\.[^.]+$/, ''))} `.includes(` ${role} `)) : [];
       if (files.length > 1) return { status: 'ambiguous', reason: `Which stem? ${files.map(file => file.file_name).join(', ')}.` };
       if (!files.length) return { status: 'not_found', reason: 'No indexed stem matches that role.' };

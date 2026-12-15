@@ -24,7 +24,7 @@ import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
-import { createAgentCommandExecutor, type LinkOptions } from './agentCommands';
+import { createAgentCommandExecutor, isIndexedAudioStem, type LinkOptions } from './agentCommands';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
@@ -1670,9 +1670,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
   let syncedFiles = synced;
   if (audioOnly) {
     if (!previewCandidate) return { error: 'No dedicated mix export was found.' };
-    const requested = intendedFiles.filter(f => f.id === previewCandidate.id || (
-      (f.classifier_role === 'stem' || f.role === 'stem') && classifyFileRole(f.file_name, 'misc') === 'audio'
-    ));
+    const requested = intendedFiles.filter(f => f.id === previewCandidate.id || isIndexedAudioStem(f));
     if (!requested.some(f => f.id !== previewCandidate.id)) return { error: 'No stems were found for this mix.' };
     const syncedIds = new Set(synced.map(f => f.id));
     if (requested.some(f => !syncedIds.has(f.id) || !safeRelativePath(f.file_path, projectRoot + path.sep))) {

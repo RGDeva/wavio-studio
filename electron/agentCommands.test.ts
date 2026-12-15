@@ -46,6 +46,15 @@ describe('Studio agent commands', () => {
     files.mockReturnValue(indexed);
     expect(await execute('find_stem', { role: 'Bass' })).toMatchObject({ status: 'verified', receipt: { evidence: ['indexed'] } });
   });
+  it('finds explicit vocal stems even when the watcher also classifies them as vocal takes', async () => {
+    const { execute, files } = setup();
+    const indexed = [
+      { id: 'stem', file_name: 'Vocal Stem.wav', role: 'stem', classifier_role: 'vocal_take' },
+      { id: 'take', file_name: 'Vocal Take.wav', role: 'vocal', classifier_role: 'vocal_take' },
+    ];
+    files.mockReturnValue(indexed);
+    expect(await execute('find_stem', { role: 'Vocal' })).toMatchObject({ status: 'verified', receipt: { evidence: ['stem'] } });
+  });
 
   it('requires a project-bound, single-use approval and an observed package result', async () => {
     const { execute, build, session } = setup();
