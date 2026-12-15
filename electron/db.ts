@@ -788,6 +788,8 @@ export function upsertStandaloneFile(file: {
         last_seen_at = ?,
         local_status = 'present',
         sync_status = CASE
+          WHEN local_status = 'missing' AND sync_status = 'synced' AND NULLIF(cloud_asset_id, '') IS NOT NULL
+            AND checksum = NULLIF(?, '') THEN 'synced'
           WHEN local_status = 'missing' OR ? != file_size OR ? != modified_at THEN 'pending'
           ELSE sync_status
         END
@@ -798,7 +800,7 @@ export function upsertStandaloneFile(file: {
       file.duration ?? null, file.role ?? 'unknown',
       file.modified_at,
       file.modified_at,
-      file.file_size, file.modified_at,
+      file.checksum ?? null, file.file_size, file.modified_at,
       existing.id, Number(isLocalFile(file.file_path))
     );
     return existing.id;
@@ -851,6 +853,8 @@ export function upsertFile(file: {
       modified_at = excluded.modified_at,
       local_status = 'present',
       sync_status = CASE
+        WHEN files.local_status = 'missing' AND files.sync_status = 'synced' AND NULLIF(files.cloud_asset_id, '') IS NOT NULL
+          AND files.checksum = NULLIF(excluded.checksum, '') THEN 'synced'
         WHEN files.local_status = 'missing' OR excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
         THEN 'pending'
         ELSE files.sync_status

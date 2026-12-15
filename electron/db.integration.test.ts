@@ -73,10 +73,11 @@ it('keeps a deleted mix missing until the same path is observed on disk again', 
 });
 
 it.each([
-  ['add', 'different second export'],
-  ['change', 'different second export'],
-  ['change', 'first export'],
-] as const)('queues a reappearing export after unlink and %s (%s)', async (event, second) => {
+  ['add', 'different second export', 'synced'],
+  ['change', 'different second export', 'synced'],
+  ['change', 'first export', 'synced'],
+  ['change', 'first export', 'pending'],
+] as const)('indexes a reappearing export after unlink and %s (%s, previously %s)', async (event, second, previousSyncStatus) => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-reexport-watcher-'));
   const db = initDatabaseForTesting(':memory:');
   const watcher = new WatcherManager(db, () => {});
@@ -89,7 +90,7 @@ it.each([
     await vi.waitFor(() => expect(getSyncQueue()).toMatchObject([{ project_id: 'song', status: 'pending' }]));
     const first = getSyncQueue()[0] as { id: string; file_id: string };
     updateSyncItem(first.id, { status: 'completed' });
-    updateFileSyncStatus(first.file_id, 'synced', undefined, 'original-asset');
+    updateFileSyncStatus(first.file_id, previousSyncStatus, undefined, 'original-asset');
 
     rmSync(filePath);
     watcher['handleFileEvent']('unlink', filePath);
@@ -98,15 +99,24 @@ it.each([
 
     writeFileSync(filePath, second);
     watcher['handleFileEvent'](event, filePath);
+    const canReuseAsset = second === 'first export' && previousSyncStatus === 'synced';
     await vi.waitFor(() => {
       expect(getFilesByProject('song')).toMatchObject([{
-        id: first.file_id, local_status: 'present', sync_status: 'pending',
+        id: first.file_id, local_status: 'present', sync_status: canReuseAsset ? 'synced' : 'pending',
         checksum: createHash('sha256').update(second).digest('hex'),
         file_size: second.length, modified_at: statSync(filePath).mtime.toISOString(),
       }]);
-      expect(getSyncQueue()).toEqual(expect.arrayContaining([expect.objectContaining({
-        file_id: first.file_id, status: 'pending', type: 'dependency_upload',
-      })]));
+      if (canReuseAsset) {
+        const rows = getFilesByProject('song') as Array<{ id: string; file_path: string; sync_status: string; cloud_asset_id: string }>;
+        expect(findPreviewCandidate(selectPublishFiles(rows, []), root)).toMatchObject({
+          id: first.file_id, cloud_asset_id: 'original-asset',
+        });
+        expect(getSyncQueue()).toMatchObject([{ id: first.id, status: 'completed' }]);
+      } else {
+        expect(getSyncQueue()).toEqual(expect.arrayContaining([expect.objectContaining({
+          file_id: first.file_id, status: 'pending', type: 'dependency_upload',
+        })]));
+      }
     });
   } finally {
     await watcher.stopAll();
