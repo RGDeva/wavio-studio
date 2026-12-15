@@ -23,6 +23,14 @@ function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ version
 }
 
 describe('navigate_to_comment', () => {
+  it.each(["Take me to Maya's note", "Take me to Maya’s note", "Take me to Maya’s note about the vocal"])(
+    'resolves an author-only or filtered possessive command: %s',
+    async text => {
+      const { service } = setup();
+      expect(await service.execute(typedCommentAction(text, projectId)))
+        .toMatchObject({ status: 'opened_player', note: { commentId: note.commentId, versionId: v1.versionId } });
+    },
+  );
   it('runs typed and Agent proposals identically and opens v1 when v2 exists and no DAW can seek', async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ versions: [v2, v1] }));
     const { service, openExternal } = setup(fetcher);

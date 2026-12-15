@@ -77,7 +77,7 @@ export function createDesktopReviewNotesSource(apiBase: string, fetcher = fetch)
   };
 }
 
-const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(.+?)\s+note[.!?]*$/iu;
+const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(.+?)\s+note(?:\s+about\s+([^.!?]+))?[.!?]*$/iu;
 const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 export function typedCommentAction(text: string, projectId: string | null): ActionProposalV1 | null {
@@ -86,16 +86,21 @@ export function typedCommentAction(text: string, projectId: string | null): Acti
 }
 
 function matchesNote(note: ReviewNote, selector: string) {
-  const possessive = /^(.*?)['’]s\s+(.+)$/iu.exec(selector);
+  const possessive = /^(.+?)['’]s(?:\s+(.+))?$/iu.exec(selector);
   const author = words(note.author);
   const text = words(note.text);
   if (possessive) {
     const requestedAuthor = words(possessive[1]);
     return requestedAuthor.length > 0 && requestedAuthor.every(word => author.includes(word)) &&
-      words(possessive[2]).every(word => text.includes(word));
+      searchTerms(possessive[2] ?? '').every(word => text.includes(word));
   }
-  const requested = words(selector);
+  const requested = searchTerms(selector);
   return requested.length > 0 && requested.every(word => text.includes(word) || author.includes(word));
+}
+
+const searchStopwords = new Set(['a', 'an', 'the', 'about', 'on', 'for']);
+function searchTerms(value: string) {
+  return words(value.replace(/['’]s\b/giu, '')).filter(word => !searchStopwords.has(word));
 }
 
 function playerAt(playerUrl: string | null, webBase: string, seconds: number): string | null {
@@ -150,8 +155,9 @@ export function createReviewNotesService(deps: {
         return { status: 'denied', reason: 'Select the Studio project first.' };
       }
       const byId = query === undefined && isText(commentId) && commentId.length <= 128;
-      const selector = commentId === undefined && isText(query) && query.length <= 500
-        ? NOTE_COMMAND.exec(query.trim())?.[1] : undefined;
+      const match = commentId === undefined && isText(query) && query.length <= 500
+        ? NOTE_COMMAND.exec(query.trim()) : null;
+      const selector = match ? [match[1], match[2]].filter(Boolean).join(' ') : undefined;
       if (Object.keys(extra).length || (!byId && !selector)) {
         return { status: 'denied', reason: 'Provide one note command or comment ID.' };
       }
