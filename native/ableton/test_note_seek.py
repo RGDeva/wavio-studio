@@ -20,8 +20,11 @@ class Song:
     song_length = 56
     current_song_time = start_time = 0
     is_playing = record_mode = session_record = False
+    back_to_arranger = True
 
     def start_playing(self):
+        if self.back_to_arranger:
+            raise AssertionError("Session clips override the Arrangement")
         self.is_playing = True
 
 
@@ -56,11 +59,13 @@ class NoteSeekTest(unittest.TestCase):
         self.assertEqual(self.song.current_song_time, 0)
 
     def test_authenticated_seek_reports_playback(self):
+        self.assertTrue(self.song.back_to_arranger)
         reply = self.reply(self.token)
         self.assertEqual(reply["mac"], script._sign(self.token, "response", self.challenge, reply["payload"]))
         self.assertEqual(json.loads(reply["payload"]), {
             "protocol": script.PROTOCOL, "ok": True, "is_playing": True, "current_song_time": 24,
         })
+        self.assertFalse(self.song.back_to_arranger)
 
 
 if __name__ == "__main__":

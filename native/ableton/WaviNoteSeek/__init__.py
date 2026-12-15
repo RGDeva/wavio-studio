@@ -154,6 +154,8 @@ class WaviNoteSeek(ControlSurface):
             song.stop_playing()
         song.start_time = beats
         song.current_song_time = beats
+        if getattr(song, "back_to_arranger", False):
+            song.back_to_arranger = False
         song.start_playing()
         return {
             "is_playing": song.is_playing,
