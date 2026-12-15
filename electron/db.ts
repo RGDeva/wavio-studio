@@ -1192,6 +1192,23 @@ export function getVersionsByProject(projectId: string) {
   ).all(projectId);
 }
 
+export function recordSyncedBounce(version: {
+  id: string;
+  project_id: string;
+  file_path: string;
+  file_size: number;
+  checksum: string;
+  label: string;
+  created_at: string;
+}) {
+  db.transaction(() => {
+    const existing = db.prepare(
+      'SELECT id FROM versions WHERE id = ? OR (project_id = ? AND file_path = ? AND checksum = ?)',
+    ).get(version.id, version.project_id, version.file_path, version.checksum);
+    if (!existing) createVersion({ ...version, version_type: 'bounce' });
+  })();
+}
+
 export function addBounceCandidate(candidate: {
   id: string;
   project_id: string | null;

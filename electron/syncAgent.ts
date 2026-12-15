@@ -15,6 +15,7 @@ import {
   updateProjectAssetId,
   bumpProjectPriority,
   requeueFailedForProject,
+  recordSyncedBounce,
 } from './db';
 import { fileChecksum } from './watcher';
 import crypto from 'crypto';
@@ -701,6 +702,17 @@ export class SyncAgent {
     signal.throwIfAborted();
     assertUnchanged();
     if (!regData.assetId) throw new Error('Asset registration was not confirmed');
+    if (isBounce && cloudProjectId && cloudVersionId) {
+      recordSyncedBounce({
+        id: cloudVersionId,
+        project_id: item.project_id,
+        file_path: file.file_path,
+        file_size: stats.size,
+        checksum,
+        label: file.file_name,
+        created_at: stats.mtime.toISOString(),
+      });
+    }
     // Store cloud asset ID so share link creation can use it without a round-trip
     updateFileSyncStatus(file.id, 'synced', regData.fileUrl ?? presignData.storageKey, regData.assetId ?? undefined);
 

@@ -160,11 +160,27 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     const el = audioRef.current;
     if (el) { el.pause(); el.removeAttribute('src'); el.load(); }
     setFiles([]);
+    setVersions([]);
     setPlaying(false);
     setPlayError(false);
     setTab('overview');
     load();
   }, [project.id, load]);
+
+  useEffect(() => {
+    let active = true;
+    let request = 0;
+    const refresh = (progress: unknown) => {
+      const p = progress as { projectId?: string; type?: string; status?: string };
+      if (p?.projectId !== project.id || p.type !== 'file' || p.status !== 'completed') return;
+      const current = ++request;
+      api.versions.getByProject(project.id).then((rows) => {
+        if (active && current === request && Array.isArray(rows)) setVersions(rows);
+      }).catch(() => {});
+    };
+    api.on('sync:progress', refresh);
+    return () => { active = false; api.off('sync:progress', refresh); };
+  }, [project.id]);
 
   // DAW compatibility report for this project (stale-async guarded by project id).
   useEffect(() => {
@@ -590,14 +606,14 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                 <SectionHeader label="Versions" count={versions.length} />
                 {versions.length === 0 ? (
                   <EmptyState icon={CheckCircle2} title="No versions yet"
-                    description="Publish Version creates an immutable snapshot you can share and restore." />
+                    description="Synced bounces appear here. Publish Version creates an immutable snapshot you can share and restore." />
                 ) : (
                   <div className="space-y-2">
                     {versions.map((v: any, i: number) => {
                       // Compact lineage: the server stays authoritative; this
                       // only labels what it already told us. Restoring an older
                       // version creates a NEW descendant — never a rewrite.
-                      const parentLabel = i + 1 < versions.length
+                      const parentLabel = v.version_type !== 'bounce' && versions[i + 1]?.version_type !== 'bounce' && i + 1 < versions.length
                         ? (versions[i + 1].label ?? `v${versions.length - i - 1}`)
                         : null;
                       const caption = lineageCaption({ parentVersionLabel: parentLabel, isContribution: false });

@@ -9,6 +9,7 @@ vi.mock('./config', () => ({ API_BASE: 'https://api.test/api' }));
 vi.mock('./db', () => ({
   getFileById: vi.fn(), getFilesByProject: vi.fn(() => []), getProjectById: vi.fn(),
   updateProjectSyncStatus: vi.fn(), updateFileSyncStatus: vi.fn(), updateSyncItem: vi.fn(), logActivity: vi.fn(),
+  recordSyncedBounce: vi.fn(),
 }));
 vi.mock('./watcher', () => ({
   fileChecksum: async (file: string) => {
@@ -157,6 +158,12 @@ it('restarts a large interrupted bounce, recovers a lost confirmation, and scope
     expect(versions[0].sha256).not.toBe(versions[1].sha256);
     expect(versions[1].sha256).not.toBe(versions[2].sha256);
     expect(versions[2].sha256).toBe(versions[3].sha256);
+    expect(db.recordSyncedBounce).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      id: 'revision-2', project_id: 'song-a', label: 'Mix.wav',
+    }));
+    expect(db.recordSyncedBounce).toHaveBeenNthCalledWith(3, expect.objectContaining({
+      id: 'revision-3', project_id: 'song-a', label: 'Mix v2.wav',
+    }));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
