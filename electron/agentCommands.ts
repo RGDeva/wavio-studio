@@ -45,15 +45,16 @@ interface Version {
   confirmed: number;
 }
 
-type IndexedFile = { id: string; file_name: string; role: string; classifier_role?: string | null };
+type IndexedFile = { id: string; file_name: string; file_path: string };
+
+const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const basenameWords = (fileName: string) => words(fileName.replace(/\.[^.]+$/, ''));
 
 export function isIndexedAudioStem(file: IndexedFile): boolean {
   if (!/\.(wav|aiff?|flac|mp3|m4a|aac|ogg|opus)$/i.test(file.file_name)) return false;
-  if (file.classifier_role === 'stem') return true;
-  if (file.classifier_role === 'vocal_take') {
-    return /(?:^|[^\p{L}\p{N}])stems?(?=[^\p{L}\p{N}]|$)/iu.test(file.file_name.replace(/\.[^.]+$/, ''));
-  }
-  return (!file.classifier_role || file.classifier_role === 'misc') && file.role === 'stem';
+  const underStemsFolder = file.file_path.toLowerCase().split(/[/\\]/).slice(0, -1).includes('stems');
+  const name = basenameWords(file.file_name);
+  return underStemsFolder || (name.includes('stem') && !name.includes('take'));
 }
 
 interface CommandDependencies {
@@ -85,11 +86,10 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       return 'status' in result ? result : receipt(result.summary, result.evidence);
     }
     if (tool === 'find_stem') {
-      const words = (value: string) => value.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? '';
-      const role = words(args.role as string);
+      const role = words(args.role as string).join(' ');
       const files = role ? deps.files(projectId).filter(file =>
         isIndexedAudioStem(file) &&
-        ` ${words(file.file_name.replace(/\.[^.]+$/, ''))} `.includes(` ${role} `)) : [];
+        ` ${basenameWords(file.file_name).join(' ')} `.includes(` ${role} `)) : [];
       if (files.length > 1) return { status: 'ambiguous', reason: `Which stem? ${files.map(file => file.file_name).join(', ')}.` };
       if (!files.length) return { status: 'not_found', reason: 'No indexed stem matches that role.' };
       return receipt(`Found ${files[0].file_name} in ${project.name} (indexed stem).`, [files[0].id]);
