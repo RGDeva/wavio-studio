@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
-import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, markFilePresent, findProjectForDirectory, associateUnclaimedFilesInDirectory, getFileByPath } from './db';
+import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, findProjectForDirectory, associateUnclaimedFilesInDirectory, getFileByPath } from './db';
 import { BPM_EXTENSIONS, readAudioMetadata } from './audioMetadata';
 import { classifyFile as classifyFileLegacy } from './classifier';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
@@ -465,10 +465,9 @@ export class WatcherManager {
     const role = classifyFileLegacy(fileName);
 
     // Reconciliation: check if this new file matches a recently-unlinked missing file
-    // If a confident match is found, repoint the existing record and skip the normal upsert.
+    // A match keeps the existing row; only a reusable asset skips ingestion.
     if (event === 'add') {
-      const reconciled = await this.tryReconcile(filePath, stats, projectId);
-      if (reconciled) return;
+      if (await this.tryReconcile(filePath, stats, projectId)) return;
     }
 
     // Async analysis pipeline — does not block watcher or upload queue
@@ -669,7 +668,7 @@ export class WatcherManager {
    * handleDependencyFile calls tryReconcile() which checks whether the new
    * file matches the missing candidate by checksum+size. On high-confidence
    * match the record is repointed to the new path (preserving id, cloud_asset_id,
-   * project_id). No new upload is enqueued — the cloud already has the content.
+   * project_id). Only records with a verified asset skip upload.
    *
    * Confidence rules:
    *  HIGH  (reconcile): same checksum (SHA-256)
@@ -692,7 +691,7 @@ export class WatcherManager {
   /**
    * Called from handleDependencyFile on 'add' events for supported file types.
    * Checks whether the new file matches any missing candidate and reconciles.
-   * Returns true if reconciliation happened (caller should skip normal upsert).
+   * Returns true if a verified cloud asset makes normal ingestion unnecessary.
    */
   private async tryReconcile(newPath: string, stats: fs.Stats, projectId?: string): Promise<boolean> {
     if (getFileByPath(newPath)) return false;
@@ -700,6 +699,14 @@ export class WatcherManager {
     if (missing.length === 0) return false;
 
     const newName = path.basename(newPath);
+    const reconcile = (candidate: typeof missing[number], confidence: 'high' | 'medium') => {
+      const canReuseAsset = reconcileMovedFile({ id: candidate.id, newPath, newSize: stats.size, newMtime: stats.mtime.toISOString() });
+      const timer = this.pendingReconciliation.get(candidate.file_path);
+      if (timer) { clearTimeout(timer); this.pendingReconciliation.delete(candidate.file_path); }
+      const event = confidence === 'high' ? 'Moved/renamed' : 'Moved/renamed (name+size)';
+      logActivity({ id: generateId(), type: 'file_reconciled', message: `${event}: ${path.basename(candidate.file_path)} → ${newName}`, metadata: { from: candidate.file_path, to: newPath, confidence } });
+      return canReuseAsset;
+    };
 
     // Fast path: match by checksum (most reliable — requires reading file)
     let newChecksum: string | null = null;
@@ -712,14 +719,7 @@ export class WatcherManager {
       const byChecksum = missing.filter(m => m.checksum === newChecksum);
       if (byChecksum.length === 1) {
         // Unique checksum match — high confidence
-        const candidate = byChecksum[0];
-        reconcileMovedFile({ id: candidate.id, newPath, newSize: stats.size, newMtime: stats.mtime.toISOString() });
-        // Cancel the reconciliation timer so we don't emit a stale warning
-        const timer = this.pendingReconciliation.get(candidate.file_path);
-        if (timer) { clearTimeout(timer); this.pendingReconciliation.delete(candidate.file_path); }
-        logActivity({ id: generateId(), type: 'file_reconciled', message: `Moved/renamed: ${path.basename(candidate.file_path)} → ${newName}`, metadata: { from: candidate.file_path, to: newPath, confidence: 'high' } });
-        markFilePresent(newPath);
-        return true;
+        return reconcile(byChecksum[0], 'high');
       } else if (byChecksum.length > 1) {
         // Ambiguous — leave missing, log for review
         console.warn('[watcher] Ambiguous reconciliation: multiple missing files share checksum', newChecksum);
@@ -737,13 +737,7 @@ export class WatcherManager {
       !m.cloud_asset_id  // never remap cloud-linked files without checksum proof
     );
     if (byNameSize.length === 1) {
-      const candidate = byNameSize[0];
-      reconcileMovedFile({ id: candidate.id, newPath, newSize: stats.size, newMtime: stats.mtime.toISOString() });
-      const timer = this.pendingReconciliation.get(candidate.file_path);
-      if (timer) { clearTimeout(timer); this.pendingReconciliation.delete(candidate.file_path); }
-      logActivity({ id: generateId(), type: 'file_reconciled', message: `Moved/renamed (name+size): ${path.basename(candidate.file_path)} → ${newName}`, metadata: { from: candidate.file_path, to: newPath, confidence: 'medium' } });
-      markFilePresent(newPath);
-      return true;
+      return reconcile(byNameSize[0], 'medium');
     }
 
     return false;

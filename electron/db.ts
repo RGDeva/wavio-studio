@@ -1481,24 +1481,26 @@ export function getMissingFiles(): Array<{ id: string; file_path: string; file_n
 /**
  * Reconcile a rename/move: repoint an existing file record to its new path.
  * Preserves the original id, project_id, cloud_asset_id, tags, and analysis.
- * Does NOT enqueue an upload — cloud already has the content by checksum.
+ * Returns whether the current project's existing asset can be reused.
  */
 export function reconcileMovedFile(opts: {
   id: string;
   newPath: string;
   newSize: number;
   newMtime: string;
-}): void {
-  db.prepare(`
+}): boolean {
+  const moved = db.prepare(`
     UPDATE files
     SET file_path=?, file_name=?, file_size=?, modified_at=?,
         -- A move is the SAME file observed elsewhere: the row is updated in
         -- place, so discovered_at survives and no fake new identity is created.
         last_seen_at=?,
         local_status='present', reconciled_from=file_path,
-        sync_status=CASE WHEN sync_status='missing' THEN 'synced' ELSE sync_status END
+        sync_status=CASE WHEN sync_status='synced' AND NULLIF(cloud_asset_id, '') IS NOT NULL THEN 'synced' ELSE 'pending' END
     WHERE id=?
-  `).run(opts.newPath, require('path').basename(opts.newPath), opts.newSize, opts.newMtime, opts.newMtime, opts.id);
+    RETURNING sync_status
+  `).get(opts.newPath, require('path').basename(opts.newPath), opts.newSize, opts.newMtime, opts.newMtime, opts.id) as { sync_status: string } | undefined;
+  return moved?.sync_status === 'synced';
 }
 
 /** Mark a previously-missing file as present again (e.g. restored from backup). */

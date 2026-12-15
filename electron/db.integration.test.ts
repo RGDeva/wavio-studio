@@ -79,13 +79,16 @@ it.each([
   ['change', 'first export', 'pending'],
   ['add', 'first export', 'synced', 'claim'],
   ['add', 'first export', 'synced', 'upsert'],
-] as const)('indexes a reappearing export after unlink and %s (%s, previously %s, ownership change: %s)', async (event, second, previousSyncStatus, adoption) => {
+  ['add', 'first export', 'synced', 'claim-and-rename'],
+  ['add', 'first export', 'synced', 'rename'],
+] as const)('indexes a reappearing export after unlink and %s (%s, previously %s, mode: %s)', async (event, second, previousSyncStatus, mode) => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-reexport-watcher-'));
   const db = initDatabaseForTesting(':memory:');
   const watcher = new WatcherManager(db, () => {});
   try {
     const now = new Date().toISOString();
     const project = { id: 'song', project_name: 'Song', file_path: join(root, 'song.rpp'), daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now };
+    const adoption = mode && mode !== 'rename';
     if (!adoption) upsertProject(project);
     const filePath = join(root, 'Mix.wav');
     writeFileSync(filePath, 'first export');
@@ -100,16 +103,17 @@ it.each([
     watcher['handleFileEvent'](event, filePath);
     expect(getFileById(first.file_id)).toMatchObject({ local_status: 'missing' });
     if (adoption) upsertProject(project);
-    if (adoption === 'claim') expect(associateUnclaimedFilesInDirectory(project.id, root)).toBe(1);
+    if (mode === 'claim' || mode === 'claim-and-rename') expect(associateUnclaimedFilesInDirectory(project.id, root)).toBe(1);
 
-    writeFileSync(filePath, second);
-    watcher['handleFileEvent'](event, filePath);
+    const restoredPath = mode === 'rename' || mode === 'claim-and-rename' ? join(root, 'Mix v2.wav') : filePath;
+    writeFileSync(restoredPath, second);
+    watcher['handleFileEvent'](event, restoredPath);
     const canReuseAsset = !adoption && second === 'first export' && previousSyncStatus === 'synced';
     await vi.waitFor(() => {
       expect(getFilesByProject('song')).toMatchObject([{
-        id: first.file_id, local_status: 'present', sync_status: canReuseAsset ? 'synced' : 'pending',
+        id: first.file_id, file_path: restoredPath, local_status: 'present', sync_status: canReuseAsset ? 'synced' : 'pending',
         checksum: createHash('sha256').update(second).digest('hex'),
-        file_size: second.length, modified_at: statSync(filePath).mtime.toISOString(),
+        file_size: second.length, modified_at: statSync(restoredPath).mtime.toISOString(),
       }]);
       if (canReuseAsset) {
         const rows = getFilesByProject('song') as Array<{ id: string; file_path: string; sync_status: string; cloud_asset_id: string }>;
