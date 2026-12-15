@@ -15,10 +15,13 @@
    choose **WaviNoteSeek** in a free **Control Surface** slot and leave Input
    and Output at **None**. No MIDI device is needed. Select **None** in the
    Control Surface slot to disable the script.
-3. Start Wavi Studio on the same Mac. The Remote Script uses only
-   `127.0.0.1:47822`, with one newline-delimited JSON request per connection.
-   It trusts other processes on the same machine; do not forward this port.
-   It doesn't need a network account and does not send telemetry.
+3. Start Wavi Studio under the same macOS user. Studio creates a private
+   `~/.wavi/ableton-token` file (mode `0600`) on first use. Studio and Live
+   authenticate each request and response with that token without sending it
+   over the wire. The Remote Script uses only `127.0.0.1:47822`; do not
+   forward the port. It doesn't need a network account or send telemetry.
+   After updating Studio, replace the installed Remote Script with the
+   version from the same checkout and restart Live.
 
 The minimal Control Surface entry-point pattern is based on
 [ahujasid/ableton-mcp](https://github.com/ahujasid/ableton-mcp) (MIT).

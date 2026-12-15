@@ -1,7 +1,11 @@
+import hmac
 import json
 import math
 import os
+import re
+import secrets
 import socket
+import stat
 import time
 
 from _Framework.ControlSurface import ControlSurface
@@ -11,6 +15,8 @@ PORT = 47822
 PROTOCOL = "wavi-ableton-note-seek/1"
 MAX_REQUEST = 4096
 MAX_CLIENTS = 8
+TOKEN_PATH = os.path.expanduser("~/.wavi/ableton-token")
+HEX_32 = re.compile(rb"[a-f0-9]{64}")
 
 
 def create_instance(c_instance):
@@ -19,6 +25,25 @@ def create_instance(c_instance):
 
 def _finite_number(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def _read_token():
+    fd = os.open(TOKEN_PATH, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != 64):
+            raise ValueError("Invalid token file")
+        token = os.read(fd, 64)
+        if HEX_32.fullmatch(token) is None:
+            raise ValueError("Invalid token")
+        return token
+    finally:
+        os.close(fd)
+
+
+def _sign(token, direction, challenge, payload):
+    return hmac.new(token, (direction + challenge + payload).encode("utf-8"), "sha256").hexdigest()
 
 
 class WaviNoteSeek(ControlSurface):
@@ -58,9 +83,15 @@ class WaviNoteSeek(ControlSurface):
             except OSError:
                 break
             client.setblocking(False)
-            self._clients[client] = (now + 0.8, b"")
+            challenge = secrets.token_hex(32)
+            try:
+                client.sendall(json.dumps({"challenge": challenge}).encode("utf-8") + b"\n")
+            except OSError:
+                client.close()
+                continue
+            self._clients[client] = (now + 0.8, b"", challenge)
 
-        for client, (deadline, buffer) in list(self._clients.items()):
+        for client, (deadline, buffer, challenge) in list(self._clients.items()):
             if now < deadline:
                 try:
                     chunk = client.recv(MAX_REQUEST + 1 - len(buffer))
@@ -68,10 +99,10 @@ class WaviNoteSeek(ControlSurface):
                     if chunk and len(buffer) <= MAX_REQUEST:
                         line, newline, trailing = buffer.partition(b"\n")
                         if not newline:
-                            self._clients[client] = (deadline, buffer)
+                            self._clients[client] = (deadline, buffer, challenge)
                             continue
                         if not trailing:
-                            reply = self._reply(line)
+                            reply = self._reply(line, challenge)
                             client.sendall(json.dumps(reply, allow_nan=False).encode("utf-8") + b"\n")
                 except BlockingIOError:
                     continue
@@ -80,15 +111,20 @@ class WaviNoteSeek(ControlSurface):
             client.close()
             del self._clients[client]
 
-    def _reply(self, line):
+    def _reply(self, line, challenge):
         try:
-            request = json.loads(line)
-            if not isinstance(request, dict) or request.get("protocol") != PROTOCOL:
-                return {"protocol": PROTOCOL, "ok": False}
-            result = self._dispatch(request)
-            return {"protocol": PROTOCOL, "ok": True, **result}
+            frame = json.loads(line)
+            token = _read_token()
+            payload, mac = frame["payload"], frame["mac"]
+            if not hmac.compare_digest(_sign(token, "request", challenge, payload), mac):
+                return {"ok": False}
+            request = json.loads(payload)
+            if request.get("protocol") != PROTOCOL:
+                return {"ok": False}
+            response = json.dumps({"protocol": PROTOCOL, "ok": True, **self._dispatch(request)}, allow_nan=False)
+            return {"payload": response, "mac": _sign(token, "response", challenge, response)}
         except Exception:
-            return {"protocol": PROTOCOL, "ok": False}
+            return {"ok": False}
 
     def _dispatch(self, request):
         command = request.get("command")

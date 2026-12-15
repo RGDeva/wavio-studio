@@ -1,4 +1,8 @@
+import { createHmac } from 'node:crypto';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createServer, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createReviewNotesService } from './reviewNotes';
@@ -14,7 +18,13 @@ afterEach(async () => {
   for (const close of dispose.splice(0)) await close();
 });
 
-async function fakeLive(reply: (request: Record<string, unknown>) => Record<string, unknown> | undefined) {
+async function fakeLive(reply: (request: Record<string, unknown>) => Record<string, unknown> | undefined, signResponse = true) {
+  const directory = mkdtempSync(join(tmpdir(), 'wavi-ableton-test-'));
+  const tokenPath = join(directory, 'ableton-token');
+  dispose.push(async () => { rmSync(directory, { recursive: true, force: true }); });
+  const challenge = 'a'.repeat(64);
+  const sign = (direction: string, payload: string) =>
+    createHmac('sha256', readFileSync(tokenPath)).update(direction).update(challenge).update(payload).digest('hex');
   const commands: unknown[] = [];
   const sockets = new Set<Socket>();
   const server = createServer(socket => {
@@ -22,13 +32,19 @@ async function fakeLive(reply: (request: Record<string, unknown>) => Record<stri
     socket.on('close', () => sockets.delete(socket));
     let line = '';
     socket.setEncoding('utf8');
+    socket.write(JSON.stringify({ challenge }) + '\n');
     socket.on('data', data => {
       line += data;
       if (!line.endsWith('\n')) return;
-      const body = JSON.parse(line);
+      const { payload, mac } = JSON.parse(line);
+      if (sign('request', payload) !== mac) return socket.end('{"ok":false}\n');
+      const body = JSON.parse(payload);
       commands.push(body);
       const response = reply(body);
-      if (response) socket.end(JSON.stringify({ protocol, ok: true, ...response }) + '\n');
+      if (response) {
+        const payload = JSON.stringify({ protocol, ok: true, ...response });
+        socket.end(JSON.stringify({ payload, mac: signResponse ? sign('response', payload) : 'b'.repeat(64) }) + '\n');
+      }
     });
   });
   await new Promise<void>((resolve, reject) => {
@@ -42,7 +58,7 @@ async function fakeLive(reply: (request: Record<string, unknown>) => Record<stri
     server.close(() => resolve());
   });
   dispose.push(close);
-  return { adapter: createAbletonNoteSeek(address.port, 200), commands, close };
+  return { adapter: createAbletonNoteSeek(address.port, 200, tokenPath), commands, close, tokenPath };
 }
 
 function reviewNotes(adapter: ReturnType<typeof createAbletonNoteSeek>) {
@@ -63,6 +79,21 @@ function reviewNotes(adapter: ReturnType<typeof createAbletonNoteSeek>) {
 }
 
 describe('Ableton note seek', () => {
+  it('creates a private per-user token and rejects a token file readable by other users', async () => {
+    const { adapter, tokenPath, commands } = await fakeLive(() => ({}));
+    expect(await adapter.isConnected()).toBe(true);
+    expect(statSync(tokenPath).mode & 0o777).toBe(0o600);
+    chmodSync(tokenPath, 0o644);
+    expect(await adapter.isConnected()).toBe(false);
+    expect(commands).toEqual([{ protocol, command: 'ping' }]);
+  });
+
+  it('does not trust a listener that cannot authenticate the response', async () => {
+    const { adapter, commands } = await fakeLive(() => ({ tempo: 120 }), false);
+    expect(await adapter.isConnected()).toBe(false);
+    expect(await adapter.seekAndPlay(setPath, 12, () => true)).toBe(false);
+    expect(commands).toEqual([{ protocol, command: 'ping' }, { protocol, command: 'get_state' }]);
+  });
   it('converts the resolved note to Live beats and verifies playback instead of opening Wavi', async () => {
     const { adapter, commands } = await fakeLive(({ command }) => command === 'get_state'
       ? { tempo: 120 } : { current_song_time: 24.1, is_playing: true });
