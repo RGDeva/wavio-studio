@@ -20,6 +20,7 @@ import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
 import { signOutProfile } from './profileLogout';
+import { resolvePublishTempo } from './publishTempo';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
@@ -1610,9 +1611,9 @@ function getDecryptedToken(): string | null {
  * is the SAME snapshot with contribution fields added on top (see
  * buildContributionBody in multiplayerService.ts).
  */
-function buildPublishManifestBody(localProjectId: string, excludedFileIds: readonly string[] = []):
-  | { error: string }
-  | { body: Record<string, unknown>; project: any; previewAutoSelected: boolean; previewName: string | null } {
+async function buildPublishManifestBody(localProjectId: string, excludedFileIds: readonly string[] = []):
+  Promise<{ error: string }
+  | { body: Record<string, unknown>; project: any; previewAutoSelected: boolean; previewName: string | null }> {
   const project = getProjectById(localProjectId) as any;
   if (!project) return { error: 'Project not found locally' };
   if (!project.cloud_id) return { error: 'Project not yet synced to cloud' };
@@ -1628,6 +1629,7 @@ function buildPublishManifestBody(localProjectId: string, excludedFileIds: reado
 
   // Build manifest — safe relative paths, no absolute paths
   const fileManifest: ManifestEntry[] = [];
+  const includedPaths: string[] = [];
 
   // Include the primary project file itself (the .als/.ptx/etc.)
   if (fs.existsSync(projectFilePath)) {
@@ -1647,6 +1649,7 @@ function buildPublishManifestBody(localProjectId: string, excludedFileIds: reado
   for (const f of syncedFiles) {
     const rel = safeRelativePath(f.file_path, projectRoot + path.sep);
     if (!rel) continue;
+    includedPaths.push(f.file_path);
     fileManifest.push({
       relativePath: rel,
       fileName: f.file_name,
@@ -1669,6 +1672,7 @@ function buildPublishManifestBody(localProjectId: string, excludedFileIds: reado
   // server's auto-selection but flag it so a stem is never silently treated as
   // the canonical preview.
   const previewCandidate = findPreviewCandidate(syncedFiles, projectRoot);
+  const bpm = await resolvePublishTempo(projectFilePath, project.daw_type, includedPaths, previewCandidate?.bpm);
 
   return {
     project,
@@ -1678,7 +1682,7 @@ function buildPublishManifestBody(localProjectId: string, excludedFileIds: reado
       projectId: project.cloud_id,
       parentVersionId: project.cloud_version_id ?? null,
       daw: project.daw_type ?? null,
-      bpm: previewCandidate?.bpm ?? null,
+      bpm,
       sha256: project.checksum ?? null,
       fileSize: project.file_size ?? null,
       deviceLabel: `Wavi Studio — ${require('os').hostname()}`,
@@ -1698,8 +1702,9 @@ async function doPublishVersion(opts: { localProjectId: string }) {
   const token = getDecryptedToken();
   if (!token) return { error: 'Not authenticated' };
 
-  const built = buildPublishManifestBody(opts.localProjectId);
+  const built = await buildPublishManifestBody(opts.localProjectId);
   if ('error' in built) return { error: built.error };
+  if (getDecryptedToken() !== token) return { error: 'Session changed while preparing the manifest.' };
 
   if (built.previewAutoSelected) {
     logActivity({
@@ -1741,8 +1746,9 @@ ipcMain.handle('project:createLink', async (_e, opts: {
   if (!versionId) {
     // Same single manifest builder as project:publishVersion — one snapshot
     // definition for every publish path in the app.
-    const built = buildPublishManifestBody(opts.projectId, opts.excludedFileIds);
+    const built = await buildPublishManifestBody(opts.projectId, opts.excludedFileIds);
     if ('error' in built) return { error: built.error };
+    if (getDecryptedToken() !== token) return { error: 'Session changed while preparing the manifest.' };
     const published = await desktopApiPost(token, 'publish-project-version', built.body);
 
     if (!published || (published as any).error) return { error: (published as any)?.error ?? 'Failed to publish project version' };
@@ -2282,8 +2288,9 @@ async function publishContributionAuthoritative(opts: {
 > {
   const token = getDecryptedToken();
   if (!token) return { ok: false, reason: 'unauthorized' };
-  const built = buildPublishManifestBody(opts.localProjectId);
+  const built = await buildPublishManifestBody(opts.localProjectId);
   if ('error' in built) return { ok: false, reason: 'rejected', message: built.error };
+  if (getDecryptedToken() !== token) return { ok: false, reason: 'stale-session' };
 
   const cloudProjectId = String(built.body.projectId ?? '');
   const parentVersionId = opts.parentVersionId ?? (built.body.parentVersionId as string | null);

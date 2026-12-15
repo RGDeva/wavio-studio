@@ -10,22 +10,23 @@ const name = 'Glass Harbor';
 const rate = 48_000;
 const duration = 28;
 const bpm = 120;
+const beatSeconds = 60 / bpm;
 const frames = rate * duration;
 const notes = [69, 72, 76, 74, 67, 72, 74, 76];
 const sine = (hz, t) => Math.sin(2 * Math.PI * hz * t);
 const hz = note => 440 * 2 ** ((note - 69) / 12);
 const envelope = (t, length) => Math.min(1, t / .025, Math.max(0, (length - t) / .08));
 const lead = (t, alternate = false) => {
-  const step = Math.floor(t * 2);
-  const phase = t - step / 2;
+  const step = Math.floor(t / beatSeconds);
+  const phase = t - step * beatSeconds;
   const frequency = hz(notes[step % notes.length] + (alternate ? 5 : 0));
   const voiceTime = phase + .00023 * sine(5.2, phase);
-  return .35 * envelope(phase, .5) * (
+  return .35 * envelope(phase, beatSeconds) * (
     .7 * sine(frequency, voiceTime) + .22 * sine(frequency * 2, voiceTime) + .08 * sine(frequency * 3, voiceTime)
   );
 };
-const harmony = t => t < 1 ? 0 : .18 * envelope(t % .5, .5) * sine(hz(notes[Math.floor(t * 2) % notes.length] + 7), t % .5);
-const pulse = t => .14 * Math.exp(-26 * (t % .5)) * sine(65, t % .5);
+const harmony = t => t < 2 * beatSeconds ? 0 : .18 * envelope(t % beatSeconds, beatSeconds) * sine(hz(notes[Math.floor(t / beatSeconds) % notes.length] + 7), t % beatSeconds);
+const pulse = t => .14 * Math.exp(-26 * (t % beatSeconds)) * sine(65, t % beatSeconds);
 
 function wav(sample) {
   const bytes = Buffer.alloc(44 + frames * 4);
@@ -45,8 +46,9 @@ function wav(sample) {
 }
 
 function midi() {
-  const track = [0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20, 0, 0xff, 0x58, 4, 4, 2, 24, 8];
-  for (let beat = 0; beat < duration * 2; beat++) {
+  const beatMicros = Math.round(beatSeconds * 1_000_000);
+  const track = [0, 0xff, 0x51, 3, beatMicros >> 16, (beatMicros >> 8) & 0xff, beatMicros & 0xff, 0, 0xff, 0x58, 4, 4, 2, 24, 8];
+  for (let beat = 0; beat < duration / beatSeconds; beat++) {
     const note = notes[beat % notes.length];
     track.push(0, 0x90, note, 90, 0x83, 0x60, 0x80, note, 0);
   }
