@@ -1666,7 +1666,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
   const localFiles = getFilesByProject(localProjectId) as any[];
   const synced = selectPublishFiles(localFiles, excludedFileIds);
   const intendedFiles = audioOnly ? localFiles.filter(f => !excludedFileIds.includes(f.id)) : synced;
-  const previewCandidate = findPreviewCandidate(intendedFiles, projectRoot);
+  const previewCandidate = findPreviewCandidate(intendedFiles, projectRoot, audioOnly ? 'latest-mix' : 'preview');
   let syncedFiles = synced;
   if (audioOnly) {
     if (!previewCandidate) return { error: 'No dedicated mix export was found.' };

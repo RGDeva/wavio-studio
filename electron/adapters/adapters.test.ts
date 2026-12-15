@@ -228,6 +228,12 @@ ${filler}    </Tracks>
     expect(selected).toEqual([dry, wet]);
     expect(findPreviewCandidate(selected, tmp)).toBe(wet);
   });
+  it('selects the latest mix for a scoped share without changing the normal preview preference', () => {
+    const preview = { file_path: path.join(tmp, 'preview.wav'), modified_at: '2026-10-01' };
+    const latest = { file_path: path.join(tmp, 'Exports/Mix v2.wav'), modified_at: '2026-10-02' };
+    expect(findPreviewCandidate([preview, latest], tmp)).toBe(preview);
+    expect(findPreviewCandidate([preview, latest], tmp, 'latest-mix')).toBe(latest);
+  });
   it('adapter object wires the shared + ableton-specific pieces', () => {
     expect(abletonAdapter.projectExtensions).toEqual(['.als']);
     expect(abletonAdapter.classifyFileRole).toBe(classifyFileRole);

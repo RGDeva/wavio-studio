@@ -45,14 +45,18 @@ export function classifyFileRole(fileName: string, classifierRole: string): stri
 export const PREVIEW_FILENAME_RE = /^(preview|bounce)\.(wav|mp3|aiff|aif|flac|m4a)$/i;
 export const MIX_EXPORT_RE = /^(mix(?:[ _-]+(?:v|version[ _-]*)?\d+)?|mixdown)\.(wav|mp3|aiff|aif|flac|m4a)$/i;
 
-export function findPreviewCandidate<T extends { file_path: string; modified_at?: string | null }>(syncedFiles: T[], projectRoot: string): T | null {
-  for (const f of syncedFiles) {
-    if (path.dirname(f.file_path) !== projectRoot) continue;
-    if (PREVIEW_FILENAME_RE.test(path.basename(f.file_path))) return f;
+export function findPreviewCandidate<T extends { file_path: string; modified_at?: string | null }>(
+  syncedFiles: T[], projectRoot: string, preference: 'preview' | 'latest-mix' = 'preview',
+): T | null {
+  const isRootPreview = (file: T) => path.dirname(file.file_path) === projectRoot && PREVIEW_FILENAME_RE.test(path.basename(file.file_path));
+  if (preference === 'preview') {
+    const preview = syncedFiles.find(isRootPreview);
+    if (preview) return preview;
   }
-  return syncedFiles.filter(f => MIX_EXPORT_RE.test(path.basename(f.file_path)) &&
-    (path.dirname(f.file_path) === projectRoot ||
-      /(?:^|[/\\])(?:exports?|mixes|bounces?|renders?)[/\\]/i.test(path.relative(projectRoot, f.file_path))))
+  return syncedFiles.filter(f => (preference === 'latest-mix' && isRootPreview(f)) ||
+    (MIX_EXPORT_RE.test(path.basename(f.file_path)) &&
+      (path.dirname(f.file_path) === projectRoot ||
+        /(?:^|[/\\])(?:exports?|mixes|bounces?|renders?)[/\\]/i.test(path.relative(projectRoot, f.file_path)))))
     .sort((a, b) => (b.modified_at ?? '').localeCompare(a.modified_at ?? '') ||
       b.file_path.localeCompare(a.file_path, undefined, { numeric: true }))[0] ?? null;
 }
