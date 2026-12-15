@@ -77,7 +77,7 @@ export function createDesktopReviewNotesSource(apiBase: string, fetcher = fetch)
   };
 }
 
-const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(?:(.+?)\s+)?note(?:\s+from\s+([^.!?]+?))?(?:\s+about\s+([^.!?]+))?[.!?]*$/iu;
+const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(?:(.+?)\s+)?note(?:\s+from\s+([^!?]+?))?(?:\s+about\s+([^.!?]+))?[.!?]*$/iu;
 const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 export function typedCommentAction(text: string, projectId: string | null): ActionProposalV1 | null {

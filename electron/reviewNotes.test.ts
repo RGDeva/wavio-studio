@@ -43,6 +43,14 @@ describe('navigate_to_comment', () => {
     expect(await open('Take me to the note about Rishi')).toEqual({ status: 'not_found' });
     expect(await open("Take me to Maya’s note about Rishi")).toEqual({ status: 'not_found' });
   });
+  it('accepts initials with periods in an explicit author name', async () => {
+    const cole = { ...note, author: 'J. Cole', text: 'Raise the bass' };
+    const other = { ...cole, author: 'Cole Smith', commentId: 'other-cole' };
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [other, cole] }] }));
+    const command = 'Take me to the note from J. Cole about bass.';
+    expect(await service.execute(typedCommentAction(command, projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: cole.commentId } });
+  });
   it('distinguishes A minor from other minor keys without matching the article a', async () => {
     const aMinor = { ...note, text: 'Try an A minor chord' };
     const dMinor = { ...note, commentId: 'd-minor', text: 'Try a different D minor chord' };
