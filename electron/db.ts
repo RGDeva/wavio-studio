@@ -229,6 +229,7 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   // Project Link manifests reference a real downloadable asset for it,
   // instead of the non-downloadable cloud_version_id fingerprint.
   try { db.exec('ALTER TABLE projects ADD COLUMN project_asset_id TEXT'); } catch { /* already exists */ }
+  try { db.exec('ALTER TABLE projects ADD COLUMN project_asset_checksum TEXT'); } catch { /* already exists */ }
 
   // Local registry of links this desktop created (Links page, Phase C).
   // Purely additive; the server remains authoritative for permissions and
@@ -745,10 +746,9 @@ export function getLinkByTrackingId(trackingId: string): LinkRecord | undefined 
   return db.prepare('SELECT * FROM links WHERE tracking_id = ?').get(trackingId) as LinkRecord | undefined;
 }
 
-/** Stores the cloud asset_id for the project's own DAW file (.als/.ptx/etc) so
- *  Project Link manifests can reference a real downloadable asset for it. */
-export function updateProjectAssetId(id: string, assetId: string) {
-  db.prepare('UPDATE projects SET project_asset_id = ? WHERE id = ?').run(assetId, id);
+export function updateProjectAsset(id: string, assetId: string, checksum: string | null) {
+  db.prepare('UPDATE projects SET project_asset_id = ?, project_asset_checksum = ? WHERE id = ?')
+    .run(assetId, checksum, id);
 }
 
 // ── Files ─────────────────────────────────────────────────────────────────────
