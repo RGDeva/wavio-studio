@@ -1,3 +1,5 @@
+import type { ReviewNotesResult } from '../../electron/reviewNotes';
+
 declare global {
   interface Window {
     waviAPI: WaviAPI;
@@ -352,6 +354,9 @@ export interface WaviAPI {
   versions: {
     getByProject: (projectId: string) => Promise<any[]>;
   };
+  review: {
+    listNotes: (projectId: string) => Promise<ReviewNotesResult>;
+  };
   settings: {
     get: (key: string) => Promise<any>;
     set: (key: string, value: unknown) => Promise<void>;
@@ -450,6 +455,7 @@ const _stub: WaviAPI = {
   app: { relaunch: _noop },
   bounces: { getPending: () => Promise.resolve([]), resolve: _noop },
   versions: { getByProject: () => Promise.resolve([]) },
+  review: { listNotes: () => Promise.resolve({ status: 'unavailable' }) },
   settings: { get: _noop, set: _noop },
   bridge: { getStatus: () => Promise.resolve(null) },
   association: {

@@ -267,6 +267,12 @@ describe('legitimate integrations are preserved', () => {
     // the auth-coverage test above.
     for (const route of BRIDGE_ROUTES) expect(CODE, route).toContain(`'${route}'`);
   });
+
+  it('requires the local bridge token before dispatching the typed action route', () => {
+    expect(routeRequiresAuth('/v1/actions')).toBe(true);
+    expect(CODE.indexOf('if (!guard(req, res, route)) return;')).toBeLessThan(CODE.indexOf("route === '/v1/actions'"));
+    expect(CODE).toContain('await executeReviewAction(body)');
+  });
 });
 
 // The DAW-launch rules moved to launchSecurity.test.ts when the guard was

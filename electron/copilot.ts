@@ -5,6 +5,7 @@ import { getProjects, getFilesByProject, logActivity } from './db';
 import { getToolByName, runAgentChat } from './agentLoop';
 import { sanitizeToolResult, sanitizeArgs } from './copilotTools/envelope';
 import type { ProjectContext } from './copilotTypes';
+import { formatNavigateToComment, typedCommentAction, type NavigateToCommentResult } from './reviewNotes';
 
 let overlayWindow: BrowserWindow | null = null;
 let _store: any = null;
@@ -14,10 +15,12 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 // ── Window management ─────────────────────────────────────────────────────────
 
-export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>) {
+type ExecuteReviewAction = (input: unknown) => Promise<NavigateToCommentResult>;
+
+export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeReviewAction: ExecuteReviewAction) {
   _store = store;
   registerHotkey();
-  registerIpcHandlers(answerMixQuestion);
+  registerIpcHandlers(answerMixQuestion, executeReviewAction);
 }
 
 function createOverlayWindow() {
@@ -219,7 +222,7 @@ export async function buildProjectContext(requestedProjectId?: string | null): P
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
-function registerIpcHandlers(answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>) {
+function registerIpcHandlers(answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeReviewAction: ExecuteReviewAction) {
   if (_ipcRegistered) return;
   _ipcRegistered = true;
   ipcMain.handle('copilot:close', () => {
@@ -266,6 +269,8 @@ function registerIpcHandlers(answerMixQuestion: (question: string, projectId: st
     const token = getAuthToken();
     const latest = messages.at(-1);
     if (latest?.role === 'user' && typeof latest.content === 'string') {
+      const action = typedCommentAction(latest.content, context?.projectId ?? null);
+      if (action) return formatNavigateToComment(await executeReviewAction(action));
       const answer = await answerMixQuestion(latest.content, context?.projectId ?? null);
       if (answer !== null) return answer;
     }

@@ -1,0 +1,81 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createDesktopReviewNotesSource, createReviewNotesService, typedCommentAction } from './reviewNotes';
+
+const query = "Take me to Maya’s vocal note";
+const projectId = 'glass-harbor';
+const voiceAction = { version: 1, tool: 'navigate_to_comment', arguments: { projectId, query } };
+const note = { commentId: 'note-a', author: 'Maya Chen', text: 'Bring the vocal up at 0:12', timestampSeconds: 12 };
+const v1 = { versionId: 'published-v1', versionNumber: 1, playerUrl: '/project-link/v1-link', notes: [note] };
+const v2 = { versionId: 'published-v2', versionNumber: 2, playerUrl: '/project-link/v2-link', notes: [] };
+
+function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ versions: [v2, v1] }))) {
+  const openExternal = vi.fn(async (_url: string) => {});
+  let generation = 0;
+  const service = createReviewNotesService({
+    source: createDesktopReviewNotesSource('https://review.test/api', fetcher),
+    webBase: 'https://review.test',
+    getCloudProjectId: id => id === projectId ? 'cloud-project' : null,
+    getToken: () => 'desktop-test-token',
+    generation: () => generation,
+    openExternal,
+  });
+  return { service, openExternal, changeSession: () => generation++ };
+}
+
+describe('navigate_to_comment', () => {
+  it('runs typed and Agent proposals identically and opens v1 when v2 exists and no DAW can seek', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ versions: [v2, v1] }));
+    const { service, openExternal } = setup(fetcher);
+    const typedAction = typedCommentAction(query, projectId);
+    expect(typedAction).toEqual(voiceAction);
+    const expected = { status: 'opened_player', target: 'player', note: { ...note, projectId, versionId: v1.versionId } };
+    expect(await service.execute(typedAction)).toEqual(expected);
+    expect(await service.execute(voiceAction)).toEqual(expected);
+    expect(openExternal.mock.calls).toEqual([
+      ['https://review.test/project-link/v1-link?t=12'],
+      ['https://review.test/project-link/v1-link?t=12'],
+    ]);
+    expect(fetcher).toHaveBeenCalledWith('https://review.test/api/desktop/projects/cloud-project/review-notes',
+      expect.objectContaining({ headers: { Authorization: 'Bearer desktop-test-token' }, redirect: 'error' }));
+    expect(await service.listNotes(projectId)).toEqual({
+      status: 'ok',
+      versions: [
+        { versionId: v2.versionId, versionNumber: 2, notes: [] },
+        { versionId: v1.versionId, versionNumber: 1, notes: [note] },
+      ],
+    });
+  });
+
+  it('does not act on ambiguity or an unauthorized or unavailable source', async () => {
+    const { service, openExternal } = setup(vi.fn()
+      .mockResolvedValueOnce(Response.json({ versions: [v1, { ...v2, notes: [{ ...note, commentId: 'note-b' }] }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ versions: [{ ...v1, notes: [] }] })));
+    expect((await service.execute(voiceAction)).status).toBe('ambiguous');
+    expect(await service.execute(voiceAction)).toEqual({ status: 'denied' });
+    expect(await service.execute(voiceAction)).toEqual({ status: 'unavailable' });
+    expect(await service.execute(voiceAction)).toEqual({ status: 'not_found' });
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('supports a selected note but rejects caller offsets and off-origin player URLs', async () => {
+    const { service, openExternal } = setup(async () => Response.json({
+      versions: [{ ...v1, playerUrl: 'https://other.test/project-link/v1-link' }],
+    }));
+    const select = { ...voiceAction, arguments: { projectId, commentId: note.commentId } };
+    expect((await service.execute({ ...select, arguments: { ...select.arguments, timestampSeconds: 1 } })).status).toBe('denied');
+    expect((await service.execute(select)).status).toBe('unavailable');
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('rejects in-flight note data after logout or account change', async () => {
+    let respond!: (response: Response) => void;
+    const { service, openExternal, changeSession } = setup(() => new Promise(resolve => { respond = resolve; }));
+    const pending = service.execute(voiceAction);
+    changeSession();
+    respond(Response.json({ versions: [v1] }));
+    expect((await pending).status).toBe('denied');
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+});

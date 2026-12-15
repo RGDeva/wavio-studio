@@ -23,6 +23,7 @@ import { CollaboratorsPanel, CollaboratorActivityFeed, ContributionsList } from 
 import { lineageCaption } from '../lib/collaborationView';
 import { resolveReturnAffordance, type AdoptionInfo } from '../lib/returnAffordance';
 import type { SafeContribution } from '../lib/api';
+import type { ReviewNotesResult } from '../../electron/reviewNotes';
 import { Progress } from './ui/Progress';
 import { SectionHeader } from './ui/SectionHeader';
 import { FileRow } from './ui/FileRow';
@@ -74,6 +75,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const [tab, setTab] = useState<Tab>('overview');
   const [files, setFiles] = useState<DetailFile[]>([]);
   const [versions, setVersions] = useState<any[]>([]);
+  const [reviewNotes, setReviewNotes] = useState<{ projectId: string; result: ReviewNotesResult } | null>(null);
   // Multiplayer v1. Ownership is server-authoritative: it comes from the
   // roster's own `owner` row, never from a local guess. Until the roster
   // loads we assume NOT owner, so owner-only controls never flash on.
@@ -179,6 +181,30 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     });
     return () => { active = false; };
   }, [project.id]);
+
+  useEffect(() => {
+    if (tab !== 'versions') return;
+    const projectId = project.id;
+    let active = true;
+    let request = 0;
+    const refresh = async () => {
+      const current = ++request;
+      const result = await api.review.listNotes(projectId).catch(() => ({ status: 'unavailable' } as const));
+      if (active && current === request) setReviewNotes({ projectId, result });
+    };
+    const accountChanged = () => { setReviewNotes(null); void refresh(); };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    api.on('auth:account', accountChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      api.off('auth:account', accountChanged);
+      setReviewNotes(null);
+    };
+  }, [project.id, tab]);
+
+  const projectReview = reviewNotes?.projectId === project.id ? reviewNotes.result : null;
 
   const updateShareSelection = async (fileId: string, excluded: boolean) => {
     const forProject = project.id;
@@ -655,6 +681,29 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                     })}
                   </div>
                 )}
+              </section>
+
+              <section>
+                <SectionHeader label="Published review notes" />
+                {!projectReview ? (
+                  <p className="text-meta text-muted-fg">Loading review notes…</p>
+                ) : projectReview.status !== 'ok' ? (
+                  <p className="text-meta text-muted-fg">Review notes are unavailable for this project.</p>
+                ) : projectReview.versions.length === 0 ? (
+                  <p className="text-meta text-muted-fg">No published versions to review yet.</p>
+                ) : projectReview.versions.map(version => (
+                  <div key={version.versionId} className="border-b border-border-subtle py-2">
+                    <h4 className="text-sm text-foreground/75">v{version.versionNumber} · Review Notes</h4>
+                    {version.notes.length === 0 ? (
+                      <p className="text-meta text-muted-fg">No review notes on this version.</p>
+                    ) : version.notes.map(note => (
+                      <div key={note.commentId} className="py-1">
+                        <p className="text-meta text-muted-fg">{note.author} · {Math.floor(note.timestampSeconds / 60)}:{String(Math.floor(note.timestampSeconds % 60)).padStart(2, '0')}</p>
+                        <p className="text-sm text-foreground/75">{note.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                ))}
               </section>
 
               <section>

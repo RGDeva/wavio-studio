@@ -243,6 +243,9 @@ contextBridge.exposeInMainWorld('waviAPI', {
   versions: {
     getByProject: (projectId: string) => ipcRenderer.invoke('versions:getByProject', projectId),
   },
+  review: {
+    listNotes: (projectId: string) => ipcRenderer.invoke('review:listNotes', projectId),
+  },
 
   // Copilot
   copilot: {

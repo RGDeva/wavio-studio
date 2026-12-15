@@ -1,0 +1,77 @@
+# Studio review note action v1
+
+Agent sends `POST http://127.0.0.1:47821/v1/actions` with
+`Content-Type: application/json` and `X-Wavi-Token` from the local
+`~/.wavi/bridge-token` file. The bridge binds to IPv4 loopback only, rejects
+non-local Host headers and requests with a browser Origin, and is not a phone
+or browser API. Studio typed chat creates the same action and invokes the same
+validator and executor in-process.
+
+```json
+{
+  "version": 1,
+  "tool": "navigate_to_comment",
+  "arguments": {
+    "projectId": "local-studio-project-id",
+    "query": "Take me to Maya's vocal note"
+  }
+}
+```
+
+Pass exactly one of `query` (a note navigation utterance) or `commentId`
+alongside the explicit local Studio `projectId`. Do not send a version, offset
+or URL: Studio resolves those against the authenticated notes. Ambiguous
+matches do not execute. Valid JSON action requests get HTTP 200 and a result:
+
+```json
+{
+  "status": "opened_player",
+  "target": "player",
+  "note": {
+    "projectId": "local-studio-project-id",
+    "versionId": "published-v1-id",
+    "commentId": "comment-id",
+    "timestampSeconds": 12,
+    "author": "Maya",
+    "text": "Bring the vocal up at 0:12"
+  }
+}
+```
+
+Statuses: `opened_player`, `seek_verified`, `ambiguous`, `not_found`,
+`denied`, `unavailable`. `target`, `note`, and human-readable `reason` are
+optional. The bridge may return HTTP 400 for invalid bodies or 401/403 for
+failed bridge auth. Studio opens only a Project Link on its configured
+`WEB_BASE`, adding `?t=<timestampSeconds>`. `opened_player` means the OS
+accepted the open request, not that browser playback or seeking was verified.
+FL seek is not implemented; `seek_verified` is reserved and never emitted.
+
+## Assumed web endpoint
+
+`GET /api/desktop/projects/:cloudProjectId/review-notes` with the desktop
+session as `Authorization: Bearer <desktop-token>`. The web endpoint must
+authorize the account and return only accessible notes for this project,
+bound to immutable published version IDs and their preview assets. Proposed
+HTTP 200 response:
+
+```json
+{
+  "versions": [
+    {
+      "versionId": "published-v1-id",
+      "versionNumber": 1,
+      "playerUrl": "/project-link/authorized-v1-token",
+      "notes": [
+        { "commentId": "comment-id", "author": "Maya", "text": "Bring the vocal up at 0:12", "timestampSeconds": 12 }
+      ]
+    },
+    { "versionId": "published-v2-id", "versionNumber": 2, "playerUrl": null, "notes": [] }
+  ]
+}
+```
+
+`playerUrl` is the authorized pinned Project Link (same-origin absolute URL,
+root-relative path, or `null` if none). An empty `versions` array is valid.
+401/403 become `denied`; 404, other failures and malformed responses become
+`unavailable`. Studio does not read `asset_comments` directly. The web
+endpoint and player support for `?t=` are separate integration work.

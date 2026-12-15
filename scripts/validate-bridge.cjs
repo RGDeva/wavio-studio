@@ -185,7 +185,7 @@ function check(label, condition, detail = '') {
 
 // ── 5. Run tests ──────────────────────────────────────────────────────────────
 async function run() {
-  startBridgeServer();
+  startBridgeServer(async () => ({ status: 'unavailable' }));
   await new Promise(r => setTimeout(r, 200)); // let server bind
 
   // Read token
@@ -233,6 +233,12 @@ async function run() {
   check('source binds BRIDGE_HOST (127.0.0.1)', src.includes("'127.0.0.1'") || src.includes('"127.0.0.1"'));
 
   const AUTH = { 'X-Wavi-Token': TOKEN };
+  const noActionAuth = await req('POST', '/v1/actions', { body: {} });
+  check('action without bridge token → 401', noActionAuth.status === 401);
+  const browserAction = await req('POST', '/v1/actions', { headers: { ...AUTH, Origin: 'https://wavi.stream' }, body: {} });
+  check('browser origin cannot invoke an action', browserAction.status === 403);
+  const localAction = await req('POST', '/v1/actions', { headers: AUTH, body: {} });
+  check('authorized action reaches the Studio handler', localAction.status === 200 && localAction.body?.status === 'unavailable');
 
   // ── GET /active-project ───────────────────────────────────────────────────
   console.log('\n── GET /active-project ──');

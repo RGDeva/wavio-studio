@@ -1,0 +1,190 @@
+import { parseActionProposal, type ActionProposalV1 } from './brain/actionSchema';
+
+export interface ReviewNote {
+  commentId: string;
+  author: string;
+  text: string;
+  timestampSeconds: number;
+}
+
+export interface ReviewVersion {
+  versionId: string;
+  versionNumber: number;
+  notes: ReviewNote[];
+}
+
+type SourceVersion = ReviewVersion & { playerUrl: string | null };
+export type ReviewNotesResult<V = ReviewVersion> =
+  | { status: 'ok'; versions: V[] }
+  | { status: 'unavailable' | 'denied' | 'not_found' };
+
+export interface ReviewNotesSource {
+  list(cloudProjectId: string, token: string): Promise<ReviewNotesResult<SourceVersion>>;
+}
+
+export type NavigateToCommentResult = {
+  status: 'opened_player' | 'seek_verified' | 'ambiguous' | 'not_found' | 'denied' | 'unavailable';
+  target?: 'player' | 'fl_studio';
+  note?: ReviewNote & { projectId: string; versionId: string };
+  reason?: string;
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+const isText = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+
+function parseVersions(payload: unknown): SourceVersion[] | null {
+  if (!isRecord(payload) || !Array.isArray(payload.versions)) return null;
+  const versions: SourceVersion[] = [];
+  const versionIds = new Set<string>();
+  const commentIds = new Set<string>();
+  for (const version of payload.versions) {
+    if (!isRecord(version) || !isText(version.versionId) || versionIds.has(version.versionId) ||
+        typeof version.versionNumber !== 'number' || !Number.isSafeInteger(version.versionNumber) ||
+        version.versionNumber < 1 || (version.playerUrl !== null && !isText(version.playerUrl)) ||
+        !Array.isArray(version.notes)) return null;
+    const notes: ReviewNote[] = [];
+    for (const note of version.notes) {
+      if (!isRecord(note) || !isText(note.commentId) || commentIds.has(note.commentId) ||
+          !isText(note.author) || !isText(note.text) || typeof note.timestampSeconds !== 'number' ||
+          !Number.isFinite(note.timestampSeconds) || note.timestampSeconds < 0) return null;
+      commentIds.add(note.commentId);
+      notes.push({ commentId: note.commentId, author: note.author, text: note.text, timestampSeconds: note.timestampSeconds });
+    }
+    versionIds.add(version.versionId);
+    versions.push({ versionId: version.versionId, versionNumber: version.versionNumber, playerUrl: version.playerUrl, notes });
+  }
+  return versions;
+}
+
+export function createDesktopReviewNotesSource(apiBase: string, fetcher = fetch): ReviewNotesSource {
+  return {
+    async list(cloudProjectId, token) {
+      try {
+        const response = await fetcher(`${apiBase}/desktop/projects/${encodeURIComponent(cloudProjectId)}/review-notes`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: AbortSignal.timeout(8_000),
+          redirect: 'error',
+        });
+        if (response.status === 401 || response.status === 403) return { status: 'denied' };
+        if (!response.ok) return { status: 'unavailable' };
+        const versions = parseVersions(await response.json());
+        return versions ? { status: 'ok', versions } : { status: 'unavailable' };
+      } catch {
+        return { status: 'unavailable' };
+      }
+    },
+  };
+}
+
+const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(.+?)\s+note[.!?]*$/iu;
+const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+
+export function typedCommentAction(text: string, projectId: string | null): ActionProposalV1 | null {
+  if (!NOTE_COMMAND.test(text.trim())) return null;
+  return { version: 1, tool: 'navigate_to_comment', arguments: { projectId, query: text.trim() } };
+}
+
+function matchesNote(note: ReviewNote, selector: string) {
+  const possessive = /^(.*?)['’]s\s+(.+)$/iu.exec(selector);
+  const author = words(note.author);
+  const text = words(note.text);
+  if (possessive) {
+    const requestedAuthor = words(possessive[1]);
+    return requestedAuthor.length > 0 && requestedAuthor.every(word => author.includes(word)) &&
+      words(possessive[2]).every(word => text.includes(word));
+  }
+  const requested = words(selector);
+  return requested.length > 0 && requested.every(word => text.includes(word) || author.includes(word));
+}
+
+function playerAt(playerUrl: string | null, webBase: string, seconds: number): string | null {
+  if (!playerUrl) return null;
+  try {
+    const base = new URL(webBase);
+    const url = new URL(playerUrl, base);
+    if (!['http:', 'https:'].includes(url.protocol) || url.origin !== base.origin ||
+        url.username || url.password || !/^\/project-link\/[A-Za-z0-9_-]+$/.test(url.pathname)) return null;
+    url.search = '';
+    url.hash = '';
+    url.searchParams.set('t', String(seconds));
+    return url.href;
+  } catch { return null; }
+}
+
+export function createReviewNotesService(deps: {
+  source: ReviewNotesSource;
+  webBase: string;
+  getCloudProjectId(projectId: string): string | null;
+  getToken(): string | null;
+  generation(): number;
+  openExternal(url: string): Promise<void>;
+}) {
+  async function list(projectId: unknown) {
+    const token = deps.getToken();
+    const generation = deps.generation();
+    const current = () => deps.getToken() === token && deps.generation() === generation;
+    let result: ReviewNotesResult<SourceVersion>;
+    const cloudProjectId = token && isText(projectId) && projectId.length <= 128 ? deps.getCloudProjectId(projectId) : null;
+    if (!token) result = { status: 'denied' };
+    else if (!cloudProjectId) result = { status: 'not_found' };
+    else result = await deps.source.list(cloudProjectId, token);
+    return { result, current };
+  }
+
+  return {
+    async listNotes(projectId: unknown): Promise<ReviewNotesResult> {
+      const { result, current } = await list(projectId);
+      if (!current()) return { status: 'denied' };
+      return result.status === 'ok'
+        ? { status: 'ok', versions: result.versions.map(({ versionId, versionNumber, notes }) => ({ versionId, versionNumber, notes })) }
+        : result;
+    },
+    async execute(input: unknown): Promise<NavigateToCommentResult> {
+      const proposal = parseActionProposal(input);
+      if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
+        return { status: 'denied', reason: 'Unsupported action.' };
+      }
+      const { projectId, query, commentId, ...extra } = proposal.value.arguments;
+      if (!isText(projectId) || projectId.length > 128) {
+        return { status: 'denied', reason: 'Select the Studio project first.' };
+      }
+      const byId = query === undefined && isText(commentId) && commentId.length <= 128;
+      const selector = commentId === undefined && isText(query) && query.length <= 500
+        ? NOTE_COMMAND.exec(query.trim())?.[1] : undefined;
+      if (Object.keys(extra).length || (!byId && !selector)) {
+        return { status: 'denied', reason: 'Provide one note command or comment ID.' };
+      }
+      const { result, current } = await list(projectId);
+      if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+      if (result.status !== 'ok') return { status: result.status };
+      const matches = result.versions.flatMap(version =>
+        version.notes.filter(note => byId ? note.commentId === commentId : matchesNote(note, selector!))
+          .map(note => ({ note, version })));
+      if (matches.length === 0) return { status: 'not_found' };
+      if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
+      const [{ note, version }] = matches;
+      const resolved = { ...note, projectId, versionId: version.versionId };
+      const url = playerAt(version.playerUrl, deps.webBase, note.timestampSeconds);
+      if (!url) return { status: 'unavailable', note: resolved, reason: 'No authorized version player. FL seek is unavailable.' };
+      try {
+        await deps.openExternal(url);
+        if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+        return { status: 'opened_player', target: 'player', note: resolved };
+      } catch {
+        return current() ? { status: 'unavailable', note: resolved, reason: 'Could not open the version player.' } : { status: 'denied' };
+      }
+    },
+  };
+}
+
+export function formatNavigateToComment(result: NavigateToCommentResult): string {
+  const { note } = result;
+  if (result.status === 'opened_player' && note) {
+    return `Opened the versioned Wavi player with a ${note.timestampSeconds}s timestamp for ${note.author}'s note: “${note.text}”`;
+  }
+  if (result.reason) return result.reason;
+  if (result.status === 'not_found') return 'No matching review note was found in this project.';
+  if (result.status === 'denied') return 'Studio does not have access to these review notes.';
+  return 'Review note navigation is unavailable.';
+}

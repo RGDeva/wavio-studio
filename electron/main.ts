@@ -21,6 +21,7 @@ import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SC
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
 import { resolveProfileOwner, signOutProfile } from './profileLogout';
 import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
+import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
@@ -898,9 +899,9 @@ app.whenReady().then(async () => {
   initCopilot(store, async (question, projectId) => {
     if (!isSharedMixQuestion(question) && !isLatestBounceQuestion(question)) return null;
     return (await answerBrainQuestion({ question, projectId })).text;
-  });
+  }, reviewNotes.execute);
   registerAbletonHandlers();
-  startBridgeServer();
+  startBridgeServer(reviewNotes.execute);
 
   // Steps 6-7: Create window after DB + services are ready — eliminates IPC race
   // where renderer fires projects:getAll before initDatabase() completed.
@@ -1902,6 +1903,15 @@ ipcMain.handle('links:revoke', async (_e, opts: { trackingId: string }) => {
 // non-reversible account handle (toRendererAccountHandle) for scoping/epoch.
 const DESKTOP_ENDPOINT = buildDesktopEndpoint(API_BASE);
 const plCoordinator = createLinkOpsCoordinator();
+const reviewNotes = createReviewNotesService({
+  source: createDesktopReviewNotesSource(API_BASE),
+  webBase: WEB_BASE,
+  getCloudProjectId: id => (getProjectById(id) as { cloud_id?: string } | undefined)?.cloud_id ?? null,
+  getToken: getDecryptedToken,
+  generation: plCoordinator.generation,
+  openExternal: url => shell.openExternal(url),
+});
+ipcMain.handle('review:listNotes', (_e, projectId: unknown) => reviewNotes.listNotes(projectId));
 
 /** Raw desktop POST returning the full response (status/json/threw) for the service. */
 async function postDesktopAction(token: string, action: string, body: Record<string, unknown>): Promise<DesktopResponse> {
