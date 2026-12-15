@@ -1843,7 +1843,7 @@ async function createLocalProjectLink(opts: {
   if (created.kind === 'failure') return { error: created.message ?? created.reason, reason: created.reason };
   if (privatePlan && created.item.permissions.reviewPrivate !== true) {
     const revoked = await revokeProjectLinkFlow(plServiceDeps(token), created.item.trackingId);
-    return { error: revoked.kind === 'confirmed'
+    return { error: revoked.kind === 'confirmed' && revoked.item.status === 'revoked'
       ? 'The server did not honor private access. Studio revoked the link.'
       : 'The server did not honor private access and revocation could not be verified. Check Links immediately.',
     reason: 'private-access-unverified' };
@@ -1867,7 +1867,7 @@ async function createLocalProjectLink(opts: {
       account_id: created.accountId,
     });
   } catch (e) { mainLog(`[links] record project link failed: ${(e as any)?.message}`); }
-  logActivity({
+  if (!privatePlan) logActivity({
     id: crypto.randomUUID(), type: 'project_link_shared', project_id: opts.projectId,
     message: 'Shared a Project Link.',
     metadata: { previewName, account, versionId: created.item.projectVersionId },
@@ -1941,6 +1941,9 @@ async function executePrivateLink(projectId: string, options: LinkOptions, finge
           Array.isArray(data.files) && data.files.map((file: Record<string, unknown>) => fileKey([
             file.relative_path, file.asset_id, file.sha256,
           ])).sort().join('\n') === plan.files.map(file => fileKey([file.relativePath, file.assetId, file.sha256])).sort().join('\n')) {
+        logActivity({ id: crypto.randomUUID(), type: 'project_link_shared', project_id: projectId,
+          message: 'Shared a verified private Project Link.',
+          metadata: { previewName: plan.previewName, account: toRendererAccountHandle(item.ownerAccountId), versionId } });
         return { summary: `Verified invite-only Project Link: ${linkUrl} — ${plan.files.length} mix/stem files, streaming and comments enabled, downloads ${options.allowDownload ? 'allowed' : 'disabled'}, ${options.expiresAt ? `expires ${options.expiresAt}` : 'no expiry'}. No invitations were sent.`,
           evidence: [trackingId, versionId, linkUrl] };
       }
@@ -1948,7 +1951,7 @@ async function executePrivateLink(projectId: string, options: LinkOptions, finge
   } catch { /* No receipt without authoritative read-back. */ }
   if (current()) {
     const revoked = await revokeProjectLinkFlow(plServiceDeps(token), trackingId);
-    if (revoked.kind === 'confirmed') {
+    if (revoked.kind === 'confirmed' && revoked.item.status === 'revoked') {
       try { require('./db').markLinkRevokedForAccount(trackingId, revoked.accountId); } catch { /* registry best-effort */ }
       return { status: 'unavailable' as const, reason: 'Studio could not verify the new link’s scope or permissions and revoked it.' };
     }
