@@ -549,10 +549,15 @@ app.whenReady().then(async () => {
   // Secure local bounce playback (wavi-media://asset/{projectId}/{assetId}).
   // Authorization source is the local files table; approved roots are the
   // user's watched folders. Works in dev and packaged builds.
-  registerWaviMediaProtocol({
+  const readMediaBuffer = registerWaviMediaProtocol({
     db,
     getApprovedRoots: () => (store.get('watchedFolders', []) as string[]),
     log: (event, data) => authLog(event, data),
+  });
+  ipcMain.handle('media:readBuffer', (event, mediaUrl: unknown) => {
+    const contents = mainWindow?.webContents;
+    if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) return null;
+    return readMediaBuffer(mediaUrl);
   });
 
   // Step 4: Initialize watcher manager with safe IPC sender

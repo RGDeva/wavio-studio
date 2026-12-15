@@ -24,6 +24,13 @@ const formatTime = (seconds: number) =>
 const formatLufs = (meter?: LoudnessMetrics) => !meter ? '—' : meter.isSilent ? 'Below gate' : `${meter.lufs.toFixed(1)} LUFS`;
 
 async function decode(context: AudioContext, url: string, signal: AbortSignal): Promise<AudioBuffer> {
+  const bridge = typeof window !== 'undefined' ? window.waviAPI : undefined;
+  if (url.startsWith('wavi-media://') && bridge?.readMediaBuffer) {
+    const bytes = await bridge.readMediaBuffer(url);
+    signal.throwIfAborted();
+    if (!bytes) throw new Error('Audio could not be read');
+    return context.decodeAudioData(bytes);
+  }
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error('Audio could not be read');
   return context.decodeAudioData(await response.arrayBuffer());

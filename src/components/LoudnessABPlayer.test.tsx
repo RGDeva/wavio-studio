@@ -82,14 +82,15 @@ describe('LoudnessABPlayer', () => {
     expect(elements(render().selectors, 'select')[1].props.value).toBe('alternate');
   });
 
-  it('switches synchronized decks with a 25 ms gain ramp and toggles matching', async () => {
+  it('reads local media by IPC, matches loudness, and switches synchronized decks with a 25 ms gain ramp', async () => {
     const ramp = vi.fn();
     const start = vi.fn();
     const sampleRate = 48000;
     const pcm = Float32Array.from({ length: sampleRate }, (_, i) => 0.25 * Math.sin(2 * Math.PI * i / 48));
-    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
-      ok: true, arrayBuffer: async () => Uint8Array.of(url.endsWith('mix') ? 1 : 2).buffer,
-    })));
+    const fetch = vi.fn();
+    const readMediaBuffer = vi.fn(async (url: string) => Uint8Array.of(url.endsWith('mix') ? 1 : 2).buffer);
+    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('window', { waviAPI: { readMediaBuffer } });
     vi.stubGlobal('AudioContext', class {
       currentTime = 0;
       destination = {};
@@ -112,6 +113,9 @@ describe('LoudnessABPlayer', () => {
     await new Promise<void>(resolve => setImmediate(resolve));
     let controls = render().transport;
     flushEffects();
+    expect(readMediaBuffer.mock.calls).toEqual([[versions[0].url], [versions[1].url]]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(renderToStaticMarkup(controls)).not.toContain('Loudness match unavailable');
     const button = (query: (props: Element['props']) => boolean) =>
       elements(controls, 'button').find(node => query(node.props))!.props;
     expect(button(props => props.role === 'switch')['aria-checked']).toBe(true);
@@ -128,14 +132,19 @@ describe('LoudnessABPlayer', () => {
     expect(elements(render().transport, 'button').find(node => node.props.role === 'switch')?.props['aria-checked']).toBe(false);
   });
 
-  it('falls back after a blocked fetch and seeks the native source at the previous playhead', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('CORS blocked'); }));
+  it.each(['blocked fetch', 'denied IPC read'])('falls back after a %s and preserves the native playhead', async (failure) => {
+    const fetch = vi.fn(async () => { throw new TypeError('CORS blocked'); });
+    vi.stubGlobal('fetch', fetch);
+    if (failure === 'denied IPC read') {
+      vi.stubGlobal('window', { waviAPI: { readMediaBuffer: vi.fn(async () => null) } });
+    }
     vi.stubGlobal('AudioContext', class { state = 'suspended'; close = vi.fn(async () => {}); });
     render();
     flushEffects();
     await new Promise<void>(resolve => setImmediate(resolve));
     const { transport } = render();
     expect(renderToStaticMarkup(transport)).toContain('Loudness match unavailable');
+    if (failure === 'denied IPC read') expect(fetch).not.toHaveBeenCalled();
     const media = { src: '', duration: 30, currentTime: 0, readyState: 1, removeAttribute: vi.fn(), load: vi.fn(), pause: vi.fn(), play: vi.fn(async () => {}) };
     const native = elements(transport, 'audio')[0];
     (native as unknown as { ref: { current: typeof media } }).ref.current = media;
