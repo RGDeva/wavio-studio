@@ -60,7 +60,7 @@ maybeDescribe('Project Brain live golden path', () => {
     db.prepare(UPSERT_FILE).run({
       id: `f-${name}`, project_id: projectId, file_path: `/m/Sunshine/${name}`, file_name: name,
       file_type: name.split('.').pop() ?? '', file_size: 100, checksum: null,
-      bpm: null, key_note: null, duration: null, role, created_at: at, modified_at: at,
+      bpm: null, key_note: null, duration: null, role, created_at: at, modified_at: at, observed_on_disk: 1,
     });
   }
   function logActivity(type: string, message: string, projectId: string) {

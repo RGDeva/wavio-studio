@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
-import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, markFilePresent, findProjectForDirectory, associateUnclaimedFilesInDirectory } from './db';
+import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, markFilePresent, findProjectForDirectory, associateUnclaimedFilesInDirectory, getFileByPath } from './db';
 import { BPM_EXTENSIONS, readAudioMetadata } from './audioMetadata';
 import { classifyFile as classifyFileLegacy } from './classifier';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
@@ -33,6 +33,16 @@ function isInExportFolder(filePath: string): boolean {
 
 function generateId(): string {
   return crypto.randomUUID();
+}
+
+function isSameFileSnapshot(filePath: string, previous: fs.Stats): boolean {
+  try {
+    const current = fs.statSync(filePath);
+    return current.isFile() && current.ino === previous.ino && current.size === previous.size &&
+      current.mtimeMs === previous.mtimeMs && current.ctimeMs === previous.ctimeMs;
+  } catch {
+    return false;
+  }
 }
 
 export async function fileChecksum(filePath: string): Promise<string> {
@@ -466,13 +476,14 @@ export class WatcherManager {
       // Pre-enqueue hash guard: if the file content is unchanged and already uploaded,
       // skip all processing. Mtime-only touches produce zero network activity.
       const existingRow = this.db
-        .prepare('SELECT checksum, sync_status, cloud_asset_id FROM files WHERE file_path = ?')
-        .get(filePath) as { checksum: string; sync_status: string; cloud_asset_id: string } | undefined;
-      if (existingRow?.cloud_asset_id && existingRow.checksum === checksum) {
+        .prepare('SELECT checksum, local_status, cloud_asset_id FROM files WHERE file_path = ?')
+        .get(filePath) as { checksum: string; local_status: string; cloud_asset_id: string } | undefined;
+      if (existingRow?.cloud_asset_id && existingRow.checksum === checksum && existingRow.local_status !== 'missing') {
         return; // same content, already registered — nothing to do
       }
 
       const { bpm, key_note, duration } = await readAudioMetadata(filePath);
+      if (!isSameFileSnapshot(filePath, stats)) return;
 
       // IMPORTANT: when the path already exists, the upserts keep the EXISTING
       // row's id — the freshly generated fileId above never lands in the files
@@ -679,6 +690,7 @@ export class WatcherManager {
    * Returns true if reconciliation happened (caller should skip normal upsert).
    */
   private async tryReconcile(newPath: string, stats: fs.Stats, projectId?: string): Promise<boolean> {
+    if (getFileByPath(newPath)) return false;
     const missing = getMissingFiles().filter(file => (file.project_id ?? undefined) === projectId);
     if (missing.length === 0) return false;
 
@@ -689,6 +701,7 @@ export class WatcherManager {
     try {
       newChecksum = await fileChecksum(newPath);
     } catch { /* unreadable */ }
+    if (!isSameFileSnapshot(newPath, stats) || getFileByPath(newPath)) return false;
 
     if (newChecksum) {
       const byChecksum = missing.filter(m => m.checksum === newChecksum);

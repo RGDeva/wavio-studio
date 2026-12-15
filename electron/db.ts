@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import { app } from 'electron';
 import crypto from 'crypto';
+import { statSync } from 'node:fs';
 
 let db: Database.Database;
 
@@ -753,6 +754,11 @@ export function updateProjectAssetId(id: string, assetId: string) {
 
 // ── Files ─────────────────────────────────────────────────────────────────────
 
+function isLocalFile(filePath: string): boolean {
+  try { return statSync(filePath).isFile(); }
+  catch { return false; }
+}
+
 export function upsertStandaloneFile(file: {
   id: string;
   file_path: string;
@@ -780,11 +786,12 @@ export function upsertStandaloneFile(file: {
         -- Observed again: refresh last_seen_at, but NEVER touch discovered_at.
         -- A rescan must not make a long-known file look newly found.
         last_seen_at = ?,
+        local_status = 'present',
         sync_status = CASE
-          WHEN ? != file_size OR ? != modified_at THEN 'pending'
+          WHEN local_status = 'missing' OR ? != file_size OR ? != modified_at THEN 'pending'
           ELSE sync_status
         END
-      WHERE id = ?
+      WHERE id = ? AND (local_status IS NOT 'missing' OR ?)
     `).run(
       file.file_size, file.checksum ?? null,
       file.bpm ?? null, file.key_note ?? null,
@@ -792,7 +799,7 @@ export function upsertStandaloneFile(file: {
       file.modified_at,
       file.modified_at,
       file.file_size, file.modified_at,
-      existing.id
+      existing.id, Number(isLocalFile(file.file_path))
     );
     return existing.id;
   }
@@ -842,12 +849,14 @@ export function upsertFile(file: {
       duration = COALESCE(excluded.duration, files.duration),
       role = COALESCE(excluded.role, files.role),
       modified_at = excluded.modified_at,
+      local_status = 'present',
       sync_status = CASE
-        WHEN excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
+        WHEN files.local_status = 'missing' OR excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
         THEN 'pending'
         ELSE files.sync_status
       END
-  `).run({ bpm: null, key_note: null, duration: null, role: 'unknown', ...file });
+    WHERE files.local_status IS NOT 'missing' OR @observed_on_disk
+  `).run({ bpm: null, key_note: null, duration: null, role: 'unknown', ...file, observed_on_disk: Number(isLocalFile(file.file_path)) });
 }
 
 export function getFilesByProject(projectId: string) {

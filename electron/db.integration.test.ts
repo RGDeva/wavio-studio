@@ -18,17 +18,103 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { join } from 'path';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { getProjectShareExclusions, getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, setProjectShareExclusion, upsertFile, upsertProject } from './db';
-import { selectPublishFiles } from './adapters/common';
+import { getFilesByProject, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
+import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
+import { WatcherManager } from './watcher';
 
 vi.mock('better-sqlite3', async () => {
   const { NATIVE_SQLITE_PATH } = await import('./test-helpers/native-sqlite');
   return { default: require(NATIVE_SQLITE_PATH) };
+});
+vi.mock('./audioMetadata', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./audioMetadata')>(),
+  readAudioMetadata: vi.fn(async () => ({ bpm: null, key_note: null, duration: null })),
+}));
+
+it('keeps a deleted mix missing until the same path is observed on disk again', () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-reexport-db-'));
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const firstExport = '2026-10-01T12:00:00.000Z';
+    const secondExport = '2026-10-02T12:00:00.000Z';
+    const filePath = join(root, 'Mix.wav');
+    upsertProject({ id: 'song', project_name: 'Song', file_path: join(root, 'song.rpp'), daw_type: 'reaper', file_size: 100, created_at: firstExport, modified_at: firstExport });
+    writeFileSync(filePath, 'first');
+    const mix = { id: 'mix', project_id: 'song', file_path: filePath, file_name: 'Mix.wav', file_type: 'wav', file_size: 5, checksum: 'first', created_at: firstExport, modified_at: firstExport };
+    upsertFile(mix);
+    updateFileSyncStatus('mix', 'synced', undefined, 'old-asset');
+    rmSync(filePath);
+    markFileMissing(filePath);
+    upsertFile(mix);
+    updateFileSyncStatus('mix', 'synced', undefined, 'old-asset');
+    expect(getFilesByProject('song')).toMatchObject([{ id: 'mix', local_status: 'missing' }]);
+
+    writeFileSync(filePath, 'second');
+    upsertFile({ ...mix, id: 'new-observation', checksum: 'second', file_size: 6, modified_at: secondExport });
+    expect(getFilesByProject('song')).toMatchObject([{
+      id: 'mix', local_status: 'present', sync_status: 'pending', checksum: 'second',
+      file_size: 6, modified_at: secondExport, discovered_at: firstExport, last_seen_at: secondExport,
+    }]);
+    updateFileSyncStatus('mix', 'synced', undefined, 'second-asset');
+    const rows = getFilesByProject('song') as Array<typeof mix & { local_status: string; sync_status: string; cloud_asset_id: string }>;
+    expect(findPreviewCandidate(selectPublishFiles(rows, []), root)).toMatchObject({
+      id: 'mix', local_status: 'present', checksum: 'second', cloud_asset_id: 'second-asset',
+    });
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  ['add', 'different second export'],
+  ['change', 'different second export'],
+  ['change', 'first export'],
+] as const)('queues a reappearing export after unlink and %s (%s)', async (event, second) => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-reexport-watcher-'));
+  const db = initDatabaseForTesting(':memory:');
+  const watcher = new WatcherManager(db, () => {});
+  try {
+    const now = new Date().toISOString();
+    upsertProject({ id: 'song', project_name: 'Song', file_path: join(root, 'song.rpp'), daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    const filePath = join(root, 'Mix.wav');
+    writeFileSync(filePath, 'first export');
+    watcher['handleFileEvent']('add', filePath);
+    await vi.waitFor(() => expect(getSyncQueue()).toMatchObject([{ project_id: 'song', status: 'pending' }]));
+    const first = getSyncQueue()[0] as { id: string; file_id: string };
+    updateSyncItem(first.id, { status: 'completed' });
+    updateFileSyncStatus(first.file_id, 'synced', undefined, 'original-asset');
+
+    rmSync(filePath);
+    watcher['handleFileEvent']('unlink', filePath);
+    watcher['handleFileEvent'](event, filePath);
+    expect(getFilesByProject('song')).toMatchObject([{ id: first.file_id, local_status: 'missing' }]);
+
+    writeFileSync(filePath, second);
+    watcher['handleFileEvent'](event, filePath);
+    await vi.waitFor(() => {
+      expect(getFilesByProject('song')).toMatchObject([{
+        id: first.file_id, local_status: 'present', sync_status: 'pending',
+        checksum: createHash('sha256').update(second).digest('hex'),
+        file_size: second.length, modified_at: statSync(filePath).mtime.toISOString(),
+      }]);
+      expect(getSyncQueue()).toEqual(expect.arrayContaining([expect.objectContaining({
+        file_id: first.file_id, status: 'pending', type: 'dependency_upload',
+      })]));
+    });
+  } finally {
+    await watcher.stopAll();
+    clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
+    for (const timer of watcher['pendingReconciliation'].values()) clearTimeout(timer);
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it('the Versions query shows overwritten and renamed bounces without retry duplicates', () => {
