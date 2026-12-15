@@ -2086,7 +2086,7 @@ const executeStudioAction = createStudioActionExecutor({
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;
     },
-    versions: id => getVersionsByProject(id) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
+    versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     files: id => getFilesByProject(id) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['files']>,
     links: { preview: planPrivateLink, create: executePrivateLink, analytics: readLinkAnalytics },
     package: async id => {
