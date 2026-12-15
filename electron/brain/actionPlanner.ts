@@ -97,11 +97,13 @@ function summarise(
 /**
  * Run the pipeline.
  *
- * Order is deliberate: refuse before proposing, validate before resolving,
+ * Order is deliberate: defer note navigation, refuse before proposing, validate before resolving,
  * resolve before authorizing, authorize before summarising. Each step can only
  * narrow what the previous one allowed.
  */
 export function planAgentAction(input: PlanInput): ActionPlan {
+  if (typedCommentAction(input.question, null)) return { kind: 'none' };
+
   // 1. Requests the agent will not act on. A plain refusal is more useful than
   //    an unrelated suggestion, and it is recorded as a refusal.
   const unsupported = detectUnsupportedIntent(input.question);

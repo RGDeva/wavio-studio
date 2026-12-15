@@ -399,6 +399,17 @@ describe('§11 the action path works without a local model', () => {
     expect(typedCommentAction(text, 'glass')).toMatchObject({ tool: 'navigate_to_comment' });
     expect(inferProposalFromRequest(text)).toBeNull();
   });
+
+  it('defers note navigation before looking for destructive intent or using a supplied proposal', () => {
+    const question = "Take me to Maya's note about whether to delete the vocal track";
+    expect(detectUnsupportedIntent(question)?.category).toBe('destructive');
+    expect(typedCommentAction(question, 'glass')?.tool).toBe('navigate_to_comment');
+    expect(planAgentAction({ question, context: ctx(), modelProposal: inferProposalFromRequest(question) }))
+      .toEqual({ kind: 'none' });
+    expect(planAgentAction({ question, context: ctx(), modelProposal: { tool: 'create_project_link', arguments: {} } }))
+      .toEqual({ kind: 'none' });
+    expect(planAgentAction({ question: 'Delete the vocal track', context: ctx() })).toMatchObject({ kind: 'refused' });
+  });
 });
 
 describe('§5 confirmation binds to the exact proposal', () => {
