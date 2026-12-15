@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { api } from './api';
+import { makeLinkClientDeps } from './projectLinkClientFactory';
 import {
   PendingContractAccountResolver, SessionEpoch, isAcceptableCanonicalAccountId,
 } from './accountContext';
@@ -6,8 +8,27 @@ import { ProjectLinkClient, type LinkClientDeps } from './projectLinkClient';
 import { reconcileLink, type AuthoritativeLinkRecord } from './linkReconciliation';
 import type { LinkRecord } from './projectLinks';
 
+vi.mock('./api', () => ({
+  api: { project: { createLink: vi.fn() }, projectLinks: { create: vi.fn() } },
+}));
+
 const ACCOUNT_A = '11111111-1111-4111-8111-111111111111';
 const ACCOUNT_B = '22222222-2222-4222-8222-222222222222';
+
+it('publishes a scoped local manifest before creating a Project Detail link', async () => {
+  const publishAndCreate = vi.spyOn(api.project, 'createLink').mockResolvedValue({ trackingId: 'track', linkUrl: 'https://wavi.stream/project-link/track' });
+  const directCreate = vi.spyOn(api.projectLinks, 'create');
+  try {
+    const opts = { projectId: 'local', cloudProjectId: 'cloud', excludedFileIds: ['private-take'], allowDownload: true };
+    const client = new ProjectLinkClient(makeLinkClientDeps());
+    expect(await client.create(opts)).toEqual({ kind: 'confirmed', trackingId: 'track', url: 'https://wavi.stream/project-link/track' });
+    expect(publishAndCreate).toHaveBeenCalledWith(opts);
+    expect(directCreate).not.toHaveBeenCalled();
+  } finally {
+    publishAndCreate.mockRestore();
+    directCreate.mockRestore();
+  }
+});
 
 function rec(o: Partial<LinkRecord> = {}): LinkRecord {
   return {
