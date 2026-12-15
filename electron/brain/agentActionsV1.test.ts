@@ -22,6 +22,7 @@ import { authorizeAction, OWNER_AUTHORIZATION } from './actionAuthorization';
 import { detectUnsupportedIntent } from './actionIntent';
 import { createProposalStore } from './proposalStore';
 import { planAgentAction, inferProposalFromRequest } from './actionPlanner';
+import { typedCommentAction } from '../reviewNotes';
 import { executeConfirmedProposal } from './actionExecution';
 import { ACTION_ALLOWLIST, describeOutcome } from './agentActions';
 import { coalesceActivity, summarizeActivity } from './activityView';
@@ -391,6 +392,12 @@ describe('§11 the action path works without a local model', () => {
 
   it('stays silent when it is not confident', () => {
     expect(inferProposalFromRequest('how loud is my master?')).toBeNull();
+  });
+
+  it('leaves a note navigation command containing "send" for typed Copilot chat', () => {
+    const text = "Take me to Maya's reverb send note";
+    expect(typedCommentAction(text, 'glass')).toMatchObject({ tool: 'navigate_to_comment' });
+    expect(inferProposalFromRequest(text)).toBeNull();
   });
 });
 

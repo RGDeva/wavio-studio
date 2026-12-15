@@ -25,6 +25,7 @@ import {
   type ProjectCandidate, type VersionCandidate, type ClarificationOption,
 } from './actionResolution';
 import { authorizeAction, type ProjectAuthorization } from './actionAuthorization';
+import { typedCommentAction } from '../reviewNotes';
 
 export interface PlanInput {
   /** What the user actually asked. */
@@ -203,6 +204,7 @@ export function planAgentAction(input: PlanInput): ActionPlan {
  * Returns null whenever it is not confident, which is most of the time.
  */
 export function inferProposalFromRequest(question: string): { tool: string; arguments: Record<string, unknown> } | null {
+  if (typedCommentAction(question, null)) return null;
   const q = String(question ?? '').toLowerCase();
   const wantsLink = /\b(share|send)\b/.test(q) || /\b(make|create|generate|get)\b[^.]{0,30}\b(link|share link|project link)\b/.test(q);
   if (!wantsLink) return null;
