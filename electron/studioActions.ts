@@ -1,8 +1,9 @@
 import { parseActionProposal, type ActionProposalV1 } from './brain/actionSchema';
 import { typedCommentAction, type NavigateToCommentResult, type PlayLatestMixResult } from './reviewNotes';
 import { typedSavedSkillAction, type SavedSkillResult } from './savedSkills';
+import type { AgentCommand, AgentCommandResult } from './agentCommands';
 
-export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult;
+export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult | AgentCommandResult;
 export type ExecuteStudioAction = (input: unknown) => Promise<StudioActionResult>;
 
 type ArgumentSchema =
@@ -28,12 +29,14 @@ function matchesArguments(schema: ArgumentSchema, value: unknown): boolean {
 
 interface ActionHandlers {
   navigateToComment: (input: unknown) => Promise<NavigateToCommentResult>;
+  playSection?: (projectId: string, position: string, versionId?: string) => Promise<PlayLatestMixResult>;
   playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
   runSavedSkill: (input: unknown) => SavedSkillResult;
+  agentCommand?: (tool: AgentCommand, args: Record<string, unknown>) => Promise<AgentCommandResult>;
 }
 
 type ActionDefinition = {
-  handler: keyof ActionHandlers;
+  handler: Exclude<keyof ActionHandlers, 'agentCommand' | 'playSection'>;
   argumentSchema: ArgumentSchema;
   permissions: string[];
   resultStatuses: Array<StudioActionResult['status']>;
@@ -47,7 +50,7 @@ const skillStatuses = ['preview', 'executed', 'not_found', 'denied', 'expired'] 
 const studioActions: Readonly<Record<string, ActionDefinition>> = {
   navigate_to_comment: {
     handler: 'navigateToComment',
-    argumentSchema: { oneOf: [object({ projectId, query: text(500) }), object({ projectId, commentId: text(128) })] },
+    argumentSchema: { oneOf: [object({ projectId, query: text(500) }), object({ projectId, commentId: text(128) }), object({ projectId, author: text(128) })] },
     permissions: ['read_project', 'read_review_notes', 'open_player'],
     resultStatuses: [...reviewStatuses],
   },
@@ -75,11 +78,38 @@ const studioActions: Readonly<Record<string, ActionDefinition>> = {
   },
 };
 
+const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
+  find_latest_version: object({ projectId }),
+  find_stem: object({ projectId, role: text(128) }),
+  create_private_link: { oneOf: [
+    object({ projectId, allowDownload: text(5), allowStream: text(5), allowComment: text(5), expiresAt: text(40) }, ['projectId']),
+    object({ projectId, approvalToken: text(128) }),
+  ] },
+  play_section: { oneOf: [
+    object({ projectId }), object({ projectId, commentId: text(128) }),
+    object({ projectId, position: text(32), versionId: text(128) }, ['projectId', 'position']),
+  ] },
+  diff_versions: object({ projectId }),
+  prepare_fl_studio_package: object({ projectId, approvalToken: text(128) }, ['projectId']),
+  link_listener_analytics: object({ projectId, linkId: text(128) }, ['projectId']),
+};
+
 export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>) {
   return {
     version: 1,
-    tools: Object.entries(studioActions).map(([tool, { argumentSchema, permissions, resultStatuses }]) =>
-      ({ tool, argumentSchema, permissions, resultStatuses })),
+    tools: [
+      ...Object.entries(studioActions).map(([tool, { argumentSchema, permissions, resultStatuses }]) =>
+        ({ tool, argumentSchema, permissions, resultStatuses })),
+      ...Object.entries(agentCommandSchemas).map(([tool, argumentSchema]) => {
+        const permissions = tool === 'prepare_fl_studio_package' ? ['write_package']
+          : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
+          : tool === 'link_listener_analytics' ? ['read_link_analytics'] : ['open_player'];
+        return { tool, argumentSchema, available: true,
+          permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions)],
+          resultStatuses: ['denied', 'not_found', 'unavailable', tool === 'play_section' ? 'opened_player' : 'verified', 'ambiguous',
+            ...(['prepare_fl_studio_package', 'create_private_link'].includes(tool) ? ['preview', 'expired'] : [])] };
+      }),
+    ],
     host: {
       dawSeek: { available: false, reason: 'DAW seek is unavailable until verified on a licensed host.' },
       player: 'wavi_project_link',
@@ -124,11 +154,26 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
     const proposal = parseActionProposal(input);
     if (!proposal.ok) return { status: 'denied', reason: 'Unsupported action.' };
     const { tool, arguments: args } = proposal.value;
+    if (hasOwn(agentCommandSchemas, tool)) {
+      const command = tool as AgentCommand;
+      if (!matchesArguments(agentCommandSchemas[command], args)) return { status: 'denied', reason: 'Invalid action arguments.' };
+      if (command === 'play_section') {
+        if (typeof args.commentId === 'string') {
+          return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, commentId: args.commentId } });
+        }
+        if (typeof args.position === 'string' && deps.playSection) {
+          return deps.playSection(args.projectId as string, args.position, args.versionId as string | undefined);
+        }
+        return { status: 'unavailable', reason: 'No section context. Open a review note first or specify a timestamp.' };
+      }
+      return deps.agentCommand ? deps.agentCommand(command, args) : { status: 'unavailable', reason: 'Studio command engine is unavailable.' };
+    }
     if (!hasOwn(studioActions, tool)) return { status: 'denied', reason: 'Unsupported action.' };
     const definition = studioActions[tool];
     if (!matchesArguments(definition.argumentSchema, args)) {
       return { status: 'denied', reason: 'Invalid action arguments.' };
     }
-    return deps[definition.handler](proposal.value);
+    const handler = deps[definition.handler];
+    return handler(proposal.value);
   };
 }

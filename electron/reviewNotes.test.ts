@@ -9,6 +9,41 @@ const note = { commentId: 'note-a', author: 'Maya Chen', text: 'Bring the vocal 
 const v1 = { versionId: 'published-v1', versionNumber: 1, playerUrl: '/project-link/v1-link', notes: [note] };
 const v2 = { versionId: 'published-v2', versionNumber: 2, playerUrl: '/project-link/v2-link', notes: [] };
 
+describe('latest author comment', () => {
+  const action = { version: 1, tool: 'navigate_to_comment', arguments: { projectId, author: 'maya chen' } };
+  const older = { ...note, commentId: 'older', createdAt: '2026-12-01T00:00:00Z' };
+  const newer = { ...note, commentId: 'newer', createdAt: '2026-12-02T00:00:00Z' };
+
+  it('uses the posting date rather than the version number or audio offset', async () => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [
+      { ...v2, notes: [older] }, { ...v1, notes: [newer] },
+    ] }));
+    expect(await service.execute(action)).toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+    expect(openExternal).toHaveBeenCalledWith('https://review.test/project-link/v1-link?t=12');
+  });
+
+  it('does not guess if the service does not expose posting chronology', async () => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [note, newer] },
+    ] }));
+    expect(await service.execute(action)).toMatchObject({ status: 'unavailable' });
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('accepts an unambiguous first name and asks for a full name when needed', async () => {
+    const firstName = { ...action, arguments: { projectId, author: 'Maya' } };
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [older, newer] },
+    ] }));
+    expect(await service.execute(firstName)).toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+    const ambiguous = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [older, { ...newer, author: 'Maya Smith' }] },
+    ] }));
+    expect(await ambiguous.service.execute(firstName)).toMatchObject({ status: 'ambiguous' });
+    expect(ambiguous.openExternal).not.toHaveBeenCalled();
+  });
+});
+
 function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ versions: [v2, v1] }))) {
   const openExternal = vi.fn(async (_url: string) => {});
   let generation = 0;
@@ -53,6 +88,21 @@ describe('play_latest_mix', () => {
     expect(fetcher).not.toHaveBeenCalled();
     expect(await service.playLatestMix(action)).toMatchObject({ status: 'unavailable' });
     expect(openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe('play_section', () => {
+  it('opens the authorized player at a note or an explicit position; does not guess a position', async () => {
+    const { service, openExternal } = setup();
+    const execute = createStudioActionExecutor({
+      navigateToComment: service.execute, playSection: service.playSection, playLatestMix: service.playLatestMix, runSavedSkill: vi.fn(),
+    });
+    const send = (args = {}) => execute({ version: 1, tool: 'play_section', arguments: { projectId, ...args } });
+    expect(await send()).toMatchObject({ status: 'unavailable' });
+    expect(await send({ position: '2:90' })).toMatchObject({ status: 'denied' });
+    expect(await send({ commentId: note.commentId })).toMatchObject({ status: 'opened_player', note: { commentId: note.commentId } });
+    expect(await send({ position: '1:02', versionId: v1.versionId })).toMatchObject({ status: 'opened_player' });
+    expect(openExternal.mock.calls.map(([url]) => new URL(url).searchParams.get('t'))).toEqual([String(note.timestampSeconds), '62']);
   });
 });
 

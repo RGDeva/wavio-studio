@@ -34,7 +34,8 @@ version's player link exists. DAW seek must not be proposed.
       "tool": "navigate_to_comment",
       "argumentSchema": {"oneOf":[
         {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"query":{"type":"string","maxLength":500,"pattern":"\\S"}},"required":["projectId","query"],"additionalProperties":false},
-        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false}
+        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false},
+        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","author"],"additionalProperties":false}
       ]},
       "permissions": ["read_project","read_review_notes","open_player"],
       "resultStatuses": ["opened_player","ambiguous","not_found","denied","unavailable"]
@@ -60,6 +61,55 @@ version's player link exists. DAW seek must not be proposed.
       "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"previewId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
       "permissions": ["read_project"],
       "resultStatuses": ["preview","executed","not_found","denied","expired","ambiguous"]
+    },
+    {
+      "tool": "find_latest_version",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project"],
+      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
+    },
+    {
+      "tool": "find_stem",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"role":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","role"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project"],
+      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
+    },
+    {
+      "tool": "create_private_link",
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"allowDownload":{"type":"string","maxLength":5,"pattern":"\\S"},"allowStream":{"type":"string","maxLength":5,"pattern":"\\S"},"allowComment":{"type":"string","maxLength":5,"pattern":"\\S"},"expiresAt":{"type":"string","maxLength":40,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","approvalToken"],"additionalProperties":false}]},
+      "available": true,
+      "permissions": ["read_project","publish_scoped_version","create_project_link"],
+      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous","preview","expired"]
+    },
+    {
+      "tool": "play_section",
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"position":{"type":"string","maxLength":32,"pattern":"\\S"},"versionId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","position"],"additionalProperties":false}]},
+      "available": true,
+      "permissions": ["read_project","open_player"],
+      "resultStatuses": ["denied","not_found","unavailable","opened_player","ambiguous"]
+    },
+    {
+      "tool": "diff_versions",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project"],
+      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
+    },
+    {
+      "tool": "prepare_fl_studio_package",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","write_package"],
+      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous","preview","expired"]
+    },
+    {
+      "tool": "link_listener_analytics",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"linkId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_link_analytics"],
+      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
     }
   ],
   "host": {
@@ -85,7 +135,10 @@ version's player link exists. DAW seek must not be proposed.
 ```
 
 Pass exactly one of `query` (a note navigation utterance) or `commentId`
-alongside the explicit local Studio `projectId`. Do not send a version, offset
+or `author` alongside the explicit local Studio `projectId`. Studio prefers
+an exact author display name and otherwise accepts an unambiguous prefix; it orders multiple notes by the source's
+`createdAt` timestamp, never by audio offset or version number; missing
+chronology or tied latest matches cannot execute. Do not send a version, offset
 or URL: Studio resolves those against the authenticated notes. Ambiguous
 matches do not execute. Valid JSON action requests get HTTP 200 and a result:
 
@@ -111,6 +164,23 @@ failed bridge auth. Studio opens only a Project Link on its configured
 `WEB_BASE`, adding `?t=<timestampSeconds>`. `opened_player` means the OS
 accepted the open request, not that browser playback or seeking was verified.
 FL seek is not implemented; `seek_verified` is reserved and never emitted.
+
+## Agent commands
+
+These v1 tools advertise `available` and, when false, `unavailableReason`. Every command
+requires an explicit local `projectId`. `verified` responses contain a
+`receipt` with `tool`, `projectId`, a user-visible `summary`, and `evidence`
+from the observed state. An error or preview is not a receipt.
+
+| Tool | Other arguments | Behavior |
+| --- | --- | --- |
+| `find_latest_version` | — | Reads the latest confirmed project revision from Studio's local library. |
+| `find_stem` | `role` | Matches whole words in indexed stem filenames; multiple matches require clarification. |
+| `diff_versions` | — | Compares the two latest confirmed local revisions' recorded sizes and checksums, not tracks or plugins. |
+| `prepare_fl_studio_package` | optional `approvalToken` | Previews local package creation without writing. Present the preview to the user; only after explicit approval replay with the token (same project and session, single-use, two-minute expiry). Verifies the derived folder and copied assets; does not create a converted FL Studio project or share files. |
+| `create_private_link` | Preview: optional `allowDownload`, `allowStream`, `allowComment` (strings `"true"`/`"false"`), `expiresAt` (future timestamp). Confirm: only `approvalToken`. | Previews a scoped version with the dedicated mix and synced stems, honoring saved share exclusions. Explicit approval binds the files and permissions to the session for two minutes and is single-use. Private review requires streaming and comments; disabling either is explicitly rejected. Downloads default off and there is no default expiry. Studio lists the new link and reads its version files before reporting success. No invitations are sent. |
+| `play_section` | `commentId`, or `position` (`minutes:seconds`) with optional `versionId` | Opens the authorized version player at the comment or requested position, using the latest published version when only a timestamp is given. Without context, returns `unavailable`. `opened_player` does not verify playback or DAW seek. |
+| `link_listener_analytics` | optional `linkId` (tracking ID) | Reads recorded views, play starts, and downloads from the owner's Link Insights for one Project Link; multiple active links require clarification if no ID is given. Listener identities are unavailable. Partial or missing data does not produce a receipt. |
 
 ## Assumed web endpoint
 

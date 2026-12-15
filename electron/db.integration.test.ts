@@ -80,6 +80,24 @@ it('keeps the private take excluded after reopening the database, only for its p
   }
 });
 
+it('selects the last two confirmed project revisions before capping mixed history', () => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const project = 'song';
+    const date = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: project, project_name: project, file_path: '/song.rpp', daw_type: 'reaper', file_size: 1, created_at: date, modified_at: date });
+    const insert = db.prepare('INSERT INTO versions (id, project_id, file_path, file_size, checksum, label, created_at, version_type, confirmed) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)');
+    for (const [id, type, confirmed] of [['oldest', 'project', 1], ['previous', 'project', 1], ['latest', 'project', 1], ['unconfirmed', 'project', 0]] as const) {
+      insert.run(id, project, '/song.rpp', id, id, date, type, confirmed);
+    }
+    for (let index = 0; index < 51; index++) {
+      insert.run(`bounce-${index}`, project, '/Mix.wav', String(index), 'bounce', date, 'bounce', 1);
+    }
+    expect(getVersionsByProject(project)).toHaveLength(50);
+    expect(getVersionsByProject(project, 'confirmed-project')).toMatchObject([{ id: 'latest' }, { id: 'previous' }]);
+  } finally { db.close(); }
+});
+
 // If the arm64 binary isn't present, skip gracefully rather than fail CI.
 // Resolved automatically from the repo's node_modules via ./test-helpers/native-sqlite.
 const maybeDescribe = nativeSqliteAvailable ? describe : describe.skip;
