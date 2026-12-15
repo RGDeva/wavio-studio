@@ -5,6 +5,7 @@ export interface ReviewNote {
   author: string;
   text: string;
   timestampSeconds: number;
+  createdAt?: string;
 }
 
 export interface ReviewVersion {
@@ -53,7 +54,8 @@ function parseVersions(payload: unknown): SourceVersion[] | null {
           !isText(note.author) || !isText(note.text) || typeof note.timestampSeconds !== 'number' ||
           !Number.isFinite(note.timestampSeconds) || note.timestampSeconds < 0) return null;
       commentIds.add(note.commentId);
-      notes.push({ commentId: note.commentId, author: note.author, text: note.text, timestampSeconds: note.timestampSeconds });
+      notes.push({ commentId: note.commentId, author: note.author, text: note.text, timestampSeconds: note.timestampSeconds,
+        ...(isText(note.createdAt) && Number.isFinite(Date.parse(note.createdAt)) ? { createdAt: note.createdAt } : {}) });
     }
     versionIds.add(version.versionId);
     versions.push({ versionId: version.versionId, versionNumber: version.versionNumber, playerUrl: version.playerUrl, notes });
@@ -194,23 +196,40 @@ export function createReviewNotesService(deps: {
       if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
         return { status: 'denied', reason: 'Unsupported action.' };
       }
-      const { projectId, query, commentId, ...extra } = proposal.value.arguments;
+      const { projectId, query, commentId, author, ...extra } = proposal.value.arguments;
       if (!isText(projectId) || projectId.length > 128) {
         return { status: 'denied', reason: 'Select the Studio project first.' };
       }
-      const byId = query === undefined && isText(commentId) && commentId.length <= 128;
-      const selector = commentId === undefined && isText(query) && query.length <= 500
+      const byId = author === undefined && query === undefined && isText(commentId) && commentId.length <= 128;
+      const byAuthor = query === undefined && commentId === undefined && isText(author) && author.length <= 128;
+      const selector = author === undefined && commentId === undefined && isText(query) && query.length <= 500
         ? parseNoteSelector(query) : null;
-      if (Object.keys(extra).length || (!byId && !selector)) {
-        return { status: 'denied', reason: 'Provide one note command or comment ID.' };
+      if (Object.keys(extra).length || (!byId && !byAuthor && !selector)) {
+        return { status: 'denied', reason: 'Provide one note command, comment ID, or author.' };
       }
       const { result, current } = await list(projectId);
       if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
       if (result.status !== 'ok') return { status: result.status };
-      const matches = result.versions.flatMap(version =>
-        version.notes.filter(note => byId ? note.commentId === commentId : matchesNote(note, selector!))
-          .map(note => ({ note, version })));
+      const candidates = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
+      const normalizedName = (name: string) => name.trim().toLowerCase();
+      let matches = candidates.filter(({ note }) => byId ? note.commentId === commentId
+        : byAuthor ? normalizedName(note.author) === normalizedName(author) : matchesNote(note, selector!));
+      if (byAuthor && matches.length === 0) {
+        const name = normalizedName(author);
+        matches = candidates.filter(({ note }) => normalizedName(note.author).startsWith(`${name} `));
+        if (new Set(matches.map(({ note }) => normalizedName(note.author))).size > 1) {
+          return { status: 'ambiguous', reason: 'More than one author matches. Provide the full display name.' };
+        }
+      }
       if (matches.length === 0) return { status: 'not_found' };
+      if (byAuthor && matches.length > 1) {
+        const dates = matches.map(({ note }) => Date.parse(note.createdAt ?? ''));
+        if (!dates.every(Number.isFinite)) {
+          return { status: 'unavailable', reason: 'Review notes do not include enough posting timestamps to identify the latest one.' };
+        }
+        const latest = Math.max(...dates);
+        matches = matches.filter((_entry, index) => dates[index] === latest);
+      }
       if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };

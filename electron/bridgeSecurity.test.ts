@@ -308,15 +308,23 @@ describe('GET /v1/capabilities', () => {
       navigateToComment: vi.fn(async () => ({ status: 'not_found' as const })),
       playLatestMix: vi.fn(async () => ({ status: 'not_found' as const })),
       runSavedSkill: vi.fn(() => ({ status: 'not_found' as const, reason: 'Not found' })),
+      agentCommand: vi.fn(async () => ({ status: 'not_found' as const, reason: 'Not found' })),
     };
     const execute = createStudioActionExecutor(handlers);
     const projectId = project.id;
     const inputs = { projectId };
     const cases = {
-      navigate_to_comment: [{ projectId, query: "Take me to Maya's note" }, { projectId, commentId: 'note-1' }],
+      navigate_to_comment: [{ projectId, query: "Take me to Maya's note" }, { projectId, commentId: 'note-1' }, { projectId, author: 'Maya' }],
       play_latest_mix: [{ projectId }],
       run_saved_skill: [{ inputs, skillId: 'skill-1' }, { inputs, skillName: 'Export preset' }, { inputs, previewId: 'preview-1' }],
       show_export_checklist: [{ projectId }, { projectId, previewId: 'preview-1' }],
+      find_latest_version: [{ projectId }],
+      find_stem: [{ projectId, role: 'bass' }],
+      create_private_link: [{ projectId }],
+      play_section: [{ projectId }],
+      diff_versions: [{ projectId }],
+      prepare_fl_studio_package: [{ projectId }, { projectId, approvalToken: 'approval-1' }],
+      link_listener_analytics: [{ projectId }],
     };
     const { tools } = studioCapabilities([project]);
     expect(tools.map(tool => tool.tool)).toEqual(Object.keys(cases));
@@ -331,9 +339,10 @@ describe('GET /v1/capabilities', () => {
     } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'play_latest_mix', arguments: { projectId: ' ' } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'not_a_tool', arguments: { projectId } })).toMatchObject({ status: 'denied' });
-    expect(handlers.navigateToComment).toHaveBeenCalledTimes(2);
+    expect(handlers.navigateToComment).toHaveBeenCalledTimes(3);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(8);
   });
 });
 

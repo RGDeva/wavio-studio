@@ -24,6 +24,7 @@ import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
+import { createAgentCommandExecutor } from './agentCommands';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
@@ -1939,6 +1940,28 @@ const executeStudioAction = createStudioActionExecutor({
   navigateToComment: reviewNotes.execute,
   playLatestMix: reviewNotes.playLatestMix,
   runSavedSkill: savedSkills.execute,
+  agentCommand: createAgentCommandExecutor({
+    session: () => {
+      const token = getDecryptedToken();
+      return token ? `${plCoordinator.generation()}:${token}` : null;
+    },
+    project: id => {
+      const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
+      return row ? { name: row.project_name, source: row.file_path } : null;
+    },
+    versions: id => getVersionsByProject(id) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
+    files: id => getFilesByProject(id) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['files']>,
+    package: async id => {
+      try {
+        const result = await buildPortableHandoff({ projectId: id, targetDawType: 'fl-studio' }, true);
+        if (!result.ok || !result.root || !result.assets?.length) return null;
+        if (!result.files.every(file => fs.statSync(path.join(result.root, file)).isFile())) return null;
+        return { root: result.root, assets: result.assets.length };
+      } catch {
+        return null;
+      }
+    },
+  }),
 });
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
@@ -3231,13 +3254,15 @@ ipcMain.handle('daw:planHandoff', (_e, opts: {
  *     from the plan. A manifest describing bytes that never landed is the
  *     failure this exists to prevent.
  */
-ipcMain.handle('daw:buildPortableHandoff', async (_e, opts: {
+ipcMain.handle('daw:buildPortableHandoff', (_e, opts: Parameters<typeof buildPortableHandoff>[0]) => buildPortableHandoff(opts));
+
+async function buildPortableHandoff(opts: {
   projectId?: string;
   /** DAW the recipient intends to use. Null means "any". */
   targetDawType?: string | null;
   /** Where to build. Defaults to a sibling folder beside the project. */
   handoffRoot?: string | null;
-}) => {
+}, freshDestination = false) {
   const projectId = String(opts?.projectId ?? '');
   const project = getProjectById(projectId) as any;
   if (!project) return { ok: false, error: 'That project is not in your library.' };
@@ -3255,11 +3280,12 @@ ipcMain.handle('daw:buildPortableHandoff', async (_e, opts: {
     path.dirname(sourceProjectDir),
     `${safeName} — portable${targetDawId ? ` for ${targetDawId}` : ''}`,
   );
-  const handoffRoot = opts?.handoffRoot ? path.resolve(opts.handoffRoot) : defaultRoot;
+  let handoffRoot = opts?.handoffRoot ? path.resolve(opts.handoffRoot) : defaultRoot;
 
   // The destination must be somewhere Wavi may write at all.
   const rootCheck = validateSafePath(path.dirname(handoffRoot));
   if (!rootCheck.ok) return { ok: false, error: 'That handoff folder is outside the folders Wavi can write to.' };
+  if (freshDestination) handoffRoot = reserveRestoreDirectory(path.dirname(handoffRoot), path.basename(handoffRoot));
 
   const rows = getFilesByProject(projectId) as any[];
   const assets = rows
@@ -3350,7 +3376,7 @@ ipcMain.handle('daw:buildPortableHandoff', async (_e, opts: {
     checksumMismatches: mismatches,
     rejected: plan.rejected,
   };
-});
+}
 
 // ── Project Brain ────────────────────────────────────────────────────────────
 // Deterministic local state is the source of truth. The service composes pure

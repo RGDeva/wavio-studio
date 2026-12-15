@@ -9,6 +9,41 @@ const note = { commentId: 'note-a', author: 'Maya Chen', text: 'Bring the vocal 
 const v1 = { versionId: 'published-v1', versionNumber: 1, playerUrl: '/project-link/v1-link', notes: [note] };
 const v2 = { versionId: 'published-v2', versionNumber: 2, playerUrl: '/project-link/v2-link', notes: [] };
 
+describe('latest author comment', () => {
+  const action = { version: 1, tool: 'navigate_to_comment', arguments: { projectId, author: 'maya chen' } };
+  const older = { ...note, commentId: 'older', createdAt: '2026-12-01T00:00:00Z' };
+  const newer = { ...note, commentId: 'newer', createdAt: '2026-12-02T00:00:00Z' };
+
+  it('uses the posting date rather than the version number or audio offset', async () => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [
+      { ...v2, notes: [older] }, { ...v1, notes: [newer] },
+    ] }));
+    expect(await service.execute(action)).toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+    expect(openExternal).toHaveBeenCalledWith('https://review.test/project-link/v1-link?t=12');
+  });
+
+  it('does not guess if the service does not expose posting chronology', async () => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [note, newer] },
+    ] }));
+    expect(await service.execute(action)).toMatchObject({ status: 'unavailable' });
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('accepts an unambiguous first name and asks for a full name when needed', async () => {
+    const firstName = { ...action, arguments: { projectId, author: 'Maya' } };
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [older, newer] },
+    ] }));
+    expect(await service.execute(firstName)).toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+    const ambiguous = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [older, { ...newer, author: 'Maya Smith' }] },
+    ] }));
+    expect(await ambiguous.service.execute(firstName)).toMatchObject({ status: 'ambiguous' });
+    expect(ambiguous.openExternal).not.toHaveBeenCalled();
+  });
+});
+
 function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ versions: [v2, v1] }))) {
   const openExternal = vi.fn(async (_url: string) => {});
   let generation = 0;

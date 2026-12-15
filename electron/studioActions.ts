@@ -1,8 +1,9 @@
 import { parseActionProposal, type ActionProposalV1 } from './brain/actionSchema';
 import { typedCommentAction, type NavigateToCommentResult, type PlayLatestMixResult } from './reviewNotes';
 import { typedSavedSkillAction, type SavedSkillResult } from './savedSkills';
+import { unavailableCommands, type AgentCommand, type AgentCommandResult } from './agentCommands';
 
-export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult;
+export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult | AgentCommandResult;
 export type ExecuteStudioAction = (input: unknown) => Promise<StudioActionResult>;
 
 type ArgumentSchema =
@@ -30,10 +31,11 @@ interface ActionHandlers {
   navigateToComment: (input: unknown) => Promise<NavigateToCommentResult>;
   playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
   runSavedSkill: (input: unknown) => SavedSkillResult;
+  agentCommand?: (tool: AgentCommand, args: Record<string, unknown>) => Promise<AgentCommandResult>;
 }
 
 type ActionDefinition = {
-  handler: keyof ActionHandlers;
+  handler: Exclude<keyof ActionHandlers, 'agentCommand'>;
   argumentSchema: ArgumentSchema;
   permissions: string[];
   resultStatuses: Array<StudioActionResult['status']>;
@@ -47,7 +49,7 @@ const skillStatuses = ['preview', 'executed', 'not_found', 'denied', 'expired'] 
 const studioActions: Readonly<Record<string, ActionDefinition>> = {
   navigate_to_comment: {
     handler: 'navigateToComment',
-    argumentSchema: { oneOf: [object({ projectId, query: text(500) }), object({ projectId, commentId: text(128) })] },
+    argumentSchema: { oneOf: [object({ projectId, query: text(500) }), object({ projectId, commentId: text(128) }), object({ projectId, author: text(128) })] },
     permissions: ['read_project', 'read_review_notes', 'open_player'],
     resultStatuses: [...reviewStatuses],
   },
@@ -75,11 +77,31 @@ const studioActions: Readonly<Record<string, ActionDefinition>> = {
   },
 };
 
+const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
+  find_latest_version: object({ projectId }),
+  find_stem: object({ projectId, role: text(128) }),
+  create_private_link: object({ projectId }),
+  play_section: object({ projectId, commentId: text(128), position: text(32) }, ['projectId']),
+  diff_versions: object({ projectId }),
+  prepare_fl_studio_package: object({ projectId, approvalToken: text(128) }, ['projectId']),
+  link_listener_analytics: object({ projectId, linkId: text(128) }, ['projectId']),
+};
+
 export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>) {
   return {
     version: 1,
-    tools: Object.entries(studioActions).map(([tool, { argumentSchema, permissions, resultStatuses }]) =>
-      ({ tool, argumentSchema, permissions, resultStatuses })),
+    tools: [
+      ...Object.entries(studioActions).map(([tool, { argumentSchema, permissions, resultStatuses }]) =>
+        ({ tool, argumentSchema, permissions, resultStatuses })),
+      ...Object.entries(agentCommandSchemas).map(([tool, argumentSchema]) => {
+        const unavailableReason = unavailableCommands[tool as AgentCommand];
+        const packaging = tool === 'prepare_fl_studio_package';
+        return { tool, argumentSchema, available: !unavailableReason, unavailableReason,
+          permissions: packaging ? ['read_project', 'write_package'] : ['read_project'],
+          resultStatuses: ['denied', 'not_found', 'unavailable', ...(unavailableReason ? [] : ['verified', 'ambiguous']),
+            ...(packaging ? ['preview', 'expired'] : [])] };
+      }),
+    ],
     host: {
       dawSeek: { available: false, reason: 'DAW seek is unavailable until verified on a licensed host.' },
       player: 'wavi_project_link',
@@ -124,11 +146,17 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
     const proposal = parseActionProposal(input);
     if (!proposal.ok) return { status: 'denied', reason: 'Unsupported action.' };
     const { tool, arguments: args } = proposal.value;
+    if (hasOwn(agentCommandSchemas, tool)) {
+      const command = tool as AgentCommand;
+      if (!matchesArguments(agentCommandSchemas[command], args)) return { status: 'denied', reason: 'Invalid action arguments.' };
+      return deps.agentCommand ? deps.agentCommand(command, args) : { status: 'unavailable', reason: 'Studio command engine is unavailable.' };
+    }
     if (!hasOwn(studioActions, tool)) return { status: 'denied', reason: 'Unsupported action.' };
     const definition = studioActions[tool];
     if (!matchesArguments(definition.argumentSchema, args)) {
       return { status: 'denied', reason: 'Invalid action arguments.' };
     }
-    return deps[definition.handler](proposal.value);
+    const handler = deps[definition.handler];
+    return handler(proposal.value);
   };
 }
