@@ -10,6 +10,67 @@ If the overlay has no project selected, Studio only fills in the project when
 the local library has exactly one; otherwise it asks the user to choose rather
 than guessing from recency. Agent still sends an explicit project ID.
 
+## Discover action capabilities
+
+`GET http://127.0.0.1:47821/v1/capabilities` uses the same `X-Wavi-Token`,
+Host, and Origin checks as `POST /v1/actions`. Success is HTTP 200 with the
+JSON below. `argumentSchema` describes only the action's `arguments` object.
+`permissions` describes what the tool needs; it is not a grant. Studio still
+checks the signed-in account, explicit project, and any required version
+link or preview at execution time. `resultStatuses` lists statuses from a
+valid tool call, not HTTP errors or future reserved statuses.
+
+The bridge has no explicit project selection, so `selectedProjectId` is
+`null`. Pick a project explicitly from `projects` (local IDs and names only).
+The array is empty when signed out or when no projects are indexed. This
+metadata does not authorize projects or indicate that an individual
+version's player link exists. DAW seek must not be proposed.
+
+```json
+{
+  "version": 1,
+  "tools": [
+    {
+      "tool": "navigate_to_comment",
+      "argumentSchema": {"oneOf":[
+        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"query":{"type":"string","maxLength":500,"pattern":"\\S"}},"required":["projectId","query"],"additionalProperties":false},
+        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false}
+      ]},
+      "permissions": ["read_project","read_review_notes","open_player"],
+      "resultStatuses": ["opened_player","ambiguous","not_found","denied","unavailable"]
+    },
+    {
+      "tool": "play_latest_mix",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "permissions": ["read_project","open_player"],
+      "resultStatuses": ["opened_player","ambiguous","not_found","denied","unavailable"]
+    },
+    {
+      "tool": "run_saved_skill",
+      "argumentSchema": {"oneOf":[
+        {"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"skillId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["inputs","skillId"],"additionalProperties":false},
+        {"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"skillName":{"type":"string","maxLength":80,"pattern":"\\S"}},"required":["inputs","skillName"],"additionalProperties":false},
+        {"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"previewId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["inputs","previewId"],"additionalProperties":false}
+      ]},
+      "permissions": ["read_project"],
+      "resultStatuses": ["preview","executed","not_found","denied","expired"]
+    },
+    {
+      "tool": "show_export_checklist",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"previewId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "permissions": ["read_project"],
+      "resultStatuses": ["preview","executed","not_found","denied","expired","ambiguous"]
+    }
+  ],
+  "host": {
+    "dawSeek": {"available":false,"reason":"DAW seek is unavailable until verified on a licensed host."},
+    "player": "wavi_project_link",
+    "selectedProjectId": null,
+    "projects": [{"id":"glass-harbor","name":"Glass Harbor"}]
+  }
+}
+```
+
 ## Navigate to a review note
 
 ```json

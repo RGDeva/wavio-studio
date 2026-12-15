@@ -37,7 +37,7 @@ import { analyzeAudio } from './audioAnalyzer';
 import { getToolByName } from './agentLoop';
 import type { ProjectContext } from './copilotTypes';
 import { API_BASE } from './config';
-import type { ExecuteStudioAction } from './studioActions';
+import { studioCapabilities, type ExecuteStudioAction } from './studioActions';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -214,7 +214,9 @@ function findLatestBounce(activeProject: any | null): any | null {
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 
-async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction) {
+type ActionProjects = () => Parameters<typeof studioCapabilities>[0];
+
+async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects) {
   const start = Date.now();
   console.log(`[bridge] → ${req.method} ${req.url}`);
   const origEnd = res.end.bind(res);
@@ -239,6 +241,11 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   // unauthenticated endpoint is still an endpoint a rebound web page can
   // reach, and it confirms Wavi is running on this machine.
   if (!guard(req, res, route)) return;
+
+  if (req.method === 'GET' && route === '/v1/capabilities') {
+    send(res, 200, studioCapabilities(actionProjects()));
+    return;
+  }
 
   if (req.method === 'POST' && route === '/v1/actions') {
     const body = await parseBody(req, 8_192).catch(() => null);
@@ -808,7 +815,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export function startBridgeServer(executeStudioAction: ExecuteStudioAction): void {
+export function startBridgeServer(executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects): void {
   _bridgeToken = ensureToken();
 
   _server = http.createServer(async (req, res) => {
@@ -821,7 +828,7 @@ export function startBridgeServer(executeStudioAction: ExecuteStudioAction): voi
     }, 20000);
 
     try {
-      await handleRequest(req, res, executeStudioAction);
+      await handleRequest(req, res, executeStudioAction, actionProjects);
     } catch (err) {
       console.error('[bridge] Unhandled error:', err);
       try { send(res, 500, { error: 'Internal server error' }); } catch {}

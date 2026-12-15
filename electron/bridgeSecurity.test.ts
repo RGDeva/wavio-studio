@@ -13,7 +13,7 @@
  * the bridge source. The second matters more — behaviour tests prove the doors
  * you thought of are locked, and reading the source proves there is no door.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import {
@@ -21,6 +21,7 @@ import {
   routeRequiresAuth, BRIDGE_ROUTES, WITHDRAWN_ROUTES,
   assertOpenableFile, isExecutableExtension, assertRevealableFile,
 } from './bridgeGuard';
+import { createStudioActionExecutor, studioCapabilities } from './studioActions';
 
 const SOURCE = readFileSync(join(__dirname, 'bridgeServer.ts'), 'utf8');
 const TOKEN = '7f3c1a2e-9b4d-4c6a-8e5f-1d2c3b4a5e6f';
@@ -272,6 +273,67 @@ describe('legitimate integrations are preserved', () => {
     expect(routeRequiresAuth('/v1/actions')).toBe(true);
     expect(CODE.indexOf('if (!guard(req, res, route)) return;')).toBeLessThan(CODE.indexOf("route === '/v1/actions'"));
     expect(CODE).toContain('await executeStudioAction(body)');
+  });
+});
+
+describe('GET /v1/capabilities', () => {
+  const route = '/v1/capabilities';
+  const project = { id: 'glass-harbor', name: 'Glass Harbor' };
+
+  it('checks token, Host, and browser Origin before reading capabilities', () => {
+    const requiresAuth = routeRequiresAuth(route);
+    expect(requiresAuth).toBe(true);
+    expect(CODE.indexOf('if (!guard(req, res, route)) return;')).toBeLessThan(CODE.indexOf("route === '/v1/capabilities'"));
+    expect(CODE).toContain("req.method === 'GET' && route === '/v1/capabilities'");
+    const guard = (headers: Record<string, string>) =>
+      guardRequest({ headers, port: PORT, expectedToken: TOKEN, requiresAuth });
+    const host = '127.0.0.1:47821';
+    const auth = { 'x-wavi-token': TOKEN };
+    expect(guard({ host })).toMatchObject({ ok: false, status: 401 });
+    expect(guard({ host, ...auth, origin: 'https://example.test' })).toMatchObject({ ok: false, status: 403 });
+    expect(guard({ host: 'example.test', ...auth })).toMatchObject({ ok: false, status: 403 });
+    expect(guard({ host, ...auth })).toMatchObject({ ok: true });
+  });
+
+  it('matches the documented response snapshot and omits private project fields', () => {
+    const docs = readFileSync(join(__dirname, '../docs/ACTIONS_CONTRACT.md'), 'utf8');
+    const example = docs.split('## Discover action capabilities')[1].split('```json\n')[1].split('\n```')[0];
+    const row = { ...project, filePath: '/private/session' };
+    expect(studioCapabilities([row])).toEqual(JSON.parse(example));
+    expect(studioCapabilities([]).host.projects).toEqual([]);
+  });
+
+  it('validates and dispatches every advertised tool and argument variant', async () => {
+    const handlers = {
+      navigateToComment: vi.fn(async () => ({ status: 'not_found' as const })),
+      playLatestMix: vi.fn(async () => ({ status: 'not_found' as const })),
+      runSavedSkill: vi.fn(() => ({ status: 'not_found' as const, reason: 'Not found' })),
+    };
+    const execute = createStudioActionExecutor(handlers);
+    const projectId = project.id;
+    const inputs = { projectId };
+    const cases = {
+      navigate_to_comment: [{ projectId, query: "Take me to Maya's note" }, { projectId, commentId: 'note-1' }],
+      play_latest_mix: [{ projectId }],
+      run_saved_skill: [{ inputs, skillId: 'skill-1' }, { inputs, skillName: 'Export preset' }, { inputs, previewId: 'preview-1' }],
+      show_export_checklist: [{ projectId }, { projectId, previewId: 'preview-1' }],
+    };
+    const { tools } = studioCapabilities([project]);
+    expect(tools.map(tool => tool.tool)).toEqual(Object.keys(cases));
+    for (const [tool, variants] of Object.entries(cases)) {
+      for (const args of variants) {
+        expect(await execute({ version: 1, tool, arguments: args })).toMatchObject({ status: 'not_found' });
+        expect(await execute({ version: 1, tool, arguments: { ...args, extra: true } })).toMatchObject({ status: 'denied' });
+      }
+    }
+    expect(await execute({ version: 1, tool: 'navigate_to_comment', arguments: {
+      projectId, query: 'Open Maya’s note', commentId: 'note-1',
+    } })).toMatchObject({ status: 'denied' });
+    expect(await execute({ version: 1, tool: 'play_latest_mix', arguments: { projectId: ' ' } })).toMatchObject({ status: 'denied' });
+    expect(await execute({ version: 1, tool: 'not_a_tool', arguments: { projectId } })).toMatchObject({ status: 'denied' });
+    expect(handlers.navigateToComment).toHaveBeenCalledTimes(2);
+    expect(handlers.playLatestMix).toHaveBeenCalledOnce();
+    expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
   });
 });
 

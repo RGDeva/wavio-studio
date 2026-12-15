@@ -903,7 +903,10 @@ app.whenReady().then(async () => {
     return (await answerBrainQuestion({ question, projectId })).text;
   }, executeStudioAction);
   registerAbletonHandlers();
-  startBridgeServer(executeStudioAction);
+  startBridgeServer(executeStudioAction, () => getDecryptedToken()
+    ? (getProjects() as Array<{ id: string; project_name: string }>)
+      .map(project => ({ id: project.id, name: project.project_name }))
+    : []);
 
   // Steps 6-7: Create window after DB + services are ready — eliminates IPC race
   // where renderer fires projects:getAll before initDatabase() completed.

@@ -5,6 +5,90 @@ import { typedSavedSkillAction, type SavedSkillResult } from './savedSkills';
 export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult;
 export type ExecuteStudioAction = (input: unknown) => Promise<StudioActionResult>;
 
+type ArgumentSchema =
+  | { type: 'string'; maxLength: number; pattern: string }
+  | { type: 'object'; properties: Record<string, ArgumentSchema>; required: string[]; additionalProperties: false }
+  | { oneOf: ArgumentSchema[] };
+
+const text = (maxLength: number): ArgumentSchema => ({ type: 'string', maxLength, pattern: '\\S' });
+const object = (properties: Record<string, ArgumentSchema>, required = Object.keys(properties)): ArgumentSchema =>
+  ({ type: 'object', properties, required, additionalProperties: false });
+const hasOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
+
+function matchesArguments(schema: ArgumentSchema, value: unknown): boolean {
+  if ('oneOf' in schema) return schema.oneOf.filter(option => matchesArguments(option, value)).length === 1;
+  if (schema.type === 'string') {
+    return typeof value === 'string' && value.length <= schema.maxLength && new RegExp(schema.pattern).test(value);
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const fields = value as Record<string, unknown>;
+  return schema.required.every(key => hasOwn(fields, key)) && Object.keys(fields).every(key =>
+    hasOwn(schema.properties, key) && matchesArguments(schema.properties[key], fields[key]));
+}
+
+interface ActionHandlers {
+  navigateToComment: (input: unknown) => Promise<NavigateToCommentResult>;
+  playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
+  runSavedSkill: (input: unknown) => SavedSkillResult;
+}
+
+type ActionDefinition = {
+  handler: keyof ActionHandlers;
+  argumentSchema: ArgumentSchema;
+  permissions: string[];
+  resultStatuses: Array<StudioActionResult['status']>;
+};
+
+const projectId = text(128);
+const inputs = object({ projectId });
+const reviewStatuses = ['opened_player', 'ambiguous', 'not_found', 'denied', 'unavailable'] as const;
+const skillStatuses = ['preview', 'executed', 'not_found', 'denied', 'expired'] as const;
+
+const studioActions: Readonly<Record<string, ActionDefinition>> = {
+  navigate_to_comment: {
+    handler: 'navigateToComment',
+    argumentSchema: { oneOf: [object({ projectId, query: text(500) }), object({ projectId, commentId: text(128) })] },
+    permissions: ['read_project', 'read_review_notes', 'open_player'],
+    resultStatuses: [...reviewStatuses],
+  },
+  play_latest_mix: {
+    handler: 'playLatestMix',
+    argumentSchema: object({ projectId }),
+    permissions: ['read_project', 'open_player'],
+    resultStatuses: [...reviewStatuses],
+  },
+  run_saved_skill: {
+    handler: 'runSavedSkill',
+    argumentSchema: { oneOf: [
+      object({ inputs, skillId: text(128) }),
+      object({ inputs, skillName: text(80) }),
+      object({ inputs, previewId: text(128) }),
+    ] },
+    permissions: ['read_project'],
+    resultStatuses: [...skillStatuses],
+  },
+  show_export_checklist: {
+    handler: 'runSavedSkill',
+    argumentSchema: object({ projectId, previewId: text(128) }, ['projectId']),
+    permissions: ['read_project'],
+    resultStatuses: [...skillStatuses, 'ambiguous'],
+  },
+};
+
+export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>) {
+  return {
+    version: 1,
+    tools: Object.entries(studioActions).map(([tool, { argumentSchema, permissions, resultStatuses }]) =>
+      ({ tool, argumentSchema, permissions, resultStatuses })),
+    host: {
+      dawSeek: { available: false, reason: 'DAW seek is unavailable until verified on a licensed host.' },
+      player: 'wavi_project_link',
+      selectedProjectId: null,
+      projects: projects.map(({ id, name }) => ({ id, name })),
+    },
+  };
+}
+
 export function typedStudioAction(text: string, projectId: string | null): ActionProposalV1 | null {
   const command = text.trim();
   if (/^(?:please\s+)?play (?:the |my )?(?:latest|newest|most recent)(?: published)? mix[.!?]*$/iu.test(command)) {
@@ -35,24 +119,16 @@ export async function executeTypedStudioAction(text: string, projectId: string |
   return { tool: action.tool, result: await deps.execute(action) };
 }
 
-export function createStudioActionExecutor(deps: {
-  navigateToComment: (input: unknown) => Promise<NavigateToCommentResult>;
-  playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
-  runSavedSkill: (input: unknown) => SavedSkillResult;
-}): ExecuteStudioAction {
+export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioAction {
   return async input => {
     const proposal = parseActionProposal(input);
     if (!proposal.ok) return { status: 'denied', reason: 'Unsupported action.' };
-    switch (proposal.value.tool) {
-      case 'run_saved_skill':
-      case 'show_export_checklist':
-        return deps.runSavedSkill(proposal.value);
-      case 'play_latest_mix':
-        return deps.playLatestMix(proposal.value);
-      case 'navigate_to_comment':
-        return deps.navigateToComment(proposal.value);
-      default:
-        return { status: 'denied', reason: 'Unsupported action.' };
+    const { tool, arguments: args } = proposal.value;
+    if (!hasOwn(studioActions, tool)) return { status: 'denied', reason: 'Unsupported action.' };
+    const definition = studioActions[tool];
+    if (!matchesArguments(definition.argumentSchema, args)) {
+      return { status: 'denied', reason: 'Invalid action arguments.' };
     }
+    return deps[definition.handler](proposal.value);
   };
 }

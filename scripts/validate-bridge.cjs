@@ -185,7 +185,7 @@ function check(label, condition, detail = '') {
 
 // ── 5. Run tests ──────────────────────────────────────────────────────────────
 async function run() {
-  startBridgeServer(async () => ({ status: 'unavailable' }));
+  startBridgeServer(async () => ({ status: 'unavailable' }), () => [{ id: 'p1', name: 'Glass Harbor' }]);
   await new Promise(r => setTimeout(r, 200)); // let server bind
 
   // Read token
@@ -239,6 +239,14 @@ async function run() {
   check('browser origin cannot invoke an action', browserAction.status === 403);
   const localAction = await req('POST', '/v1/actions', { headers: AUTH, body: {} });
   check('authorized action reaches the Studio handler', localAction.status === 200 && localAction.body?.status === 'unavailable');
+  const noCapabilitiesAuth = await req('GET', '/v1/capabilities', {});
+  check('capabilities without bridge token → 401', noCapabilitiesAuth.status === 401);
+  const browserCapabilities = await req('GET', '/v1/capabilities', { headers: { ...AUTH, Origin: 'https://wavi.stream' } });
+  check('browser origin cannot read capabilities', browserCapabilities.status === 403);
+  const localCapabilities = await req('GET', '/v1/capabilities', { headers: AUTH });
+  check('authorized capabilities include project picks and tools', localCapabilities.status === 200 &&
+    localCapabilities.body?.host.projects[0]?.id === 'p1' &&
+    localCapabilities.body?.tools.some(tool => tool.tool === 'play_latest_mix'));
 
   // ── GET /active-project ───────────────────────────────────────────────────
   console.log('\n── GET /active-project ──');
