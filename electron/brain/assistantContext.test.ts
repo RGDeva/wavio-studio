@@ -14,6 +14,7 @@ import {
 } from './assistantContext';
 import { buildDeterministicAnswer } from './answer';
 import { classifyFile } from '../classifier';
+import { recordedSharePreview } from './shareHistory';
 import type { Inference } from './derive';
 
 const NOW = '2026-10-06T12:00:00.000Z';
@@ -40,6 +41,16 @@ function input(over: Partial<AssistantContextInput> = {}): AssistantContextInput
 }
 
 describe('deterministic relevance — not every memory for every request', () => {
+  it('recovers the recorded preview for the duplicated snapshot, not the newest mix or another account', () => {
+    const share = (versionId: string, previewName: string, account = 'owner') => ({
+      type: 'project_link_shared', metadata: JSON.stringify({ versionId, previewName, account }),
+    });
+    const events = [share('v1', 'Other.wav', 'other'), share('v2', 'Newest.wav'), share('v1', 'Original.wav')];
+    const preview = recordedSharePreview(events, 'owner', 'v1');
+    expect(preview).toBe('Original.wav');
+    expect(recordedSharePreview([share('v1', preview!), ...events], 'owner')).toBe('Original.wav');
+    expect(recordedSharePreview(events, 'owner', 'unknown')).toBeNull();
+  });
   it.each(['Share my latest mix', 'Please share my latest mix', 'Could you share my latest mix?'])(
     'does not route the command "%s" to a deterministic mix answer',
     (query) => {

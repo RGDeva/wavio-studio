@@ -21,6 +21,7 @@ import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SC
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
 import { signOutProfile } from './profileLogout';
 import { resolvePublishTempo } from './publishTempo';
+import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
@@ -1782,6 +1783,10 @@ async function createLocalProjectLink(opts: {
   if (stale) return { error: 'Session changed while creating — refresh Links to check the result.', reason: 'stale-session' };
   if (created.kind === 'failure') return { error: created.message ?? created.reason, reason: created.reason };
   captureAccountId(created.accountId);
+  const account = toRendererAccountHandle(created.accountId);
+  if (opts.projectVersionId) {
+    previewName = recordedSharePreview(getActivityForProject(opts.projectId) as Parameters<typeof recordedSharePreview>[0], account, opts.projectVersionId);
+  }
   // Desktop-owned recipient URL (always points at this app's deployment).
   const linkUrl = `${WEB_BASE}/project-link/${created.item.trackingId}`;
   try {
@@ -1799,7 +1804,7 @@ async function createLocalProjectLink(opts: {
   logActivity({
     id: crypto.randomUUID(), type: 'project_link_shared', project_id: opts.projectId,
     message: 'Shared a Project Link.',
-    metadata: { previewName, account: toRendererAccountHandle(created.accountId) },
+    metadata: { previewName, account, versionId: created.item.projectVersionId },
   });
   return { trackingId: created.item.trackingId, linkUrl, versionId: created.item.projectVersionId };
 }
@@ -3476,16 +3481,10 @@ async function answerBrainQuestion(opts: { question?: string; projectId?: string
   const sharedMix = isSharedMixQuestion(question);
   const token = getDecryptedToken();
   if (sharedMix && opts?.projectId && token) {
-    const account = rendererAccountHandle() ?? store.get('profileAccount', null);
-    const events = getActivityForProject(opts.projectId) as Array<{ type: string; metadata: string | null }>;
-    for (const event of events) {
-      if (event.type !== 'project_link_shared' || !event.metadata) continue;
-      const { previewName, account: owner } = JSON.parse(event.metadata);
-      if (!account || owner !== account) continue;
-      if (typeof previewName === 'string' && previewName) {
-        return { text: `The latest Project Link you created in Studio used ${previewName} as its preview.`, source: 'deterministic', provider: 'none' };
-      }
-      break;
+    const account = rendererAccountHandle() ?? (store.get('profileAccount', null) as string | null);
+    const previewName = account && recordedSharePreview(getActivityForProject(opts.projectId) as Parameters<typeof recordedSharePreview>[0], account);
+    if (previewName) {
+      return { text: `The latest Project Link you created in Studio used ${previewName} as its preview.`, source: 'deterministic', provider: 'none' };
     }
   }
   const provider = getLlmProvider();
