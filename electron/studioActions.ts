@@ -94,24 +94,30 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   link_listener_analytics: object({ projectId, linkId: text(128) }, ['projectId']),
 };
 
-export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>) {
+export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false) {
   return {
     version: 1,
     tools: [
       ...Object.entries(studioActions).map(([tool, { argumentSchema, permissions, resultStatuses }]) =>
-        ({ tool, argumentSchema, permissions, resultStatuses })),
+        abletonConnected && tool === 'navigate_to_comment'
+          ? { tool, argumentSchema, permissions: [...permissions, 'seek_daw'], resultStatuses: [...resultStatuses, 'seek_verified'] }
+          : { tool, argumentSchema, permissions, resultStatuses }),
       ...Object.entries(agentCommandSchemas).map(([tool, argumentSchema]) => {
         const permissions = tool === 'prepare_fl_studio_package' ? ['write_package']
           : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
           : tool === 'link_listener_analytics' ? ['read_link_analytics'] : ['open_player'];
         return { tool, argumentSchema, available: true,
-          permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions)],
+          permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
+            ...(tool === 'play_section' && abletonConnected ? ['seek_daw'] : [])],
           resultStatuses: ['denied', 'not_found', 'unavailable', tool === 'play_section' ? 'opened_player' : 'verified', 'ambiguous',
+            ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
             ...(['prepare_fl_studio_package', 'create_private_link'].includes(tool) ? ['preview', 'expired'] : [])] };
       }),
     ],
     host: {
-      dawSeek: { available: false, reason: 'DAW seek is unavailable until verified on a licensed host.' },
+      dawSeek: abletonConnected
+        ? { available: true, target: 'ableton' }
+        : { available: false, reason: 'The Ableton Live Remote Script is not connected.' },
       player: 'wavi_project_link',
       selectedProjectId: null,
       projects: projects.map(({ id, name }) => ({ id, name })),

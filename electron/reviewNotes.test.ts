@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createDesktopReviewNotesSource, createReviewNotesService, typedCommentAction } from './reviewNotes';
+import { createDesktopReviewNotesSource, createReviewNotesService, formatNavigateToComment, typedCommentAction } from './reviewNotes';
 import { createStudioActionExecutor, typedStudioAction } from './studioActions';
 
 const query = "Take me to Maya’s vocal note";
@@ -44,7 +44,10 @@ describe('latest author comment', () => {
   });
 });
 
-function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ versions: [v2, v1] }))) {
+function setup(
+  fetcher: typeof fetch = vi.fn(async () => Response.json({ versions: [v2, v1] })),
+  seekAbleton?: Parameters<typeof createReviewNotesService>[0]['seekAbleton'],
+) {
   const openExternal = vi.fn(async (_url: string) => {});
   let generation = 0;
   const service = createReviewNotesService({
@@ -54,6 +57,7 @@ function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ version
     getToken: () => 'desktop-test-token',
     generation: () => generation,
     openExternal,
+    seekAbleton,
   });
   return { service, openExternal, changeSession: () => generation++ };
 }
@@ -171,6 +175,25 @@ describe('navigate_to_comment', () => {
         { versionId: v1.versionId, versionNumber: 1, notes: [note] },
       ],
     });
+  });
+
+  it.each([
+    ['published before the Set save', '2026-12-01', undefined, '2026-12-02', true],
+    ['published after the Set save', '2026-12-03', undefined, '2026-12-02', false],
+    ['unknown publish time but the note predated the save', undefined, '2026-12-01', '2026-12-02', true],
+    ['invalid publish time and no note timestamp', 'invalid', undefined, '2026-12-02', false],
+    ['unavailable Set modification time', '2026-12-01', undefined, undefined, false],
+  ])('still seeks when %s', async (_case, publishedAt, createdAt, modifiedAt, shouldWarn) => {
+    const seekAbleton = vi.fn(async () => ({ modifiedAtMs: modifiedAt ? Date.parse(modifiedAt) : null }));
+    const { service, openExternal } = setup(async () => Response.json({
+      versions: [{ ...v2, publishedAt: '2026-12-05' }, { ...v1, publishedAt, notes: [{ ...note, createdAt }] }],
+    }), seekAbleton);
+    const result = await service.execute(voiceAction);
+    expect(result).toMatchObject({ status: 'seek_verified', target: 'ableton', note: { versionId: v1.versionId } });
+    expect(result.warning).toBe(shouldWarn ? 'Set changed since this mix' : undefined);
+    expect(formatNavigateToComment(result).startsWith('Set changed since this mix.')).toBe(shouldWarn);
+    expect(seekAbleton).toHaveBeenCalledWith(projectId, 12, expect.any(Function));
+    expect(openExternal).not.toHaveBeenCalled();
   });
 
   it('does not act on ambiguity or an unauthorized or unavailable source', async () => {
