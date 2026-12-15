@@ -15,6 +15,8 @@ export default defineConfig({
       'electron/security.test.ts',
       'electron/bridgeSecurity.test.ts',
       'electron/reviewNotes.test.ts',
+      'electron/savedSkills.test.ts',
+      'src/components/PublishedReviewNotes.test.tsx',
       'electron/launchSecurity.test.ts',
       'electron/db.maintenance.test.ts',
       'electron/fs.benchmark.test.ts',

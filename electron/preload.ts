@@ -246,6 +246,13 @@ contextBridge.exposeInMainWorld('waviAPI', {
   review: {
     listNotes: (projectId: string) => ipcRenderer.invoke('review:listNotes', projectId),
   },
+  skills: {
+    list: () => ipcRenderer.invoke('skills:list'),
+    create: (input: unknown) => ipcRenderer.invoke('skills:create', input),
+  },
+  actions: {
+    execute: (input: unknown) => ipcRenderer.invoke('actions:execute', input),
+  },
 
   // Copilot
   copilot: {

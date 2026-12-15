@@ -1,0 +1,72 @@
+import { expect, it, vi } from 'vitest';
+import { createSavedSkillsService, type SavedSkill } from './savedSkills';
+import { createStudioActionExecutor, typedStudioAction } from './studioActions';
+
+it('saves skills per account, previews the declared action, and runs once via the shared action executor', async () => {
+  const storage = new Map<string, SavedSkill[]>();
+  let account: string | null = 'producer';
+  let sequence = 0;
+  let now = 0;
+  const deps = {
+    account: () => account,
+    generation: () => 0,
+    load: (owner: string) => storage.get(owner) ?? [],
+    save: (owner: string, skills: SavedSkill[]) => { storage.set(owner, skills); },
+    projectName: (id: string) => id === 'glass' ? 'Glass Harbor' : null,
+    uuid: () => (++sequence).toString(16),
+    now: () => now,
+  };
+  const draft = { name: 'Bounce review', kind: 'review_checklist', items: ['Check the vocal at 0:12'] };
+  expect(createSavedSkillsService(deps).create(draft)).toMatchObject({ ok: true });
+  const skills = createSavedSkillsService(deps);
+  const navigateToComment = vi.fn();
+  const execute = createStudioActionExecutor({ navigateToComment, runSavedSkill: skills.execute });
+  expect(skills.list()).toHaveLength(1);
+  const request = { tool: 'run_saved_skill', version: 1, arguments: { skillName: 'Bounce review', inputs: { projectId: 'glass' } } };
+  expect(typedStudioAction('Preview skill Bounce review', 'glass')).toEqual(request);
+  const response = await execute(request);
+  expect(response).toMatchObject({
+    status: 'preview',
+    preview: {
+      action: 'show_checklist', permissions: ['read_project'],
+      inputSchema: { projectId: { type: 'string', required: true } },
+      projectName: 'Glass Harbor', skill: draft,
+    },
+  });
+  if (response.status !== 'preview') throw new Error('No preview');
+  const run = typedStudioAction(`Run skill ${response.previewId}`, 'glass');
+  account = 'different';
+  expect(skills.list()).toEqual([]);
+  expect(await execute(request)).toMatchObject({ status: 'not_found' });
+  expect(await execute(run)).toMatchObject({ status: 'denied' });
+  account = 'producer';
+  expect(await execute(typedStudioAction(`Run skill ${response.previewId}`, 'other'))).toMatchObject({ status: 'denied' });
+  expect(await execute(run)).toEqual({ status: 'executed', output: response.preview });
+  expect(await execute(run)).toMatchObject({ status: 'expired' });
+  const second = await execute(request);
+  if (second.status !== 'preview') throw new Error('No second preview');
+  now += 120_000;
+  expect(await execute(typedStudioAction(`Run skill ${second.previewId}`, 'glass'))).toMatchObject({ status: 'expired' });
+  account = null;
+  expect(skills.list()).toEqual([]);
+  expect(await execute(request)).toMatchObject({ status: 'denied' });
+  expect(navigateToComment).not.toHaveBeenCalled();
+});
+
+it('displays preset or label items without granting caller-supplied permissions', () => {
+  let stored: SavedSkill[] = [];
+  const skills = createSavedSkillsService({
+    account: () => 'producer', generation: () => 0,
+    load: () => stored, save: (_owner, rows) => { stored = rows; },
+    projectName: () => 'Glass Harbor', uuid: () => String(stored.length + 1), now: () => 0,
+  });
+  expect(skills.create({ name: 'Preset', kind: 'export_preset', items: ['WAV, 48 kHz'] })).toMatchObject({ ok: true });
+  expect(skills.create({ name: 'Labels', kind: 'feedback_labels', items: ['Vocal', 'Balance'] })).toMatchObject({ ok: true });
+  expect(skills.create({ name: 'Invalid', kind: 'feedback_labels', items: ['Vocal'], permissions: ['write_file'] })).toMatchObject({ ok: false });
+  for (const [skillName, action] of [['Preset', 'show_export_preset'], ['Labels', 'show_feedback_labels']]) {
+    expect(skills.execute(typedStudioAction(`Preview skill ${skillName}`, 'glass')))
+      .toMatchObject({ status: 'preview', preview: { action, permissions: ['read_project'] } });
+  }
+  expect(skills.execute({ tool: 'run_saved_skill', arguments: { skillName: 'Preset', inputs: { projectId: 'glass', path: '/etc' } } }))
+    .toMatchObject({ status: 'denied' });
+});

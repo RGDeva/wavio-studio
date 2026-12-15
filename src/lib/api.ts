@@ -1,4 +1,7 @@
 import type { ReviewNotesResult } from '../../electron/reviewNotes';
+import type { SavedSkill } from '../../electron/savedSkills';
+import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
+import type { StudioActionResult } from '../../electron/studioActions';
 
 declare global {
   interface Window {
@@ -357,6 +360,13 @@ export interface WaviAPI {
   review: {
     listNotes: (projectId: string) => Promise<ReviewNotesResult>;
   };
+  skills: {
+    list: () => Promise<SavedSkill[]>;
+    create: (input: Omit<SavedSkill, 'id'>) => Promise<{ ok: true; skill: SavedSkill } | { ok: false; reason: string }>;
+  };
+  actions: {
+    execute: (input: ActionProposalV1) => Promise<StudioActionResult>;
+  };
   settings: {
     get: (key: string) => Promise<any>;
     set: (key: string, value: unknown) => Promise<void>;
@@ -456,6 +466,8 @@ const _stub: WaviAPI = {
   bounces: { getPending: () => Promise.resolve([]), resolve: _noop },
   versions: { getByProject: () => Promise.resolve([]) },
   review: { listNotes: () => Promise.resolve({ status: 'unavailable' }) },
+  skills: { list: async () => [], create: async () => ({ ok: false, reason: 'Saved skills require Studio.' }) },
+  actions: { execute: async () => ({ status: 'unavailable' }) },
   settings: { get: _noop, set: _noop },
   bridge: { getStatus: () => Promise.resolve(null) },
   association: {

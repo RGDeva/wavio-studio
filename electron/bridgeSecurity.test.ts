@@ -271,7 +271,7 @@ describe('legitimate integrations are preserved', () => {
   it('requires the local bridge token before dispatching the typed action route', () => {
     expect(routeRequiresAuth('/v1/actions')).toBe(true);
     expect(CODE.indexOf('if (!guard(req, res, route)) return;')).toBeLessThan(CODE.indexOf("route === '/v1/actions'"));
-    expect(CODE).toContain('await executeReviewAction(body)');
+    expect(CODE).toContain('await executeStudioAction(body)');
   });
 });
 

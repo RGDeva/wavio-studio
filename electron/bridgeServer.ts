@@ -37,7 +37,7 @@ import { analyzeAudio } from './audioAnalyzer';
 import { getToolByName } from './agentLoop';
 import type { ProjectContext } from './copilotTypes';
 import { API_BASE } from './config';
-import type { NavigateToCommentResult } from './reviewNotes';
+import type { ExecuteStudioAction } from './studioActions';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -214,9 +214,7 @@ function findLatestBounce(activeProject: any | null): any | null {
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 
-type ExecuteReviewAction = (input: unknown) => Promise<NavigateToCommentResult>;
-
-async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeReviewAction: ExecuteReviewAction) {
+async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction) {
   const start = Date.now();
   console.log(`[bridge] → ${req.method} ${req.url}`);
   const origEnd = res.end.bind(res);
@@ -245,7 +243,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   if (req.method === 'POST' && route === '/v1/actions') {
     const body = await parseBody(req, 8_192).catch(() => null);
     if (body === null) { send(res, 400, { status: 'denied', reason: 'Invalid action body.' }); return; }
-    send(res, 200, await executeReviewAction(body));
+    send(res, 200, await executeStudioAction(body));
     return;
   }
 
@@ -810,7 +808,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export function startBridgeServer(executeReviewAction: ExecuteReviewAction): void {
+export function startBridgeServer(executeStudioAction: ExecuteStudioAction): void {
   _bridgeToken = ensureToken();
 
   _server = http.createServer(async (req, res) => {
@@ -823,7 +821,7 @@ export function startBridgeServer(executeReviewAction: ExecuteReviewAction): voi
     }, 20000);
 
     try {
-      await handleRequest(req, res, executeReviewAction);
+      await handleRequest(req, res, executeStudioAction);
     } catch (err) {
       console.error('[bridge] Unhandled error:', err);
       try { send(res, 500, { error: 'Internal server error' }); } catch {}

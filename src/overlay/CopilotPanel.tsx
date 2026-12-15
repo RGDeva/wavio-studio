@@ -3,6 +3,7 @@ import { X, Send, Zap, MessageSquare, ChevronDown, Loader2, Wand2, Brain } from 
 import type { ChatMessage as ChatMsg, ProjectContext, CopilotMode, ToolOutput } from './types';
 import { ChatMessage } from './ChatMessage';
 import { ProjectContext as ProjectContextPanel } from './ProjectContext';
+import { typedStudioAction } from '../../electron/studioActions';
 
 declare global {
   interface Window {
@@ -134,7 +135,18 @@ export function CopilotPanel() {
       const toolOutputs: ToolOutput[] = [];
       let responseText = '';
 
-      if (lower.includes('melody') || lower.includes('generate') && lower.includes('mel')) {
+      const chat = async () => {
+        const reply = await copilot.chat(
+          [...messages, userMsg].map((m) => ({ role: m.role, content: m.content })),
+          context
+        );
+        return typeof reply === 'string'
+          ? reply
+          : `${(reply as any)?.content ?? ''}\n\nOpen the Copilot page in Wavi Studio to confirm this action.`;
+      };
+      if (typedStudioAction(trimmed, context?.projectId ?? null)) {
+        responseText = await chat();
+      } else if (lower.includes('melody') || lower.includes('generate') && lower.includes('mel')) {
         const params = extractMidiParams(trimmed, 'melody');
         const out = await copilot.runTool('generate_midi_melody', params);
         toolOutputs.push(out);
@@ -169,13 +181,7 @@ export function CopilotPanel() {
         responseText = out.description || '';
       } else {
         // Free-form: send to LLM (or fallback)
-        const reply = await copilot.chat(
-          [...messages, userMsg].map((m) => ({ role: m.role, content: m.content })),
-          context
-        );
-        responseText = typeof reply === 'string'
-          ? reply
-          : `${(reply as any)?.content ?? ''}\n\nOpen the Copilot page in Wavi Studio to confirm this action.`;
+        responseText = await chat();
       }
 
       setMessages((prev) =>

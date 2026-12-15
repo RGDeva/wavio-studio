@@ -26,6 +26,8 @@ import type { SafeContribution } from '../lib/api';
 import type { ReviewNotesResult } from '../../electron/reviewNotes';
 import { Progress } from './ui/Progress';
 import { SectionHeader } from './ui/SectionHeader';
+import { PublishedReviewNotes } from './PublishedReviewNotes';
+import { SavedSkillsPanel } from './SavedSkillsPanel';
 import { FileRow } from './ui/FileRow';
 import { EmptyState } from './ui/EmptyState';
 import { Skeleton } from './ui/Skeleton';
@@ -193,13 +195,19 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
       if (active && current === request) setReviewNotes({ projectId, result });
     };
     const accountChanged = () => { setReviewNotes(null); void refresh(); };
+    const versionPublished = (event: unknown) => {
+      const update = event as { type?: string; projectId?: string } | null;
+      if (update?.type === 'version_created' && update.projectId === projectId) void refresh();
+    };
     void refresh();
     window.addEventListener('focus', refresh);
     api.on('auth:account', accountChanged);
+    api.on('watcher:event', versionPublished);
     return () => {
       active = false;
       window.removeEventListener('focus', refresh);
       api.off('auth:account', accountChanged);
+      api.off('watcher:event', versionPublished);
       setReviewNotes(null);
     };
   }, [project.id, tab]);
@@ -683,28 +691,8 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                 )}
               </section>
 
-              <section>
-                <SectionHeader label="Published review notes" />
-                {!projectReview ? (
-                  <p className="text-meta text-muted-fg">Loading review notes…</p>
-                ) : projectReview.status !== 'ok' ? (
-                  <p className="text-meta text-muted-fg">Review notes are unavailable for this project.</p>
-                ) : projectReview.versions.length === 0 ? (
-                  <p className="text-meta text-muted-fg">No published versions to review yet.</p>
-                ) : projectReview.versions.map(version => (
-                  <div key={version.versionId} className="border-b border-border-subtle py-2">
-                    <h4 className="text-sm text-foreground/75">v{version.versionNumber} · Review Notes</h4>
-                    {version.notes.length === 0 ? (
-                      <p className="text-meta text-muted-fg">No review notes on this version.</p>
-                    ) : version.notes.map(note => (
-                      <div key={note.commentId} className="py-1">
-                        <p className="text-meta text-muted-fg">{note.author} · {Math.floor(note.timestampSeconds / 60)}:{String(Math.floor(note.timestampSeconds % 60)).padStart(2, '0')}</p>
-                        <p className="text-sm text-foreground/75">{note.text}</p>
-                      </div>
-                    ))}
-                  </div>
-                ))}
-              </section>
+              <PublishedReviewNotes review={projectReview} />
+              <SavedSkillsPanel key={project.id} projectId={project.id} />
 
               <section>
                 <SectionHeader label="Contributions" />

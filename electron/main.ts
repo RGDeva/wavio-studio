@@ -22,6 +22,8 @@ import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_N
 import { resolveProfileOwner, signOutProfile } from './profileLogout';
 import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
+import { createSavedSkillsService, typedSavedSkillAction, type SavedSkill } from './savedSkills';
+import { createStudioActionExecutor } from './studioActions';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
@@ -899,9 +901,9 @@ app.whenReady().then(async () => {
   initCopilot(store, async (question, projectId) => {
     if (!isSharedMixQuestion(question) && !isLatestBounceQuestion(question)) return null;
     return (await answerBrainQuestion({ question, projectId })).text;
-  }, reviewNotes.execute);
+  }, executeStudioAction);
   registerAbletonHandlers();
-  startBridgeServer(reviewNotes.execute);
+  startBridgeServer(executeStudioAction);
 
   // Steps 6-7: Create window after DB + services are ready — eliminates IPC race
   // where renderer fires projects:getAll before initDatabase() completed.
@@ -1464,6 +1466,7 @@ function clearDesktopSession() {
   // account-context resolver + epoch. Only the null handle crosses the IPC.
   currentAccountId = null;
   plCoordinator.bumpGeneration();
+  savedSkills.invalidate();
   assistantLinkRefs.clear(); // every assistant link ref dies with the session
   multiplayerRefs.clear();   // …as does every pmember_/pcontrib_ handle
   contributionOps.clear();   // …and every retained contribution operation key
@@ -1749,7 +1752,11 @@ async function doPublishVersion(opts: { localProjectId: string }) {
     });
   }
 
-  return desktopApiPost(token, 'publish-project-version', built.body);
+  const result = await desktopApiPost(token, 'publish-project-version', built.body);
+  if (getDecryptedToken() === token && result.versionId && !result.error) {
+    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.localProjectId });
+  }
+  return result;
 }
 
 ipcMain.handle('project:publishVersion', (_e, opts: { localProjectId: string }) => doPublishVersion(opts));
@@ -1797,6 +1804,7 @@ async function createLocalProjectLink(opts: {
     previewName = built.previewName;
   }
   if (getDecryptedToken() !== token) return { error: 'Session changed while publishing.', reason: 'stale-session' };
+  if (!opts.projectVersionId) mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.projectId });
 
   // Step 2: create the Project Link referencing this exact immutable version.
   // ROUTED through the authoritative service (locked /api/desktop contract,
@@ -1913,6 +1921,29 @@ const reviewNotes = createReviewNotesService({
 });
 ipcMain.handle('review:listNotes', (_e, projectId: unknown) => reviewNotes.listNotes(projectId));
 
+let skillsStore: Store<Record<string, SavedSkill[]>> | undefined;
+const getSkillsStore = () => skillsStore ??= new Store<Record<string, SavedSkill[]>>({ name: 'saved-skills' });
+const savedSkills = createSavedSkillsService({
+  account: () => {
+    if (!getDecryptedToken()) return null;
+    const owner = store.get('profileAccount', null);
+    return rendererAccountHandle() ?? (typeof owner === 'string' && /^acct_[a-f0-9]{20}$/.test(owner) ? owner : null);
+  },
+  generation: plCoordinator.generation,
+  load: account => getSkillsStore().get(account, []),
+  save: (account, skills) => getSkillsStore().set(account, skills),
+  projectName: id => (getProjectById(id) as { project_name?: string } | undefined)?.project_name ?? null,
+  uuid: crypto.randomUUID,
+  now: Date.now,
+});
+const executeStudioAction = createStudioActionExecutor({
+  navigateToComment: reviewNotes.execute,
+  runSavedSkill: savedSkills.execute,
+});
+ipcMain.handle('skills:list', () => savedSkills.list());
+ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
+ipcMain.handle('actions:execute', (_e, input: unknown) => executeStudioAction(input));
+
 /** Raw desktop POST returning the full response (status/json/threw) for the service. */
 async function postDesktopAction(token: string, action: string, body: Record<string, unknown>): Promise<DesktopResponse> {
   const controller = new AbortController();
@@ -1943,7 +1974,7 @@ function rendererAccountHandle(): string | null {
  *  OPAQUE handle only — the DID itself never crosses the IPC boundary. */
 function captureAccountId(did: string) {
   if (did && did !== currentAccountId) {
-    if (currentAccountId) plCoordinator.bumpGeneration(); // account switch mid-session
+    if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
     if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }
     currentAccountId = did;
@@ -3675,7 +3706,8 @@ ipcMain.handle('brain:proposeAction', async (_e, opts: {
   modelProposal?: unknown;
 }) => {
   const question = String(opts?.question ?? '');
-  if (!opts?.modelProposal && (isSharedMixQuestion(question) || isLatestBounceQuestion(question))) return { kind: 'none' };
+  if (!opts?.modelProposal && (typedSavedSkillAction(question, opts?.projectId ?? null) ||
+    isSharedMixQuestion(question) || isLatestBounceQuestion(question))) return { kind: 'none' };
   const context = brain.assistantContext({ query: question, projectId: opts?.projectId ?? null });
   const proposal = opts?.modelProposal ?? inferProposalFromRequest(question);
 

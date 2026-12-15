@@ -75,3 +75,35 @@ root-relative path, or `null` if none). An empty `versions` array is valid.
 401/403 become `denied`; 404, other failures and malformed responses become
 `unavailable`. Studio does not read `asset_comments` directly. The web
 endpoint and player support for `?t=` are separate integration work.
+
+## Local saved workflow skills
+
+Project Detail → Versions → Saved skills can save a review checklist, export
+preset instructions, or feedback labels. Skills are scoped to the signed-in
+account within this Studio profile. They are not synced to web. Each declares
+one required string input (`projectId`, a local Studio project ID), the
+`read_project` permission, and a fixed action: `show_checklist`,
+`show_export_preset`, or `show_feedback_labels`. Running shows the saved
+items for that project. It does not start an export, change comments, write
+project files, execute commands, or control a DAW.
+
+Use the same `/v1/actions` endpoint and ActionProposalV1 envelope to preview:
+
+```json
+{
+  "version": 1,
+  "tool": "run_saved_skill",
+  "arguments": { "skillName": "Bounce review", "inputs": { "projectId": "local-studio-project-id" } }
+}
+```
+
+Use either `skillName` or `skillId`. Studio responds with
+`{ "status": "preview", "previewId": "...", "preview": { ... } }`, including
+the project, saved items, input schema, permissions, and action. Show this
+before running. After user confirmation, invoke the same tool with
+`arguments: { previewId, inputs: { projectId } }`. A preview is single-use
+and expires after two minutes; it is bound to the account, session, and
+project. Success returns `{ "status": "executed", "output": { ... } }`.
+Failures report `denied`, `not_found`, `unavailable`, or `expired`.
+Typed chat supports `Preview skill Bounce review` and then
+`Run skill <previewId>`. No phone or remote execution transport is exposed.
