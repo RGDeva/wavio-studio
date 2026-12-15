@@ -48,8 +48,12 @@ interface Version {
 type IndexedFile = { id: string; file_name: string; role: string; classifier_role?: string | null };
 
 export function isIndexedAudioStem(file: IndexedFile): boolean {
-  return (file.classifier_role === 'stem' || file.role === 'stem') &&
-    /\.(wav|aiff?|flac|mp3|m4a|aac|ogg|opus)$/i.test(file.file_name);
+  if (!/\.(wav|aiff?|flac|mp3|m4a|aac|ogg|opus)$/i.test(file.file_name)) return false;
+  if (file.classifier_role === 'stem') return true;
+  if (file.classifier_role === 'vocal_take') {
+    return /(?:^|[^\p{L}\p{N}])stems?(?=[^\p{L}\p{N}]|$)/iu.test(file.file_name.replace(/\.[^.]+$/, ''));
+  }
+  return (!file.classifier_role || file.classifier_role === 'misc') && file.role === 'stem';
 }
 
 interface CommandDependencies {

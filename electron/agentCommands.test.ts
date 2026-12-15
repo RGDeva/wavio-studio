@@ -1,6 +1,10 @@
+import { statSync } from 'node:fs';
+import { basename } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createAgentCommandExecutor, type AgentCommand } from './agentCommands';
 import { studioCapabilities } from './studioActions';
+import { classifyFile as classifyLegacyFile } from './classifier';
+import { classifyFile as classifyIndexedFile } from './projectAssociation/fileClassifier';
 
 const projectId = 'afterglow';
 const old = { id: 'old', label: 'Version 1', created_at: '2026-12-01', file_size: 10,
@@ -48,12 +52,21 @@ describe('Studio agent commands', () => {
   });
   it('finds explicit vocal stems even when the watcher also classifies them as vocal takes', async () => {
     const { execute, files } = setup();
+    const stat = statSync(__filename);
     const indexed = [
-      { id: 'stem', file_name: 'Vocal Stem.wav', role: 'stem', classifier_role: 'vocal_take' },
-      { id: 'take', file_name: 'Vocal Take.wav', role: 'vocal', classifier_role: 'vocal_take' },
-    ];
+      { id: 'stem', path: '/Project/Stems/Vocal Stem.wav' },
+      { id: 'take', path: '/Project/Vocals/Vocal Take.wav' },
+    ].map(({ id, path }) => {
+      const file_name = basename(path);
+      return { id, file_name, role: classifyLegacyFile(file_name), classifier_role: classifyIndexedFile(path, stat).role };
+    });
+    expect(indexed.map(({ role, classifier_role }) => [role, classifier_role])).toEqual([
+      ['stem', 'vocal_take'], ['stem', 'vocal_take'],
+    ]);
     files.mockReturnValue(indexed);
     expect(await execute('find_stem', { role: 'Vocal' })).toMatchObject({ status: 'verified', receipt: { evidence: ['stem'] } });
+    files.mockReturnValue(indexed.slice(1));
+    expect(await execute('find_stem', { role: 'Vocal' })).toMatchObject({ status: 'not_found' });
   });
 
   it('requires a project-bound, single-use approval and an observed package result', async () => {
