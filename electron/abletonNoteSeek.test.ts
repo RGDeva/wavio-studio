@@ -30,6 +30,9 @@ async function fakeLive(reply: (request: Record<string, unknown>) => Record<stri
   const server = createServer(socket => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
+    socket.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ECONNRESET') throw error;
+    });
     let line = '';
     socket.setEncoding('utf8');
     socket.write(JSON.stringify({ challenge }) + '\n');
