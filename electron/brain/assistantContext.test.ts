@@ -39,6 +39,14 @@ function input(over: Partial<AssistantContextInput> = {}): AssistantContextInput
 }
 
 describe('deterministic relevance — not every memory for every request', () => {
+  it.each(['Share my latest mix', 'Please share my latest mix', 'Could you share my latest mix?'])(
+    'does not route the command "%s" to a deterministic mix answer',
+    (query) => {
+      expect(isSharedMixQuestion(query)).toBe(false);
+      expect(isLatestBounceQuestion(query)).toBe(false);
+    },
+  );
+
   it('recognizes a shared-mix question and picks the newest present bounce as the local fallback', () => {
     expect(isSharedMixQuestion('Which mix did I share?')).toBe(true);
     expect(isLatestBounceQuestion('Open my latest mix')).toBe(false);

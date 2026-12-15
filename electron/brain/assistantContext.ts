@@ -44,13 +44,16 @@ export const CONTEXT_LIMITS = {
 
 export type ContextLimits = Partial<typeof CONTEXT_LIMITS>;
 
+const MIX_ACTION_PREFIX = /^\s*(?:please\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(open|play|reveal|share|upload|send)\b/i;
+
 export function isLatestBounceQuestion(query: string): boolean {
-  return !/^\s*(open|play|reveal|share|upload|send)\b/i.test(query) &&
+  return !MIX_ACTION_PREFIX.test(query) &&
     /\b(latest|newest|most recent)\b/i.test(query) && /\b(bounce|mix(?:down)?|render)\b/i.test(query);
 }
 
 export function isSharedMixQuestion(query: string): boolean {
-  return /\b(mix(?:down)?|bounce|render)\b/i.test(query) && /\bshar(?:e|ed|ing)\b/i.test(query);
+  return !MIX_ACTION_PREFIX.test(query) &&
+    /\b(mix(?:down)?|bounce|render)\b/i.test(query) && /\bshar(?:e|ed|ing)\b/i.test(query);
 }
 
 function isBounce(file: ContextFile): boolean {
