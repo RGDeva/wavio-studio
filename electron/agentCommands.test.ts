@@ -37,6 +37,15 @@ describe('Studio agent commands', () => {
     files.mockReturnValue([{ id: '1', file_name: 'Bass A.wav', role: 'stem' }, { id: '2', file_name: 'Bass B.wav', role: 'stem' }]);
     expect(await execute('find_stem', { role: 'Bass' })).toMatchObject({ status: 'ambiguous' });
   });
+  it('finds watcher-classified audio stems, not MIDI mislabeled by the legacy classifier', async () => {
+    const { execute, files } = setup();
+    const indexed = [
+      { id: 'indexed', file_name: 'Bass_DI.wav', role: 'unknown', classifier_role: 'stem' },
+      { id: 'midi', file_name: 'Bass.mid', role: 'stem', classifier_role: 'midi' },
+    ];
+    files.mockReturnValue(indexed);
+    expect(await execute('find_stem', { role: 'Bass' })).toMatchObject({ status: 'verified', receipt: { evidence: ['indexed'] } });
+  });
 
   it('requires a project-bound, single-use approval and an observed package result', async () => {
     const { execute, build, session } = setup();
