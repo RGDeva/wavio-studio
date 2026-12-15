@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDesktopReviewNotesSource, createReviewNotesService, typedCommentAction } from './reviewNotes';
+import { createStudioActionExecutor, typedStudioAction } from './studioActions';
 
 const query = "Take me to Maya’s vocal note";
 const projectId = 'glass-harbor';
@@ -21,6 +22,39 @@ function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ version
   });
   return { service, openExternal, changeSession: () => generation++ };
 }
+
+describe('play_latest_mix', () => {
+  const action = { version: 1, tool: 'play_latest_mix', arguments: { projectId } };
+
+  it('uses the same action for typed and bridge callers and opens the newest published version', async () => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [v1, v2] }));
+    const execute = createStudioActionExecutor({
+      navigateToComment: service.execute, playLatestMix: service.playLatestMix, runSavedSkill: vi.fn(),
+    });
+    const typed = typedStudioAction('Please play my newest published mix.', projectId);
+    expect(typed).toEqual(action);
+    const expected = { status: 'opened_player', target: 'player', version: {
+      projectId, versionId: v2.versionId, versionNumber: 2,
+    } };
+    expect(await execute(typed)).toEqual(expected);
+    expect(await execute(action)).toEqual(expected);
+    expect(openExternal.mock.calls).toEqual([
+      ['https://review.test/project-link/v2-link'],
+      ['https://review.test/project-link/v2-link'],
+    ]);
+  });
+
+  it.each([null, 'https://other.test/project-link/v2-link'])('does not fall back to an older player: %s', async playerUrl => {
+    const fetcher = vi.fn(async () => Response.json({ versions: [v1, { ...v2, playerUrl }] }));
+    const { service, openExternal } = setup(fetcher);
+    expect(await service.playLatestMix({ ...action, arguments: { ...action.arguments, playerUrl: v1.playerUrl } }))
+      .toMatchObject({ status: 'denied' });
+    expect(await service.playLatestMix({ ...action, arguments: { projectId: 'wrong-project' } })).toEqual({ status: 'not_found' });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await service.playLatestMix(action)).toMatchObject({ status: 'unavailable' });
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+});
 
 describe('navigate_to_comment', () => {
   it.each(["Take me to Maya's note", "Take me to Maya’s note", "Take me to Maya’s note about the vocal"])(

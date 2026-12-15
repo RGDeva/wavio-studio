@@ -22,7 +22,7 @@ import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_N
 import { rememberVerifiedProfileOwner, resolveProfileOwner, signOutProfile } from './profileLogout';
 import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
-import { createSavedSkillsService, savedSkillsAccount, typedSavedSkillAction, type SavedSkill } from './savedSkills';
+import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
@@ -1934,6 +1934,7 @@ const savedSkills = createSavedSkillsService({
 });
 const executeStudioAction = createStudioActionExecutor({
   navigateToComment: reviewNotes.execute,
+  playLatestMix: reviewNotes.playLatestMix,
   runSavedSkill: savedSkills.execute,
 });
 ipcMain.handle('skills:list', () => savedSkills.list());
@@ -3704,8 +3705,7 @@ ipcMain.handle('brain:proposeAction', async (_e, opts: {
   modelProposal?: unknown;
 }) => {
   const question = String(opts?.question ?? '');
-  if (!opts?.modelProposal && (typedSavedSkillAction(question, opts?.projectId ?? null) ||
-    isSharedMixQuestion(question) || isLatestBounceQuestion(question))) return { kind: 'none' };
+  if (!opts?.modelProposal && (isSharedMixQuestion(question) || isLatestBounceQuestion(question))) return { kind: 'none' };
   const context = brain.assistantContext({ query: question, projectId: opts?.projectId ?? null });
   const proposal = opts?.modelProposal ?? inferProposalFromRequest(question);
 

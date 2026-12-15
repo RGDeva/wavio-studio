@@ -1,11 +1,18 @@
-import { parseActionProposal } from './brain/actionSchema';
-import { typedCommentAction, type NavigateToCommentResult } from './reviewNotes';
+import { parseActionProposal, type ActionProposalV1 } from './brain/actionSchema';
+import { typedCommentAction, type NavigateToCommentResult, type PlayLatestMixResult } from './reviewNotes';
 import { typedSavedSkillAction, type SavedSkillResult } from './savedSkills';
 
-export type StudioActionResult = NavigateToCommentResult | SavedSkillResult;
+export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult;
 export type ExecuteStudioAction = (input: unknown) => Promise<StudioActionResult>;
 
-export function typedStudioAction(text: string, projectId: string | null) {
+export function typedStudioAction(text: string, projectId: string | null): ActionProposalV1 | null {
+  const command = text.trim();
+  if (/^(?:please\s+)?play (?:the |my )?(?:latest|newest|most recent)(?: published)? mix[.!?]*$/iu.test(command)) {
+    return { version: 1, tool: 'play_latest_mix', arguments: { projectId } };
+  }
+  if (/^(?:please\s+)?(?:show(?: me)?|preview) (?:my |the )?export checklist[.!?]*$/iu.test(command)) {
+    return { version: 1, tool: 'show_export_checklist', arguments: { projectId } };
+  }
   return typedSavedSkillAction(text, projectId) ?? typedCommentAction(text, projectId);
 }
 
@@ -30,12 +37,22 @@ export async function executeTypedStudioAction(text: string, projectId: string |
 
 export function createStudioActionExecutor(deps: {
   navigateToComment: (input: unknown) => Promise<NavigateToCommentResult>;
+  playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
   runSavedSkill: (input: unknown) => SavedSkillResult;
 }): ExecuteStudioAction {
   return async input => {
     const proposal = parseActionProposal(input);
     if (!proposal.ok) return { status: 'denied', reason: 'Unsupported action.' };
-    if (proposal.value.tool === 'run_saved_skill') return deps.runSavedSkill(proposal.value);
-    return deps.navigateToComment(proposal.value);
+    switch (proposal.value.tool) {
+      case 'run_saved_skill':
+      case 'show_export_checklist':
+        return deps.runSavedSkill(proposal.value);
+      case 'play_latest_mix':
+        return deps.playLatestMix(proposal.value);
+      case 'navigate_to_comment':
+        return deps.navigateToComment(proposal.value);
+      default:
+        return { status: 'denied', reason: 'Unsupported action.' };
+    }
   };
 }

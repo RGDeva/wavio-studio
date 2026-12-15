@@ -66,7 +66,7 @@ export function SavedSkillsPanel({ projectId }: { projectId: string }) {
     if (current !== epoch.current) return;
     if (result.status === 'preview') setPreview(result);
     else if (result.status === 'executed') setOutput(result);
-    else setMessage(result.reason ?? 'Saved skill unavailable.');
+    else setMessage(('reason' in result ? result.reason : undefined) ?? 'Saved skill unavailable.');
     setBusy(false);
   };
 

@@ -5,7 +5,7 @@ import { getProjects, getFilesByProject, logActivity } from './db';
 import { getToolByName, runAgentChat } from './agentLoop';
 import { sanitizeToolResult, sanitizeArgs } from './copilotTools/envelope';
 import type { ProjectContext } from './copilotTypes';
-import { formatNavigateToComment, type NavigateToCommentResult } from './reviewNotes';
+import { formatNavigateToComment, formatPlayLatestMix, type NavigateToCommentResult, type PlayLatestMixResult } from './reviewNotes';
 import { formatSavedSkill, type SavedSkillResult } from './savedSkills';
 import { executeTypedStudioAction, type ExecuteStudioAction } from './studioActions';
 
@@ -277,8 +277,10 @@ function registerIpcHandlers(answerMixQuestion: (question: string, projectId: st
       if (action) {
         return {
           localOnly: true,
-          content: action.tool === 'run_saved_skill'
+          content: action.tool === 'run_saved_skill' || action.tool === 'show_export_checklist'
             ? formatSavedSkill(action.result as SavedSkillResult)
+            : action.tool === 'play_latest_mix'
+            ? formatPlayLatestMix(action.result as PlayLatestMixResult)
             : formatNavigateToComment(action.result as NavigateToCommentResult),
         };
       }

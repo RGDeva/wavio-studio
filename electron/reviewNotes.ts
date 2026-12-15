@@ -29,6 +29,10 @@ export type NavigateToCommentResult = {
   reason?: string;
 };
 
+export type PlayLatestMixResult =
+  | { status: 'opened_player'; target: 'player'; version: { projectId: string; versionId: string; versionNumber: number } }
+  | { status: 'not_found' | 'denied' | 'unavailable' | 'ambiguous'; reason?: string };
+
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
@@ -115,7 +119,7 @@ function searchTerms(value: string, includeKeyWords = false) {
   return [...keys, ...words(text.replace(/['’]s\b/giu, '')).filter(word => !searchStopwords.has(word))];
 }
 
-function playerAt(playerUrl: string | null, webBase: string, seconds: number): string | null {
+function authorizedPlayerUrl(playerUrl: string | null, webBase: string, seconds?: number): string | null {
   if (!playerUrl) return null;
   try {
     const base = new URL(webBase);
@@ -124,7 +128,7 @@ function playerAt(playerUrl: string | null, webBase: string, seconds: number): s
         url.username || url.password || !/^\/project-link\/[A-Za-z0-9_-]+$/.test(url.pathname)) return null;
     url.search = '';
     url.hash = '';
-    url.searchParams.set('t', String(seconds));
+    if (seconds !== undefined) url.searchParams.set('t', String(seconds));
     return url.href;
   } catch { return null; }
 }
@@ -157,6 +161,34 @@ export function createReviewNotesService(deps: {
         ? { status: 'ok', versions: result.versions.map(({ versionId, versionNumber, notes }) => ({ versionId, versionNumber, notes })) }
         : result;
     },
+    async playLatestMix(input: unknown): Promise<PlayLatestMixResult> {
+      const proposal = parseActionProposal(input);
+      if (!proposal.ok || proposal.value.tool !== 'play_latest_mix') {
+        return { status: 'denied', reason: 'Unsupported action.' };
+      }
+      const { projectId, ...extra } = proposal.value.arguments;
+      if (!isText(projectId) || projectId.length > 128 || Object.keys(extra).length) {
+        return { status: 'denied', reason: 'Provide only a Studio project ID.' };
+      }
+      const { result, current } = await list(projectId);
+      if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+      if (result.status !== 'ok') return { status: result.status };
+      if (!result.versions.length) return { status: 'not_found' };
+      const latestNumber = result.versions.reduce((max, version) => Math.max(max, version.versionNumber), 0);
+      const latest = result.versions.filter(version => version.versionNumber === latestNumber);
+      if (latest.length !== 1) return { status: 'ambiguous', reason: 'More than one version is marked latest.' };
+      const [{ playerUrl, versionId, versionNumber }] = latest;
+      const url = authorizedPlayerUrl(playerUrl, deps.webBase);
+      if (!url) return { status: 'unavailable', reason: 'The latest published version has no authorized player.' };
+      try {
+        await deps.openExternal(url);
+        return current()
+          ? { status: 'opened_player', target: 'player', version: { projectId, versionId, versionNumber } }
+          : { status: 'denied', reason: 'The Studio session changed.' };
+      } catch {
+        return current() ? { status: 'unavailable', reason: 'Could not open the version player.' } : { status: 'denied' };
+      }
+    },
     async execute(input: unknown): Promise<NavigateToCommentResult> {
       const proposal = parseActionProposal(input);
       if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
@@ -182,7 +214,7 @@ export function createReviewNotesService(deps: {
       if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };
-      const url = playerAt(version.playerUrl, deps.webBase, note.timestampSeconds);
+      const url = authorizedPlayerUrl(version.playerUrl, deps.webBase, note.timestampSeconds);
       if (!url) return { status: 'unavailable', note: resolved, reason: 'No authorized version player. FL seek is unavailable.' };
       try {
         await deps.openExternal(url);
@@ -193,6 +225,14 @@ export function createReviewNotesService(deps: {
       }
     },
   };
+}
+
+export function formatPlayLatestMix(result: PlayLatestMixResult): string {
+  if (result.status === 'opened_player') return `Opened the Wavi player for published mix v${result.version.versionNumber}.`;
+  if (result.reason) return result.reason;
+  if (result.status === 'not_found') return 'No published mix was found for this project.';
+  if (result.status === 'denied') return 'Studio does not have access to the published mix.';
+  return 'The latest published mix is unavailable.';
 }
 
 export function formatNavigateToComment(result: NavigateToCommentResult): string {

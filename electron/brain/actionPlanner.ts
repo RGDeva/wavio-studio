@@ -25,7 +25,7 @@ import {
   type ProjectCandidate, type VersionCandidate, type ClarificationOption,
 } from './actionResolution';
 import { authorizeAction, type ProjectAuthorization } from './actionAuthorization';
-import { typedCommentAction } from '../reviewNotes';
+import { typedStudioAction } from '../studioActions';
 
 export interface PlanInput {
   /** What the user actually asked. */
@@ -97,12 +97,12 @@ function summarise(
 /**
  * Run the pipeline.
  *
- * Order is deliberate: defer note navigation, refuse before proposing, validate before resolving,
+ * Order is deliberate: defer typed Studio actions, refuse before proposing, validate before resolving,
  * resolve before authorizing, authorize before summarising. Each step can only
  * narrow what the previous one allowed.
  */
 export function planAgentAction(input: PlanInput): ActionPlan {
-  if (typedCommentAction(input.question, null)) return { kind: 'none' };
+  if (typedStudioAction(input.question, null)) return { kind: 'none' };
 
   // 1. Requests the agent will not act on. A plain refusal is more useful than
   //    an unrelated suggestion, and it is recorded as a refusal.
@@ -206,7 +206,7 @@ export function planAgentAction(input: PlanInput): ActionPlan {
  * Returns null whenever it is not confident, which is most of the time.
  */
 export function inferProposalFromRequest(question: string): { tool: string; arguments: Record<string, unknown> } | null {
-  if (typedCommentAction(question, null)) return null;
+  if (typedStudioAction(question, null)) return null;
   const q = String(question ?? '').toLowerCase();
   const wantsLink = /\b(share|send)\b/.test(q) || /\b(make|create|generate|get)\b[^.]{0,30}\b(link|share link|project link)\b/.test(q);
   if (!wantsLink) return null;

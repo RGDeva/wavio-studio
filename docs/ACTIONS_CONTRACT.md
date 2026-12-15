@@ -1,4 +1,4 @@
-# Studio review note action v1
+# Studio actions v1
 
 Agent sends `POST http://127.0.0.1:47821/v1/actions` with
 `Content-Type: application/json` and `X-Wavi-Token` from the local
@@ -9,6 +9,8 @@ validator and executor in-process.
 If the overlay has no project selected, Studio only fills in the project when
 the local library has exactly one; otherwise it asks the user to choose rather
 than guessing from recency. Agent still sends an explicit project ID.
+
+## Navigate to a review note
 
 ```json
 {
@@ -79,6 +81,32 @@ root-relative path, or `null` if none). An empty `versions` array is valid.
 `unavailable`. Studio does not read `asset_comments` directly. The web
 endpoint and player support for `?t=` are separate integration work.
 
+## Play the latest published mix
+
+For “Play the latest mix,” send:
+
+```json
+{ "version": 1, "tool": "play_latest_mix", "arguments": { "projectId": "local-studio-project-id" } }
+```
+
+Studio uses the highest published `versionNumber` from the authenticated
+endpoint above. It opens only that version's authorized Project Link on
+`WEB_BASE`, with no timestamp. It does not fall back to an older link or local
+bounce when the latest version has no authorized player.
+
+```json
+{
+  "status": "opened_player",
+  "target": "player",
+  "version": { "projectId": "local-studio-project-id", "versionId": "published-v2-id", "versionNumber": 2 }
+}
+```
+
+Other statuses: `not_found` (no project or published version), `unavailable`
+(no authorized player, unavailable source, or failed open), `denied` (invalid
+arguments or session/access denied), or `ambiguous` (tied version numbers).
+An optional `reason` explains the outcome. This is not playback verification.
+
 ## Local saved workflow skills
 
 Project Detail → Versions → Saved skills can save a review checklist, export
@@ -110,3 +138,44 @@ project. Success returns `{ "status": "executed", "output": { ... } }`.
 Failures report `denied`, `not_found`, `unavailable`, or `expired`.
 Typed chat supports `Preview skill Bounce review` and then
 `Run skill <previewId>`. No phone or remote execution transport is exposed.
+
+### Show my export checklist
+
+This previews the account's sole saved **Export preset** as a checklist of
+instructions. It never runs an export. Save a preset in Project Detail →
+Versions → Saved skills. If several exist, preview one by name with
+`run_saved_skill`.
+
+```json
+{ "version": 1, "tool": "show_export_checklist", "arguments": { "projectId": "local-studio-project-id" } }
+```
+
+```json
+{
+  "status": "preview",
+  "previewId": "<preview-id>",
+  "preview": {
+    "projectId": "local-studio-project-id",
+    "projectName": "Glass Harbor",
+    "skill": { "id": "<skill-id>", "name": "Mix export", "kind": "export_preset", "items": ["Export WAV at 48 kHz"] },
+    "inputSchema": { "projectId": { "type": "string", "required": true } },
+    "permissions": ["read_project"],
+    "action": "show_export_preset"
+  }
+}
+```
+
+After explicit confirmation, send:
+
+```json
+{
+  "version": 1,
+  "tool": "show_export_checklist",
+  "arguments": { "projectId": "local-studio-project-id", "previewId": "<preview-id>" }
+}
+```
+
+Success returns `status: "executed"` and `output` containing the same
+object as `preview` above. The existing typed `Run skill <previewId>` also
+works. Failures return `not_found`, `ambiguous`, `denied`, or `expired`
+with a `reason`.

@@ -45,7 +45,7 @@ it('saves skills per account, previews the declared action, and runs once via th
   expect(createSavedSkillsService(deps).create(draft)).toMatchObject({ ok: true });
   const skills = createSavedSkillsService(deps);
   const navigateToComment = vi.fn();
-  const execute = createStudioActionExecutor({ navigateToComment, runSavedSkill: skills.execute });
+  const execute = createStudioActionExecutor({ navigateToComment, playLatestMix: vi.fn(), runSavedSkill: skills.execute });
   expect(skills.list()).toHaveLength(1);
   const request = { tool: 'run_saved_skill', version: 1, arguments: { skillName: 'Bounce review', inputs: { projectId: 'glass' } } };
   expect(typedStudioAction('Preview skill Bounce review', 'glass')).toEqual(request);
@@ -84,6 +84,43 @@ it('saves skills per account, previews the declared action, and runs once via th
   expect(skills.list()).toEqual([]);
   expect(await execute(request)).toMatchObject({ status: 'denied' });
   expect(navigateToComment).not.toHaveBeenCalled();
+});
+
+it('previews and runs the sole saved export preset as an export checklist', async () => {
+  let stored: SavedSkill[] = [];
+  let account = 'producer';
+  let sequence = 0;
+  const skills = createSavedSkillsService({
+    account: () => account, generation: () => 0,
+    load: owner => owner === 'producer' ? stored : [],
+    save: (_owner, rows) => { stored = rows; },
+    projectName: id => id === 'glass' || id === 'blue' ? id : null,
+    uuid: () => (++sequence).toString(16), now: () => 0,
+  });
+  skills.create({ name: 'Mix review', kind: 'review_checklist', items: ['Listen for clicks'] });
+  const execute = createStudioActionExecutor({
+    navigateToComment: vi.fn(), playLatestMix: vi.fn(), runSavedSkill: skills.execute,
+  });
+  const action = { version: 1, tool: 'show_export_checklist', arguments: { projectId: 'glass' } };
+  const typed = typedStudioAction('Show my export checklist', 'glass');
+  expect(typed).toEqual(action);
+  expect(await execute(typed)).toMatchObject({ status: 'not_found' });
+  const draft = { name: 'Mix export', kind: 'export_preset', items: ['Export WAV at 48 kHz'] };
+  skills.create(draft);
+  const review = await execute(typedStudioAction('Preview skill Mix review', 'glass'));
+  const preview = await execute(action);
+  if (review.status !== 'preview' || preview.status !== 'preview') throw new Error('Expected skill previews');
+  expect(preview.preview).toMatchObject({ skill: draft, action: 'show_export_preset', permissions: ['read_project'] });
+  const run = (previewId: string, projectId = 'glass') => execute({ ...action, arguments: { projectId, previewId } });
+  expect(await run(review.previewId)).toMatchObject({ status: 'denied' });
+  expect(await run(preview.previewId, 'blue')).toMatchObject({ status: 'denied' });
+  account = 'guest';
+  expect(await run(preview.previewId)).toMatchObject({ status: 'denied' });
+  account = 'producer';
+  expect(await run(preview.previewId)).toEqual({ status: 'executed', output: preview.preview });
+  expect(await run(preview.previewId)).toMatchObject({ status: 'expired' });
+  skills.create({ ...draft, name: 'Alt export' });
+  expect(await execute(action)).toMatchObject({ status: 'ambiguous' });
 });
 
 it('displays preset or label items without granting caller-supplied permissions', () => {

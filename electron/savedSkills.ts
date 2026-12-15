@@ -93,8 +93,16 @@ export function createSavedSkillsService(deps: {
     execute(input: unknown): SavedSkillResult {
       const proposal = parseActionProposal(input);
       const account = deps.account();
-      if (!proposal.ok || proposal.value.tool !== 'run_saved_skill' || !account) return fail('denied', 'Sign in and provide a saved skill action.');
-      const args = proposal.value.arguments;
+      if (!proposal.ok || !account || !['run_saved_skill', 'show_export_checklist'].includes(proposal.value.tool)) {
+        return fail('denied', 'Sign in and provide a saved skill action.');
+      }
+      const exportChecklist = proposal.value.tool === 'show_export_checklist';
+      let args = proposal.value.arguments;
+      if (exportChecklist) {
+        if (!hasOnly(args, ['projectId', 'previewId'])) return fail('denied', 'Provide a project ID and optional preview ID.');
+        const { projectId, previewId } = args;
+        args = { inputs: { projectId }, ...(previewId !== undefined ? { previewId } : {}) };
+      }
       const inputs = args.inputs;
       if (!record(inputs) || !hasOnly(inputs, ['projectId']) || !boundedText(inputs.projectId, 128)) {
         return fail('denied', 'Select a Studio project.');
@@ -110,20 +118,26 @@ export function createSavedSkillsService(deps: {
         if (entry.account !== account || entry.generation !== generation || entry.preview.projectId !== projectId) {
           return fail('denied', 'This preview does not belong to the current session and project.');
         }
+        if (exportChecklist && entry.preview.skill.kind !== 'export_preset') {
+          return fail('denied', 'This preview is not for an export checklist.');
+        }
         pending.delete(args.previewId);
         if (!deps.projectName(projectId)) return fail('not_found', 'The Studio project was not found.');
         return { status: 'executed', output: entry.preview };
       }
-      if (!hasOnly(args, ['skillId', 'skillName', 'inputs']) ||
+      if (!exportChecklist && (!hasOnly(args, ['skillId', 'skillName', 'inputs']) ||
           !(boundedText(args.skillId, 128) && args.skillName === undefined ||
-            boundedText(args.skillName, 80) && args.skillId === undefined)) {
+            boundedText(args.skillName, 80) && args.skillId === undefined))) {
         return fail('denied', 'Provide exactly one saved skill ID or name.');
       }
       const projectName = deps.projectName(projectId);
       if (!projectName) return fail('not_found', 'The Studio project was not found.');
-      const skill = deps.load(account).find(skill => skill.id === args.skillId ||
+      const skills = deps.load(account);
+      const presets = exportChecklist ? skills.filter(skill => skill.kind === 'export_preset') : [];
+      if (presets.length > 1) return { status: 'ambiguous', reason: 'More than one export preset is saved. Preview a skill by name.' };
+      const skill = exportChecklist ? presets[0] : skills.find(skill => skill.id === args.skillId ||
         typeof args.skillName === 'string' && skill.name.toLowerCase() === args.skillName.trim().toLowerCase());
-      if (!skill) return fail('not_found', 'No matching saved skill was found in this account.');
+      if (!skill) return fail('not_found', exportChecklist ? 'No export preset is saved in this account.' : 'No matching saved skill was found in this account.');
       const preview: SkillPreview = {
         projectId, projectName, skill, inputSchema: { projectId: { type: 'string', required: true } },
         permissions: ['read_project'], action: actions[skill.kind],
