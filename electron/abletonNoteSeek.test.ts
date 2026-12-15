@@ -96,7 +96,7 @@ describe('Ableton note seek', () => {
   });
   it('converts the resolved note to Live beats and verifies playback instead of opening Wavi', async () => {
     const { adapter, commands } = await fakeLive(({ command }) => command === 'get_state'
-      ? { tempo: 120 } : { current_song_time: 24.1, is_playing: true });
+      ? { tempo: 120, current_song_time: 24.1, is_playing: true } : {});
     const { service, openExternal } = reviewNotes(adapter);
     expect(await service.execute(request)).toMatchObject({
       status: 'seek_verified', target: 'ableton', note: { ...note, versionId: 'published-v1' },
@@ -104,7 +104,27 @@ describe('Ableton note seek', () => {
     expect(commands).toEqual([
       { protocol, command: 'get_state' },
       { protocol, command: 'seek_play', set_path: setPath, tempo: 120, beats: 24 },
+      { protocol, command: 'get_state' },
     ]);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('waits for Live to apply the seek and accepts a playhead that has advanced', async () => {
+    let seekAccepted = false;
+    let polls = 0;
+    const stale = { current_song_time: 0, is_playing: false };
+    const { adapter, commands } = await fakeLive(({ command }) => {
+      if (command === 'seek_play') {
+        seekAccepted = true;
+        return stale;
+      }
+      if (!seekAccepted) return { tempo: 120, ...stale };
+      if (++polls < 3) return stale;
+      return { is_playing: true, current_song_time: 24.6 };
+    });
+    const { service, openExternal } = reviewNotes(adapter);
+    expect(await service.execute(request)).toMatchObject({ status: 'seek_verified', target: 'ableton' });
+    expect(commands).toHaveLength(5);
     expect(openExternal).not.toHaveBeenCalled();
   });
 
@@ -117,6 +137,21 @@ describe('Ableton note seek', () => {
     const { adapter } = await fakeLive(({ command }) => command === 'get_state' ? { tempo: 120 } : response);
     const { service, openExternal } = reviewNotes(adapter);
     expect(await service.execute(request)).toMatchObject({ status: 'opened_player', target: 'player' });
+    expect(openExternal).toHaveBeenCalledWith('https://review.test/project-link/v1-link?t=12');
+  });
+
+  it('falls back after polling times out even if the seek reply claimed playback', async () => {
+    let seekAccepted = false;
+    const { adapter, commands } = await fakeLive(({ command }) => {
+      if (command === 'seek_play') {
+        seekAccepted = true;
+        return { current_song_time: 24, is_playing: true };
+      }
+      return seekAccepted ? { current_song_time: 48, is_playing: true } : { tempo: 120 };
+    });
+    const { service, openExternal } = reviewNotes(adapter);
+    expect(await service.execute(request)).toMatchObject({ status: 'opened_player', target: 'player' });
+    expect(commands.length).toBeGreaterThan(3);
     expect(openExternal).toHaveBeenCalledWith('https://review.test/project-link/v1-link?t=12');
   });
 
