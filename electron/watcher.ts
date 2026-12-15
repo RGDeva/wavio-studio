@@ -692,7 +692,7 @@ export class WatcherManager {
   /**
    * Called from handleDependencyFile on 'add' events for supported file types.
    * Checks whether the new file matches any missing candidate and reconciles.
-   * Returns true if a verified cloud asset makes normal ingestion unnecessary.
+   * Returns true if neither ingestion nor bounce detection needs to run.
    */
   private async tryReconcile(newPath: string, stats: fs.Stats, projectId?: string): Promise<boolean> {
     if (getFileByPath(newPath)) return false;
@@ -701,12 +701,19 @@ export class WatcherManager {
 
     const newName = path.basename(newPath);
     const reconcile = (candidate: typeof missing[number], confidence: 'high' | 'medium') => {
-      const canReuseAsset = reconcileMovedFile({ id: candidate.id, newPath, newSize: stats.size, newMtime: stats.mtime.toISOString() });
+      const canSkipIngestion = reconcileMovedFile({
+        id: candidate.id,
+        newPath,
+        newSize: stats.size,
+        newMtime: stats.mtime.toISOString(),
+        verifiedChecksum: confidence === 'high' ? candidate.checksum : null,
+      });
       const timer = this.pendingReconciliation.get(candidate.file_path);
       if (timer) { clearTimeout(timer); this.pendingReconciliation.delete(candidate.file_path); }
       const event = confidence === 'high' ? 'Moved/renamed' : 'Moved/renamed (name+size)';
       logActivity({ id: generateId(), type: 'file_reconciled', message: `${event}: ${path.basename(candidate.file_path)} → ${newName}`, metadata: { from: candidate.file_path, to: newPath, confidence } });
-      return canReuseAsset;
+      this.onEvent({ type: 'dependency_found', filePath: newPath, projectId, timestamp: new Date().toISOString() });
+      return canSkipIngestion;
     };
 
     // Fast path: match by checksum (most reliable — requires reading file)

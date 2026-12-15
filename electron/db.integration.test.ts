@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { associateUnclaimedFilesInDirectory, getBounceCandidateById, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
+import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
 
@@ -168,6 +168,63 @@ it('keeps the original bounce prompt actionable when an unsynced export is renam
     ])));
     expect(getPendingBounceCandidates()).toMatchObject([{ id: pending.id, file_path: renamed, file_name: 'Mix v2.wav', project_id: 'song' }]);
     expect(existsSync(getBounceCandidateById(pending.id).file_path)).toBe(true);
+  } finally {
+    await watcher.stopAll();
+    clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
+    for (const timer of watcher['pendingReconciliation'].values()) clearTimeout(timer);
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { scenario: 'different bytes with the same name and size', contents: 'mix B', dismissed: false },
+  { scenario: 'the same bytes at a previously dismissed path', contents: 'mix A', dismissed: true },
+])('retires the stale bounce prompt for $scenario', async ({ contents, dismissed }) => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-bounce-prompt-retire-'));
+  const db = initDatabaseForTesting(':memory:');
+  const onEvent = vi.fn();
+  const watcher = new WatcherManager(db, onEvent);
+  try {
+    const dir = join(root, 'Exports');
+    mkdirSync(join(dir, 'Alternate'), { recursive: true });
+    const projectPath = join(root, 'song.rpp');
+    const now = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: 'song', project_name: 'Song', file_path: projectPath, daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    watcher['projectMap'].set(projectPath, 'song');
+    const original = join(dir, 'Mix.wav');
+    const destination = join(dir, 'Alternate', 'Mix.wav');
+    const originalContents = 'mix A';
+    const checksum = createHash('sha256').update(contents).digest('hex');
+    if (dismissed) {
+      addBounceCandidate({ id: 'dismissed', project_id: 'song', file_path: destination, file_name: 'Mix.wav', file_size: contents.length, checksum, role: 'mix', detected_at: now });
+      resolveBounceCandidate('dismissed', 'ignored');
+    }
+
+    writeFileSync(original, originalContents);
+    watcher['handleFileEvent']('add', original);
+    await vi.waitFor(() => {
+      expect(getPendingBounceCandidates()).toMatchObject([{ file_path: original }]);
+      expect(getSyncQueue()).toMatchObject([{ project_id: 'song', status: 'pending' }]);
+    });
+    const originalPrompt = getBounceCandidateByPath(original);
+    const [upload] = getSyncQueue() as Array<{ id: string; file_id: string }>;
+    updateSyncItem(upload.id, { status: 'failed' });
+    rmSync(original);
+    watcher['handleFileEvent']('unlink', original);
+    writeFileSync(destination, contents);
+    watcher['handleFileEvent']('add', destination);
+    await vi.waitFor(() => expect(getFileById(upload.file_id)).toMatchObject({ file_path: destination, checksum, local_status: 'present' }));
+
+    if (dismissed) {
+      expect(getBounceCandidateByPath(destination)).toMatchObject({ id: 'dismissed', checksum, status: 'ignored' });
+      expect(getPendingBounceCandidates()).toEqual([]);
+      expect(onEvent).toHaveBeenCalledWith(expect.objectContaining({ type: 'dependency_found', filePath: destination }));
+    } else {
+      await vi.waitFor(() => expect(getPendingBounceCandidates()).toMatchObject([{ file_path: destination, checksum }]));
+      expect(getBounceCandidateByPath(destination).id).not.toBe(originalPrompt.id);
+    }
+    expect(getBounceCandidateById(originalPrompt.id)).toBeUndefined();
   } finally {
     await watcher.stopAll();
     clearTimeout(watcher['_assocEngineTimer'] ?? undefined);

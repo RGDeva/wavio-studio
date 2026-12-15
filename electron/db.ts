@@ -1481,14 +1481,15 @@ export function getMissingFiles(): Array<{ id: string; file_path: string; file_n
 /**
  * Reconcile a rename/move: repoint an existing file record to its new path.
  * Preserves the original id, project_id, cloud_asset_id, tags, and analysis,
- * and retargets any pending bounce confirmation to the new path.
- * Returns whether the current project's existing asset can be reused.
+ * and retargets a pending bounce confirmation only for verified content at an untracked destination.
+ * Returns whether the existing asset can be reused without running ingestion or bounce detection.
  */
 export function reconcileMovedFile(opts: {
   id: string;
   newPath: string;
   newSize: number;
   newMtime: string;
+  verifiedChecksum: string | null;
 }): boolean {
   return db.transaction(() => {
     const fileName = path.basename(opts.newPath);
@@ -1506,12 +1507,17 @@ export function reconcileMovedFile(opts: {
       { sync_status: string; reconciled_from: string; project_id: string | null } | undefined;
     if (!moved) return false;
 
-    db.prepare(`
-      UPDATE OR REPLACE bounce_candidates
+    const retargeted = db.prepare(`
+      UPDATE bounce_candidates
       SET file_path = ?, file_name = ?, file_size = ?, project_id = ?
       WHERE file_path = ? AND status = 'pending'
-    `).run(opts.newPath, fileName, opts.newSize, moved.project_id, moved.reconciled_from);
-    return moved.sync_status === 'synced';
+        AND checksum = ?
+        AND NOT EXISTS (SELECT 1 FROM bounce_candidates WHERE file_path = ?)
+    `).run(opts.newPath, fileName, opts.newSize, moved.project_id, moved.reconciled_from, opts.verifiedChecksum, opts.newPath);
+    const retired = retargeted.changes ? 0 : db.prepare(
+      "DELETE FROM bounce_candidates WHERE file_path = ? AND status = 'pending'"
+    ).run(moved.reconciled_from).changes;
+    return moved.sync_status === 'synced' && !retired;
   })();
 }
 
