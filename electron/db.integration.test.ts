@@ -23,12 +23,38 @@ import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { getProjectShareExclusions, getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, setProjectShareExclusion, upsertFile, upsertProject } from './db';
+import { associateUnclaimedFilesInDirectory, getFileById, getProjectShareExclusions, getVersionsByProject, initDatabaseForTesting, recordSyncedBounce, setProjectShareExclusion, updateFileSyncStatus, upsertFile, upsertProject, upsertStandaloneFile } from './db';
 import { selectPublishFiles } from './adapters/common';
 
 vi.mock('better-sqlite3', async () => {
   const { NATIVE_SQLITE_PATH } = await import('./test-helpers/native-sqlite');
   return { default: require(NATIVE_SQLITE_PATH) };
+});
+
+it.each([
+  ['Song_1', 'SongX1'],
+  ['Song%1', 'SongX1'],
+  ['Song\\Mix', 'SongMix'],
+])('claims only files under the literal directory %s', (folder, sibling) => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const dir = join(tmpdir(), folder);
+    const now = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: 'song', project_name: folder, file_path: join(dir, 'song.rpp'), daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    for (const [id, fileDir] of [
+      ['nested', join(dir, 'Exports')],
+      ['sibling', join(tmpdir(), sibling)],
+      ['similar-prefix', dir + '2'],
+    ]) {
+      upsertStandaloneFile({ id, file_path: join(fileDir, 'Mix.wav'), file_name: 'Mix.wav', file_type: 'wav', file_size: 5, checksum: id, created_at: now, modified_at: now });
+      updateFileSyncStatus(id, 'synced', undefined, id + '-asset');
+    }
+
+    expect(associateUnclaimedFilesInDirectory('song', dir)).toBe(1);
+    expect(getFileById('nested')).toMatchObject({ project_id: 'song' });
+    expect(getFileById('sibling')).toMatchObject({ project_id: null, sync_status: 'synced', cloud_asset_id: 'sibling-asset' });
+    expect(getFileById('similar-prefix')).toMatchObject({ project_id: null });
+  } finally { db.close(); }
 });
 
 it('the Versions query shows overwritten and renamed bounces without retry duplicates', () => {

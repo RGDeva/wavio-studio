@@ -869,9 +869,9 @@ export function findProjectForDirectory(dir: string): { id: string; file_path: s
  * another project.  Returns the number of rows updated.
  */
 export function associateUnclaimedFilesInDirectory(projectId: string, dir: string): number {
-  const prefix = dir + path.sep;
+  const prefix = (dir + path.sep).replace(/[\\%_]/g, '\\$&');
   const rows = db.prepare(
-    "SELECT id, file_path FROM files WHERE project_id IS NULL AND (file_path = ? OR file_path LIKE ?)"
+    "SELECT id, file_path FROM files WHERE project_id IS NULL AND (file_path = ? OR file_path LIKE ? ESCAPE '\\')"
   ).all(dir, prefix + '%') as { id: string; file_path: string }[];
 
   if (rows.length === 0) return 0;
