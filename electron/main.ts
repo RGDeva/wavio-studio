@@ -1763,7 +1763,7 @@ ipcMain.handle('project:createLink', async (_e, opts: {
   // in-flight dedup, no retry, outcome-unknown on ambiguity) — the obsolete
   // legacy-endpoint create path is gone. Response keeps the legacy
   // { trackingId, linkUrl } shape for existing callers.
-  const cloudProjectId = opts.cloudProjectId ?? (getProjectById(opts.projectId) as any)?.cloud_id;
+  const cloudProjectId = opts.cloudProjectId ?? (getProjectById(opts.projectId) as any)?.cloud_id ?? (opts.projectVersionId ? opts.projectId : null);
   const { stale, value: created } = await plCoordinator.runCreate(
     normalizeCreateKey({ projectId: cloudProjectId, projectVersionId: versionId ?? undefined, allowDownload: opts.allowDownload, expiresAt: opts.expiresAt ?? null, collaboratorMode: opts.collaboratorMode === 'comment' ? 'comment' : 'view' }),
     () => createProjectLinkFlow(plServiceDeps(token), {
@@ -3198,7 +3198,7 @@ ipcMain.handle('daw:buildPortableHandoff', async (_e, opts: {
     targetDawId,
     assets: assets.map(({ bpm: _b, ...a }) => a),
     bpm,
-    sourceVersionLabel: latest ? `v${latest.version_number}` : null,
+    sourceVersionLabel: latest?.version_number != null ? `v${latest.version_number}` : null,
     lineage: restored
       ? { sourceProjectRef: restored.source_project_id, sourceVersionRef: restored.source_version_id }
       : null,

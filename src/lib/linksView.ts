@@ -62,8 +62,8 @@ export function filterLinks(links: LinkListItem[], filters: LinkFilters, now: Da
 }
 
 /** Whether we know enough to recreate this link with different permissions. */
-export function canDuplicate(link: Pick<LinkListItem, 'kind' | 'asset_id' | 'project_id'>): boolean {
-  return link.kind === 'listen' ? !!link.asset_id : !!link.project_id;
+export function canDuplicate(link: Pick<LinkListItem, 'kind' | 'asset_id' | 'project_id' | 'version_id'>): boolean {
+  return link.kind === 'listen' ? !!link.asset_id : !!link.project_id && !!link.version_id;
 }
 
 /** Display name shown as the row title. */
