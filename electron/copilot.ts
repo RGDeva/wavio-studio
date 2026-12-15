@@ -274,9 +274,12 @@ function registerIpcHandlers(answerMixQuestion: (question: string, projectId: st
         execute: executeStudioAction,
       });
       if (action) {
-        return action.tool === 'run_saved_skill'
-          ? formatSavedSkill(action.result as SavedSkillResult)
-          : formatNavigateToComment(action.result as NavigateToCommentResult);
+        return {
+          localOnly: true,
+          content: action.tool === 'run_saved_skill'
+            ? formatSavedSkill(action.result as SavedSkillResult)
+            : formatNavigateToComment(action.result as NavigateToCommentResult),
+        };
       }
       const answer = await answerMixQuestion(latest.content, context?.projectId ?? null);
       if (answer !== null) return answer;

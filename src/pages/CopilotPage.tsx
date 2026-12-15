@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Send, Zap, Trash2, BookOpen, Plus, ScanSearch, Loader2, X, FolderGit2 } from 'lucide-react';
 import { api } from '../lib/api';
+import { copilotHistory } from '../lib/copilotHistory';
 
-interface Msg { id: string; role: 'user'|'assistant'; content: string; ts: string; }
+interface Msg { id: string; role: 'user'|'assistant'; content: string; ts: string; localOnly?: boolean; }
 
 interface DiscoveryProgress {
   phase: 'scanning' | 'importing' | 'done' | 'cancelled' | 'limit_reached';
@@ -133,13 +134,18 @@ export function CopilotPage({ visible }: { visible?: boolean }) {
         return;
       }
 
-      const history = [...messages, userMsg].map(m => ({ role: m.role as 'user'|'assistant', content: m.content }));
+      const history = copilotHistory([...messages, userMsg]);
       const reply = await api.copilot.chat(history, ctx).catch(() => 'Copilot unavailable — ensure you are signed in.' as const);
       if (typeof reply === 'object' && reply !== null && 'pendingConfirmation' in reply) {
         // Gated tool: show the confirmation card. Nothing has executed yet —
         // the envelope enforces this in the main process.
         setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: reply.content, ts: new Date().toISOString() }]);
         setPendingConfirm({ ...reply.pendingConfirmation, ctx });
+      } else if (typeof reply === 'object' && reply?.localOnly) {
+        setMessages(prev => [
+          ...prev.map(m => m.id === userMsg.id ? { ...m, localOnly: true } : m),
+          { id: crypto.randomUUID(), role: 'assistant', content: reply.content, ts: new Date().toISOString(), localOnly: true },
+        ]);
       } else {
         setMessages(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', content: reply as string, ts: new Date().toISOString() }]);
       }

@@ -107,9 +107,11 @@ export interface SafeContribution {
   revision: string | null;
 }
 
-/** Reply from copilot chat: plain text, or text plus a pending confirmation
- *  that the renderer must surface as a card (the model cannot self-confirm). */
+/** Local-only replies render in chat but must not become assistant context. */
 export type CopilotChatReply = string | {
+  content: string;
+  localOnly: true;
+} | {
   content: string;
   pendingConfirmation: { tool: string; params: Record<string, unknown>; summary: string };
 };

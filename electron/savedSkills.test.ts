@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import { createSavedSkillsService, type SavedSkill } from './savedSkills';
+import { createSavedSkillsService, formatSavedSkill, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor, executeTypedStudioAction, typedStudioAction } from './studioActions';
+import { copilotHistory } from '../src/lib/copilotHistory';
 
 it('lets a projectless overlay navigate with one project, but does not guess when there are two', async () => {
   const text = "Take me to Maya's vocal note";
@@ -45,6 +46,14 @@ it('saves skills per account, previews the declared action, and runs once via th
     },
   });
   if (response.status !== 'preview') throw new Error('No preview');
+  const localReply = formatSavedSkill(response);
+  expect(localReply).toContain(draft.items[0]);
+  const nextQuestion = { role: 'user', content: 'What changed?' };
+  expect(copilotHistory([
+    { role: 'user', content: 'Preview skill Bounce review', localOnly: true },
+    { role: 'assistant', content: localReply, localOnly: true },
+    nextQuestion,
+  ])).toEqual([nextQuestion]);
   const run = typedStudioAction(`Run skill ${response.previewId}`, 'glass');
   account = 'different';
   expect(skills.list()).toEqual([]);

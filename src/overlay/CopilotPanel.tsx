@@ -4,6 +4,8 @@ import type { ChatMessage as ChatMsg, ProjectContext, CopilotMode, ToolOutput } 
 import { ChatMessage } from './ChatMessage';
 import { ProjectContext as ProjectContextPanel } from './ProjectContext';
 import { typedStudioAction } from '../../electron/studioActions';
+import { copilotHistory } from '../lib/copilotHistory';
+import type { CopilotChatReply } from '../lib/api';
 
 declare global {
   interface Window {
@@ -11,7 +13,7 @@ declare global {
       close: () => void;
       getProjectContext: () => Promise<ProjectContext | null>;
       runTool: (toolName: string, params: Record<string, unknown>) => Promise<ToolOutput>;
-      chat: (messages: Array<{ role: string; content: string }>, context: ProjectContext | null) => Promise<string>;
+      chat: (messages: Array<{ role: string; content: string }>, context: ProjectContext | null) => Promise<CopilotChatReply>;
       on: (channel: string, cb: (...args: unknown[]) => void) => void;
       off: (channel: string, cb: (...args: unknown[]) => void) => void;
     };
@@ -134,15 +136,20 @@ export function CopilotPanel() {
       const lower = trimmed.toLowerCase();
       const toolOutputs: ToolOutput[] = [];
       let responseText = '';
+      let localOnly = false;
 
       const chat = async () => {
         const reply = await copilot.chat(
-          [...messages, userMsg].map((m) => ({ role: m.role, content: m.content })),
+          copilotHistory([...messages, userMsg]),
           context
         );
+        if (typeof reply === 'object' && reply?.localOnly) {
+          localOnly = true;
+          return reply.content;
+        }
         return typeof reply === 'string'
           ? reply
-          : `${(reply as any)?.content ?? ''}\n\nOpen the Copilot page in Wavi Studio to confirm this action.`;
+          : `${reply.content}\n\nOpen the Copilot page in Wavi Studio to confirm this action.`;
       };
       if (typedStudioAction(trimmed, context?.projectId ?? null)) {
         responseText = await chat();
@@ -187,8 +194,8 @@ export function CopilotPanel() {
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantId
-            ? { ...m, content: responseText, toolOutputs: toolOutputs.length ? toolOutputs : undefined }
-            : m
+            ? { ...m, content: responseText, localOnly, toolOutputs: toolOutputs.length ? toolOutputs : undefined }
+            : localOnly && m.id === userMsg.id ? { ...m, localOnly } : m
         )
       );
     } catch (err) {
