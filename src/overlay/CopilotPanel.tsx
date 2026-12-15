@@ -143,7 +143,7 @@ export function CopilotPanel() {
           copilotHistory([...messages, userMsg]),
           context
         );
-        if (typeof reply === 'object' && reply?.localOnly) {
+        if (typeof reply === 'object' && reply !== null && 'localOnly' in reply) {
           localOnly = true;
           return reply.content;
         }

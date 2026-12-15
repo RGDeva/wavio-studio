@@ -9,6 +9,16 @@ interface ProfileSession {
   verifyOwner: (token: string) => Promise<string | null>;
 }
 
+export function rememberVerifiedProfileOwner(deps: Pick<ProfileSession, 'getToken' | 'getOwner'> & {
+  bindOwner: (owner: string) => void;
+}, verified: { token: string; owner: string }): boolean {
+  if (deps.getToken() !== verified.token) return false;
+  const owner = boundProfileOwner(deps.getOwner());
+  if (owner) return owner === verified.owner;
+  deps.bindOwner(verified.owner);
+  return true;
+}
+
 export async function resolveProfileOwner(deps: ProfileSession, incoming?: { token: string; owner: string }) {
   const token = deps.getToken();
   const savedOwner = deps.getOwner();

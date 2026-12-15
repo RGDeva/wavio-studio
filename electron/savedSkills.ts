@@ -10,6 +10,12 @@ export interface SavedSkill {
   items: string[];
 }
 
+export function savedSkillsAccount(session: { getToken(): string | null; getOwner(): string | null }): string | null {
+  if (!session.getToken()) return null;
+  const owner = session.getOwner();
+  return typeof owner === 'string' && /^acct_[a-f0-9]{20}$/.test(owner) ? owner : null;
+}
+
 export interface SkillPreview {
   projectId: string;
   projectName: string;

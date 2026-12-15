@@ -16,8 +16,9 @@ import crypto from 'crypto';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resolveProfileOwner, signOutProfile } from './profileLogout';
+import { rememberVerifiedProfileOwner, resolveProfileOwner, signOutProfile } from './profileLogout';
 import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
+import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 
 it('binds the verified owner before clearing a legacy profile session', async () => {
   let owner: string | null = null;
@@ -36,6 +37,36 @@ it('binds the verified owner before clearing a legacy profile session', async ()
   expect(owner).toBe('acct_original');
   expect(token).toBeNull();
   expect(archiveProfile).not.toHaveBeenCalled();
+});
+
+it('keeps verified legacy skills available after offline restart without letting stale responses claim the profile', async () => {
+  let owner: string | null = 'legacy-unverified';
+  let token: string | null = 'restored-token';
+  const original = 'acct_' + 'a'.repeat(20);
+  const other = 'acct_' + 'b'.repeat(20);
+  const session = {
+    getToken: () => token, getOwner: () => owner, hasSavedSession: () => token !== null,
+    bindOwner: (value: string) => { owner = value; },
+    verifyOwner: vi.fn(async () => null),
+  };
+  expect(rememberVerifiedProfileOwner(session, { token: 'stale-token', owner: other })).toBe(false);
+  expect(savedSkillsAccount(session)).toBeNull();
+  expect(rememberVerifiedProfileOwner(session, { token, owner: original })).toBe(true);
+  expect(rememberVerifiedProfileOwner(session, { token, owner: other })).toBe(false);
+  const disk = new Map<string, SavedSkill[]>();
+  const skills = () => createSavedSkillsService({
+    account: () => savedSkillsAccount(session), generation: () => 0,
+    load: account => disk.get(account) ?? [], save: (account, rows) => { disk.set(account, rows); },
+    projectName: () => 'Glass Harbor', uuid: () => 'skill-id', now: () => 0,
+  });
+  const draft = { name: 'Bounce review', kind: 'review_checklist', items: ['Check the vocal'] };
+  expect(skills().create(draft)).toMatchObject({ ok: true });
+  expect(skills().list()).toMatchObject([draft]);
+  const archiveProfile = vi.fn();
+  await signOutProfile({ ...session, archiveProfile, clearSession: () => { token = null; } });
+  expect(session.verifyOwner).not.toHaveBeenCalled();
+  expect(archiveProfile).not.toHaveBeenCalled();
+  expect(skills().list()).toEqual([]);
 });
 
 it('does not let a newly verified account claim an unbound profile with an expired token', async () => {

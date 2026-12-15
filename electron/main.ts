@@ -19,10 +19,10 @@ import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsa
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
-import { resolveProfileOwner, signOutProfile } from './profileLogout';
+import { rememberVerifiedProfileOwner, resolveProfileOwner, signOutProfile } from './profileLogout';
 import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
-import { createSavedSkillsService, typedSavedSkillAction, type SavedSkill } from './savedSkills';
+import { createSavedSkillsService, savedSkillsAccount, typedSavedSkillAction, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
@@ -732,7 +732,7 @@ app.whenReady().then(async () => {
           );
           if (stale) return { kind: 'failure' as const, reason: 'stale_session' as const };
           if (res.kind === 'failure') return { kind: 'failure' as const, reason: mapLinkFailure(res.reason) };
-          captureAccountId(res.accountId);
+          captureAccountId(res.accountId, token);
           const dbm = require('./db');
           // Persist authoritative truth exactly as the IPC path does.
           const cachedAll = (dbm.getLinks() as any[]).map((r) => ({
@@ -822,7 +822,7 @@ app.whenReady().then(async () => {
           const res = await resolveInviteTargetFlow(mpDeps(token), o);
           if (res.kind === 'failure') return { kind: 'failure' as const, reason: mapMpFailure(res.reason) };
           if (plCoordinator.generation() !== epochAtStart) return { kind: 'failure' as const, reason: 'stale_session' as const };
-          captureAccountId(res.accountId);
+          captureAccountId(res.accountId, token);
           if (res.kind === 'unresolved') return { kind: 'unresolved' as const };
           const ref = multiplayerRefs.mint({
             kind: 'invite', serverId: res.inviteTarget, accountId: res.accountId,
@@ -855,7 +855,7 @@ app.whenReady().then(async () => {
           });
           if (res.kind === 'failure') return { kind: 'failure' as const, reason: mapMpFailure(res.reason) };
           multiplayerRefs.forget(o.targetRef);
-          captureAccountId(res.accountId);
+          captureAccountId(res.accountId, token);
           return {
             kind: 'ok' as const,
             displayName: res.membership.actor.displayName,
@@ -872,7 +872,7 @@ app.whenReady().then(async () => {
           const res = await listActivityAll(mpDeps(token), o);
           if (res.kind === 'failure') return { kind: 'failure' as const, reason: mapMpFailure(res.reason) };
           if (plCoordinator.generation() !== epochAtStart) return { kind: 'failure' as const, reason: 'stale_session' as const };
-          captureAccountId(res.accountId);
+          captureAccountId(res.accountId, token);
           return {
             kind: 'ok' as const,
             // Closed enum + display-only actor; subject ids are dropped entirely.
@@ -1211,13 +1211,13 @@ async function handleDeepLink(url: string) {
       return;
     }
     store.set('profileAccount', owner);
-    captureAccountId(accountId);
 
     // Store encrypted — never log the token value
     const toStore = safeStorage.isEncryptionAvailable()
       ? safeStorage.encryptString(finalToken).toString('base64')
       : finalToken;
     store.set('authToken', toStore);
+    captureAccountId(accountId, finalToken);
     syncAgent?.setAuthToken(finalToken);
     authLog('token-stored', { ...describeToken(finalToken), encrypted: safeStorage.isEncryptionAvailable() });
     // Signal renderer that auth succeeded; send token so renderer can set authed=true.
@@ -1433,6 +1433,7 @@ ipcMain.handle('auth:setToken', (_e, token: string) => {
 const profileSession = {
   getToken: getDecryptedToken,
   getOwner: () => store.get('profileAccount', null) as string | null,
+  bindOwner: (owner: string) => store.set('profileAccount', owner),
   hasSavedSession: () => store.has('authToken'),
   verifyOwner: async (token: string) => {
     const account = await verifyDesktopAccount(token);
@@ -1442,7 +1443,6 @@ const profileSession = {
 
 ipcMain.handle('auth:clearToken', () => signOutProfile({
   ...profileSession,
-  bindOwner: owner => store.set('profileAccount', owner),
   clearSession: clearDesktopSession,
   archiveProfile: restartWithCleanProfile,
 }));
@@ -1822,7 +1822,7 @@ async function createLocalProjectLink(opts: {
   );
   if (stale) return { error: 'Session changed while creating — refresh Links to check the result.', reason: 'stale-session' };
   if (created.kind === 'failure') return { error: created.message ?? created.reason, reason: created.reason };
-  captureAccountId(created.accountId);
+  captureAccountId(created.accountId, token);
   const account = toRendererAccountHandle(created.accountId);
   if (opts.projectVersionId) {
     previewName = recordedSharePreview(getActivityForProject(opts.projectId) as Parameters<typeof recordedSharePreview>[0], account, opts.projectVersionId);
@@ -1855,7 +1855,7 @@ ipcMain.handle('project:revokeLink', async (_e, opts: { trackingId: string }) =>
   // ROUTED through the authoritative service (single mutation path).
   const r = await revokeProjectLinkFlow(plServiceDeps(token), opts.trackingId);
   if (r.kind === 'failure') return { error: r.message ?? r.reason };
-  captureAccountId(r.accountId);
+  captureAccountId(r.accountId, token);
   try { require('./db').markLinkRevokedForAccount(opts.trackingId, r.accountId); } catch { /* registry best-effort */ }
   return { success: true };
 });
@@ -1884,7 +1884,7 @@ ipcMain.handle('links:revoke', async (_e, opts: { trackingId: string }) => {
     // mutation path against the locked /api/desktop contract.
     const r = await revokeProjectLinkFlow(plServiceDeps(token), opts.trackingId);
     if (r.kind === 'failure') return { error: r.message ?? r.reason };
-    captureAccountId(r.accountId);
+    captureAccountId(r.accountId, token);
     try { require('./db').markLinkRevokedForAccount(opts.trackingId, r.accountId); } catch { /* best effort */ }
     logActivity({ id: crypto.randomUUID(), type: 'share_link_revoked', message: `Revoked link: ${opts.trackingId}` });
     return { success: true };
@@ -1924,11 +1924,7 @@ ipcMain.handle('review:listNotes', (_e, projectId: unknown) => reviewNotes.listN
 let skillsStore: Store<Record<string, SavedSkill[]>> | undefined;
 const getSkillsStore = () => skillsStore ??= new Store<Record<string, SavedSkill[]>>({ name: 'saved-skills' });
 const savedSkills = createSavedSkillsService({
-  account: () => {
-    if (!getDecryptedToken()) return null;
-    const owner = store.get('profileAccount', null);
-    return rendererAccountHandle() ?? (typeof owner === 'string' && /^acct_[a-f0-9]{20}$/.test(owner) ? owner : null);
-  },
+  account: () => savedSkillsAccount(profileSession),
   generation: plCoordinator.generation,
   load: account => getSkillsStore().get(account, []),
   save: (account, skills) => getSkillsStore().set(account, skills),
@@ -1972,8 +1968,10 @@ function rendererAccountHandle(): string | null {
 /** Record the server-authoritative account DID (main-only). A DID change is an
  *  account switch: invalidate in-flight work and tell the renderer via the
  *  OPAQUE handle only — the DID itself never crosses the IPC boundary. */
-function captureAccountId(did: string) {
+function captureAccountId(did: string, token: string) {
   if (did && did !== currentAccountId) {
+    const account = toRendererAccountHandle(did);
+    if (!rememberVerifiedProfileOwner(profileSession, { token, owner: account })) return;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
     if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }
@@ -2010,7 +2008,7 @@ ipcMain.handle('projectLinks:reconcile', async (_e, filter?: { projectId?: strin
   );
   if (stale) return { error: 'Session changed — result discarded.', reason: 'stale-session' };
   if (res.kind === 'failure') return { error: res.message ?? res.reason, reason: res.reason };
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, token);
   const db = require('./db');
   const cached = (db.getLinks() as any[]).map((r) => ({
     tracking_id: r.tracking_id, account_id: r.account_id ?? null, revoked_at: r.revoked_at ?? null,
@@ -2077,7 +2075,7 @@ async function projectLinksCreateAuthoritative(opts: {
     return { ok: false, reason: 'stale-session', message: 'Session changed while creating — refresh Links to check the result.' };
   }
   if (r.kind === 'failure') return { ok: false, reason: r.reason, message: r.message };
-  captureAccountId(r.accountId);
+  captureAccountId(r.accountId, token);
   const url = `${WEB_BASE}/project-link/${r.item.trackingId}`;
   try {
     require('./db').recordLink({
@@ -2098,7 +2096,7 @@ async function projectLinksRevokeAuthoritative(trackingId: string):
   if (!token) return { ok: false, reason: 'unauthorized', message: 'Not authenticated' };
   const r = await revokeProjectLinkFlow(plServiceDeps(token), trackingId);
   if (r.kind === 'failure') return { ok: false, reason: r.reason, message: r.message };
-  captureAccountId(r.accountId);
+  captureAccountId(r.accountId, token);
   try { require('./db').markLinkRevokedForAccount(trackingId, r.accountId); } catch { /* best effort */ }
   return { ok: true, alreadyRevoked: r.alreadyRevoked, accountId: r.accountId };
 }
@@ -2152,7 +2150,7 @@ ipcMain.handle('multiplayer:listCollaborators', async (_e, opts: { projectId: st
   const res = await listCollaboratorsAll(mpDeps(a.token), { projectId: opts.projectId, limit: opts.limit });
   if (res.kind === 'failure') return mpFailure(res.reason);
   if (plCoordinator.generation() !== epochAtStart) return mpFailure('stale-session');
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   const collaborators = res.records.map((m) =>
     toSafeMembership(
       multiplayerRefs.mint({
@@ -2172,7 +2170,7 @@ ipcMain.handle('multiplayer:listActivity', async (_e, opts: { projectId: string;
   const res = await listActivityAll(mpDeps(a.token), { projectId: opts.projectId, limit: opts.limit });
   if (res.kind === 'failure') return mpFailure(res.reason);
   if (plCoordinator.generation() !== epochAtStart) return mpFailure('stale-session');
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   return {
     ok: true,
     accountId: rendererAccountHandle(),
@@ -2211,7 +2209,7 @@ ipcMain.handle('multiplayer:listContributions', async (_e, opts: {
   });
   if (res.kind === 'failure') return mpFailure(res.reason);
   if (plCoordinator.generation() !== epochAtStart) return mpFailure('stale-session');
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   const contributions = res.records.map((c) =>
     toSafeContribution(
       multiplayerRefs.mint({
@@ -2254,7 +2252,7 @@ ipcMain.handle('multiplayer:resolveInviteTarget', async (_e, opts: { projectId: 
       : mpFailure(res.reason);
   }
   if (plCoordinator.generation() !== epochAtStart) return mpFailure('stale-session');
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   if (res.kind === 'unresolved') {
     return { ok: true, resolved: false, message: INVITE_TARGET_UNRESOLVED_MESSAGE };
   }
@@ -2306,7 +2304,7 @@ ipcMain.handle('multiplayer:inviteCollaborator', async (_e, opts: {
   }
   // The server capability is single-use in effect; drop our handle to it.
   multiplayerRefs.forget(opts.targetRef);
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   const ref = multiplayerRefs.mint({
     kind: 'member', serverId: res.membership.membershipId, accountId: res.accountId,
     projectId: res.membership.projectId, epoch: plCoordinator.generation(),
@@ -2336,7 +2334,7 @@ ipcMain.handle('multiplayer:respondInvite', async (_e, opts: { ref: string; acce
   if (!r.ok) return { error: 'That invitation is no longer available.', reason: r.reason };
   const res = await respondInviteFlow(mpDeps(a.token), { membershipId: r.binding.serverId, accept: opts.accept });
   if (res.kind === 'failure') return mpFailure(res.reason);
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   return {
     ok: true, accountId: rendererAccountHandle(),
     collaborator: toSafeMembership(opts.ref, res.membership),
@@ -2356,7 +2354,7 @@ ipcMain.handle('multiplayer:revokeCollaborator', async (_e, opts: { ref: string 
     projectId: r.binding.projectId, membershipId: r.binding.serverId,
   });
   if (res.kind === 'failure') return mpFailure(res.reason);
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   return {
     ok: true, accountId: rendererAccountHandle(),
     collaborator: toSafeMembership(opts.ref, res.membership), alreadyRevoked: res.alreadyRevoked,
@@ -2413,7 +2411,7 @@ async function publishContributionAuthoritative(opts: {
   }
   contributionOps.release(seed);
   if (plCoordinator.generation() !== epochAtStart) return { ok: false, reason: 'stale-session' };
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, token);
 
   const contribution = res.contribution
     ? toSafeContribution(
@@ -2469,7 +2467,7 @@ ipcMain.handle('multiplayer:respondContribution', async (_e, opts: { ref: string
     contributionId: r.binding.serverId, accept: opts.accept,
   });
   if (res.kind === 'failure') return mpFailure(res.reason);
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   return {
     ok: true, accountId: rendererAccountHandle(),
     contribution: toSafeContribution(opts.ref, res.contribution), alreadyResolved: res.alreadyResolved,
@@ -2483,7 +2481,7 @@ ipcMain.handle('multiplayer:withdrawContribution', async (_e, opts: { ref: strin
   if (!r.ok) return { error: 'That contribution is no longer available.', reason: r.reason };
   const res = await withdrawContributionFlow(mpDeps(a.token), { contributionId: r.binding.serverId });
   if (res.kind === 'failure') return mpFailure(res.reason);
-  captureAccountId(res.accountId);
+  captureAccountId(res.accountId, a.token);
   return {
     ok: true, accountId: rendererAccountHandle(),
     contribution: toSafeContribution(opts.ref, res.contribution), alreadyResolved: res.alreadyResolved,
