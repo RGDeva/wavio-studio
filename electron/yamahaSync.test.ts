@@ -20,6 +20,50 @@ vi.mock('./watcher', () => ({
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
+it('does not move the publish parent back when the older bounce registers last', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-bounce-order-'));
+  let started!: () => void;
+  const olderRegistering = new Promise<void>(resolve => { started = resolve; });
+  let finish!: () => void;
+  const finishOlder = new Promise<void>(resolve => { finish = resolve; });
+  let version = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string, opts: RequestInit) => {
+    const body = JSON.parse(opts.body as string);
+    if (url.endsWith('/storage/presign')) return Response.json({ storageKey: 'owner/' + body.sha256, deduplicated: true });
+    if (url.endsWith('/storage/confirm')) return Response.json({ ...body, confirmed: true });
+    if ((opts.headers as Record<string, string>)['X-Desktop-Action'] === 'daw-sync') {
+      return Response.json({ projectId: 'cloud', projectVersionId: 'revision-' + ++version });
+    }
+    if (body.projectVersionId === 'revision-1') {
+      started();
+      await finishOlder;
+    }
+    return Response.json({ assetId: body.projectVersionId });
+  }));
+  vi.mocked(db.getProjectById).mockReturnValue({ cloud_id: 'cloud' });
+  const agent = new SyncAgent({} as never, () => {});
+  agent.setAuthToken('test-token');
+  const sync = (name: string) => {
+    const filePath = join(root, name);
+    writeFileSync(filePath, name);
+    vi.mocked(db.getFileById).mockReturnValue({ id: name, file_path: filePath, file_name: name, project_id: 'song' });
+    return agent['syncFile']({ id: name, file_id: name, project_id: 'song' }, new AbortController().signal);
+  };
+  try {
+    const older = sync('Mix.wav');
+    await Promise.race([olderRegistering, older]);
+    try {
+      await sync('Mix v2.wav');
+    } finally {
+      finish();
+      await older;
+    }
+    expect(db.updateProjectSyncStatus).toHaveBeenLastCalledWith('song', 'synced', 'cloud', 'revision-2');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('aborts and returns active work to the original profile queue at logout', async () => {
   const agent = new SyncAgent({} as never, () => {});
   agent.setAuthToken('old-token');
