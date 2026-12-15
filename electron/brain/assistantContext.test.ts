@@ -13,6 +13,7 @@ import {
   type ContextMemory, type AssistantContextInput,
 } from './assistantContext';
 import { buildDeterministicAnswer } from './answer';
+import { classifyFile } from '../classifier';
 import type { Inference } from './derive';
 
 const NOW = '2026-10-06T12:00:00.000Z';
@@ -50,6 +51,8 @@ describe('deterministic relevance — not every memory for every request', () =>
   it('recognizes a shared-mix question and picks the newest present bounce as the local fallback', () => {
     expect(isSharedMixQuestion('Which mix did I share?')).toBe(true);
     expect(isLatestBounceQuestion('Open my latest mix')).toBe(false);
+    expect(classifyFile('Snare v2.wav')).toBe('stem');
+    expect(classifyFile('Mix v2.wav')).toBe('mix');
     const ctx = buildAssistantContext(input({
       query: 'What is the latest local bounce?',
       files: [
@@ -57,6 +60,7 @@ describe('deterministic relevance — not every memory for every request', () =>
         { id: 'b', name: 'Mix v2.wav', role: 'audio', status: 'present', modifiedAt: '2026-10-04' },
         { id: 'c', name: 'Unreleased Alternate Take.wav', role: 'audio', status: 'present', modifiedAt: '2026-10-05' },
         { id: 'd', name: 'Mix v3.wav', role: 'audio', status: 'missing', modifiedAt: '2026-10-06' },
+        { id: 'e', name: 'Snare v2.wav', role: 'mix', status: 'present', modifiedAt: '2026-10-07' },
       ],
     }));
     expect(buildDeterministicAnswer(ctx)).toBe('The latest local bounce in Sunshine is Mix v2.wav. This does not tell me which mix you shared.');

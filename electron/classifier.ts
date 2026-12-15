@@ -19,6 +19,9 @@ const STEM_PATTERNS = [
 const MIX_PATTERNS = [
   /\b(mix|mixed|mixdown|mix[_-]?down)\b/i,
   /\b(rough[_-]?mix|rough)\b/i,
+];
+
+const MIX_REVISION_PATTERNS = [
   /\b(v\d+|version[_-]?\d+)\b/i,
   /\b(wip|work[_-]?in[_-]?progress)\b/i,
   /\b(draft|revision|rev\d*)\b/i,
@@ -49,6 +52,7 @@ export function classifyFile(fileName: string): FileRole {
   if (MASTER_PATTERNS.some(r => r.test(name))) return 'master';
   if (MIX_PATTERNS.some(r => r.test(name))) return 'mix';
   if (STEM_PATTERNS.some(r => r.test(name))) return 'stem';
+  if (MIX_REVISION_PATTERNS.some(r => r.test(name))) return 'mix';
   if (REFERENCE_PATTERNS.some(r => r.test(name))) return 'reference';
   if (SAMPLE_PATTERNS.some(r => r.test(name))) return 'sample';
 

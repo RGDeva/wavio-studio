@@ -20,6 +20,7 @@
  */
 import { parseBrainQuery } from './query';
 import { MIX_EXPORT_RE, PREVIEW_FILENAME_RE } from '../adapters/common';
+import { classifyFile } from '../classifier';
 import type { DerivedFact, Inference } from './derive';
 
 // ── Context limits ───────────────────────────────────────────────────────────
@@ -59,7 +60,7 @@ export function isSharedMixQuestion(query: string): boolean {
 function isBounce(file: ContextFile): boolean {
   return file.status !== 'missing' &&
     (MIX_EXPORT_RE.test(file.name) || PREVIEW_FILENAME_RE.test(file.name) ||
-      /^(mix|master|bounce|render)$/i.test(file.role ?? ''));
+      (/^(mix|master|bounce|render)$/i.test(file.role ?? '') && classifyFile(file.name) !== 'stem'));
 }
 
 // ── Inputs ───────────────────────────────────────────────────────────────────
