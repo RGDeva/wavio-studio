@@ -211,6 +211,7 @@ function parseMutation(res: DesktopResponse, online: boolean): MutationResult {
 export interface CreateFlowOpts {
   projectId: string; projectVersionId?: string; allowDownload?: boolean;
   expiresAt?: string | null; collaboratorMode?: 'view' | 'comment';
+  reviewPrivate?: true;
 }
 
 /** Normalized key for one create configuration — the in-flight dedup unit. */
@@ -218,7 +219,7 @@ export function normalizeCreateKey(opts: CreateFlowOpts): string {
   return JSON.stringify({
     p: opts.projectId, v: opts.projectVersionId ?? null,
     d: opts.allowDownload !== false, e: opts.expiresAt ?? null,
-    m: opts.collaboratorMode ?? 'view',
+    m: opts.collaboratorMode ?? 'view', ...(opts.reviewPrivate ? { private: true } : {}),
   });
 }
 
@@ -234,6 +235,7 @@ export async function createProjectLinkFlow(
       allowDownload: opts.allowDownload !== false,
       expiresAt: opts.expiresAt ?? null,
       collaboratorMode: opts.collaboratorMode ?? 'view',
+      ...(opts.reviewPrivate ? { reviewPrivate: true } : {}),
     });
   } catch {
     // Create is NOT idempotent: a thrown fetch/timeout is AMBIGUOUS (the insert

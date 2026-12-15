@@ -155,7 +155,33 @@ export function createReviewNotesService(deps: {
     return { result, current };
   }
 
+  async function openPlayer(playerUrl: string | null, current: () => boolean, position?: number) {
+    const url = authorizedPlayerUrl(playerUrl, deps.webBase, position);
+    if (!url) return { status: 'unavailable' as const, reason: 'No authorized version player.' };
+    try {
+      await deps.openExternal(url);
+      return current() ? { status: 'opened_player' as const, target: 'player' as const }
+        : { status: 'denied' as const, reason: 'The Studio session changed.' };
+    } catch {
+      return current() ? { status: 'unavailable' as const, reason: 'Could not open the version player.' } : { status: 'denied' as const };
+    }
+  }
+
   return {
+    async playSection(projectId: string, position: string, pinnedVersionId?: string): Promise<PlayLatestMixResult> {
+      const timestamp = /^(\d{1,3}):([0-5]\d)$/.exec(position);
+      if (!timestamp) return { status: 'denied', reason: 'Provide a timestamp in minutes:seconds.' };
+      const { result, current } = await list(projectId);
+      if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+      if (result.status !== 'ok') return { status: result.status };
+      const latest = Math.max(...result.versions.map(version => version.versionNumber));
+      const candidates = result.versions.filter(version => pinnedVersionId ? version.versionId === pinnedVersionId : version.versionNumber === latest);
+      if (!candidates.length) return { status: 'not_found', reason: 'No matching published version was found.' };
+      if (candidates.length !== 1) return { status: 'ambiguous', reason: 'Choose a published version for this timestamp.' };
+      const [{ playerUrl, versionId, versionNumber }] = candidates;
+      const opened = await openPlayer(playerUrl, current, Number(timestamp[1]) * 60 + Number(timestamp[2]));
+      return opened.status === 'opened_player' ? { ...opened, version: { projectId, versionId, versionNumber } } : opened;
+    },
     async listNotes(projectId: unknown): Promise<ReviewNotesResult> {
       const { result, current } = await list(projectId);
       if (!current()) return { status: 'denied' };
@@ -233,15 +259,8 @@ export function createReviewNotesService(deps: {
       if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };
-      const url = authorizedPlayerUrl(version.playerUrl, deps.webBase, note.timestampSeconds);
-      if (!url) return { status: 'unavailable', note: resolved, reason: 'No authorized version player. FL seek is unavailable.' };
-      try {
-        await deps.openExternal(url);
-        if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
-        return { status: 'opened_player', target: 'player', note: resolved };
-      } catch {
-        return current() ? { status: 'unavailable', note: resolved, reason: 'Could not open the version player.' } : { status: 'denied' };
-      }
+      const opened = await openPlayer(version.playerUrl, current, note.timestampSeconds);
+      return opened.status === 'denied' ? opened : { ...opened, note: resolved };
     },
   };
 }

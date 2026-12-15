@@ -91,6 +91,21 @@ describe('play_latest_mix', () => {
   });
 });
 
+describe('play_section', () => {
+  it('opens the authorized player at a note or an explicit position; does not guess a position', async () => {
+    const { service, openExternal } = setup();
+    const execute = createStudioActionExecutor({
+      navigateToComment: service.execute, playSection: service.playSection, playLatestMix: service.playLatestMix, runSavedSkill: vi.fn(),
+    });
+    const send = (args = {}) => execute({ version: 1, tool: 'play_section', arguments: { projectId, ...args } });
+    expect(await send()).toMatchObject({ status: 'unavailable' });
+    expect(await send({ position: '2:90' })).toMatchObject({ status: 'denied' });
+    expect(await send({ commentId: note.commentId })).toMatchObject({ status: 'opened_player', note: { commentId: note.commentId } });
+    expect(await send({ position: '1:02', versionId: v1.versionId })).toMatchObject({ status: 'opened_player' });
+    expect(openExternal.mock.calls.map(([url]) => new URL(url).searchParams.get('t'))).toEqual([String(note.timestampSeconds), '62']);
+  });
+});
+
 describe('navigate_to_comment', () => {
   it.each(["Take me to Maya's note", "Take me to Maya’s note", "Take me to Maya’s note about the vocal"])(
     'resolves an author-only or filtered possessive command: %s',

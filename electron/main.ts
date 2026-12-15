@@ -24,7 +24,7 @@ import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
-import { createAgentCommandExecutor } from './agentCommands';
+import { createAgentCommandExecutor, type LinkOptions } from './agentCommands';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
@@ -1652,7 +1652,7 @@ function getDecryptedToken(): string | null {
  * is the SAME snapshot with contribution fields added on top (see
  * buildContributionBody in multiplayerService.ts).
  */
-async function buildPublishManifestBody(localProjectId: string, excludedFileIds: readonly string[] = []):
+async function buildPublishManifestBody(localProjectId: string, excludedFileIds: readonly string[] = [], audioOnly = false):
   Promise<{ error: string }
   | { body: Record<string, unknown>; project: any; previewAutoSelected: boolean; previewName: string | null }> {
   const project = getProjectById(localProjectId) as any;
@@ -1664,7 +1664,22 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
 
   // Collect all files associated with this project
   const localFiles = getFilesByProject(localProjectId) as any[];
-  const syncedFiles = selectPublishFiles(localFiles, excludedFileIds);
+  const synced = selectPublishFiles(localFiles, excludedFileIds);
+  const intendedFiles = audioOnly ? localFiles.filter(f => !excludedFileIds.includes(f.id)) : synced;
+  const previewCandidate = findPreviewCandidate(intendedFiles, projectRoot);
+  let syncedFiles = synced;
+  if (audioOnly) {
+    if (!previewCandidate) return { error: 'No dedicated mix export was found.' };
+    const requested = intendedFiles.filter(f => f.id === previewCandidate.id || (
+      (f.classifier_role === 'stem' || f.role === 'stem') && classifyFileRole(f.file_name, 'misc') === 'audio'
+    ));
+    if (!requested.some(f => f.id !== previewCandidate.id)) return { error: 'No stems were found for this mix.' };
+    const syncedIds = new Set(synced.map(f => f.id));
+    if (requested.some(f => !syncedIds.has(f.id) || !safeRelativePath(f.file_path, projectRoot + path.sep))) {
+      return { error: 'The selected mix and stems must all be synced and inside the project folder.' };
+    }
+    syncedFiles = requested;
+  }
 
   if (!syncedFiles.length) return { error: 'No synced files found for this project' };
 
@@ -1673,7 +1688,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
   const includedPaths: string[] = [];
 
   // Include the primary project file itself (the .als/.ptx/etc.)
-  if (fs.existsSync(projectFilePath)) {
+  if (!audioOnly && fs.existsSync(projectFilePath)) {
     const stat = fs.statSync(projectFilePath);
     fileManifest.push({
       relativePath: path.basename(projectFilePath),
@@ -1696,7 +1711,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
       fileName: f.file_name,
       fileSize: f.file_size ?? 0,
       sha256: f.checksum ?? null,
-      role: classifyFileRole(f.file_name, f.classifier_role ?? 'misc'),
+      role: classifyFileRole(f.file_name, audioOnly && f.id !== previewCandidate?.id ? 'stem' : f.classifier_role ?? 'misc'),
       mimeType: null,
       assetId: f.cloud_asset_id,
     });
@@ -1704,7 +1719,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
 
   // Ableton: always include the (possibly empty) "Ableton Project Info" directory
   // marker so restored packs are recognized as a real Project, not a Temp Project.
-  fileManifest.push(...getAdapterForProject(project.daw_type, projectFilePath).manifestExtras(projectFilePath, projectRoot));
+  if (!audioOnly) fileManifest.push(...getAdapterForProject(project.daw_type, projectFilePath).manifestExtras(projectFilePath, projectRoot));
 
   if (!fileManifest.length) return { error: 'No eligible files to publish in this project version' };
 
@@ -1712,7 +1727,6 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
   // over auto-selecting an arbitrary stem. If none exists, fall back to the
   // server's auto-selection but flag it so a stem is never silently treated as
   // the canonical preview.
-  const previewCandidate = findPreviewCandidate(syncedFiles, projectRoot);
   const bpm = await resolvePublishTempo(projectFilePath, project.daw_type, includedPaths, previewCandidate?.bpm);
 
   return {
@@ -1778,7 +1792,7 @@ async function createLocalProjectLink(opts: {
   allowDownload?: boolean;
   expiresAt?: string | null;
   collaboratorMode?: 'view' | 'comment' | 'edit';
-}) {
+}, privatePlan?: ScopedLinkPlan) {
   const token = getDecryptedToken();
   if (!token) return { error: 'Not authenticated', reason: 'unauthorized' };
   if (opts.excludedFileIds && (!Array.isArray(opts.excludedFileIds) || opts.excludedFileIds.some(id => typeof id !== 'string'))) {
@@ -1797,7 +1811,7 @@ async function createLocalProjectLink(opts: {
     // Same single manifest builder as project:publishVersion — one snapshot
     // definition for every publish path in the app.
     const excluded = [...getProjectShareExclusions(opts.projectId), ...(opts.excludedFileIds ?? [])];
-    const built = await buildPublishManifestBody(opts.projectId, excluded);
+    const built = privatePlan ?? await buildPublishManifestBody(opts.projectId, excluded);
     if ('error' in built) return { error: built.error, reason: 'rejected' };
     if (getDecryptedToken() !== token) return { error: 'Session changed while preparing the manifest.', reason: 'stale-session' };
     const published = await desktopApiPost(token, 'publish-project-version', built.body);
@@ -1816,16 +1830,24 @@ async function createLocalProjectLink(opts: {
   // legacy-endpoint create path is gone. Response keeps the legacy
   // { trackingId, linkUrl } shape for existing callers.
   const cloudProjectId = opts.cloudProjectId ?? (getProjectById(opts.projectId) as any)?.cloud_id ?? (opts.projectVersionId ? opts.projectId : null);
+  const createOpts = {
+    projectId: cloudProjectId, projectVersionId: versionId ?? undefined, allowDownload: opts.allowDownload,
+    expiresAt: opts.expiresAt ?? null, collaboratorMode: opts.collaboratorMode === 'comment' ? 'comment' as const : 'view' as const,
+    ...(privatePlan ? { reviewPrivate: true as const } : {}),
+  };
   const { stale, value: created } = await plCoordinator.runCreate(
-    normalizeCreateKey({ projectId: cloudProjectId, projectVersionId: versionId ?? undefined, allowDownload: opts.allowDownload, expiresAt: opts.expiresAt ?? null, collaboratorMode: opts.collaboratorMode === 'comment' ? 'comment' : 'view' }),
-    () => createProjectLinkFlow(plServiceDeps(token), {
-      projectId: cloudProjectId, projectVersionId: versionId ?? undefined,
-      allowDownload: opts.allowDownload, expiresAt: opts.expiresAt ?? null,
-      collaboratorMode: opts.collaboratorMode === 'comment' ? 'comment' : 'view',
-    }),
+    normalizeCreateKey(createOpts),
+    () => createProjectLinkFlow(plServiceDeps(token), createOpts),
   );
   if (stale) return { error: 'Session changed while creating — refresh Links to check the result.', reason: 'stale-session' };
   if (created.kind === 'failure') return { error: created.message ?? created.reason, reason: created.reason };
+  if (privatePlan && created.item.permissions.reviewPrivate !== true) {
+    const revoked = await revokeProjectLinkFlow(plServiceDeps(token), created.item.trackingId);
+    return { error: revoked.kind === 'confirmed'
+      ? 'The server did not honor private access. Studio revoked the link.'
+      : 'The server did not honor private access and revocation could not be verified. Check Links immediately.',
+    reason: 'private-access-unverified' };
+  }
   captureAccountId(created.accountId, token);
   const account = toRendererAccountHandle(created.accountId);
   if (opts.projectVersionId) {
@@ -1851,6 +1873,117 @@ async function createLocalProjectLink(opts: {
     metadata: { previewName, account, versionId: created.item.projectVersionId },
   });
   return { trackingId: created.item.trackingId, linkUrl, versionId: created.item.projectVersionId };
+}
+
+type ScopedLinkPlan = { body: Record<string, unknown>; previewName: string | null; fingerprint: string; files: ManifestEntry[] };
+
+async function planPrivateLink(projectId: string): Promise<(ScopedLinkPlan & { summary: string }) | { status: 'unavailable'; reason: string }> {
+  const excluded = getProjectShareExclusions(projectId);
+  const built = await buildPublishManifestBody(projectId, excluded, true);
+  if ('error' in built) return { status: 'unavailable' as const, reason: built.error };
+  const files = built.body.files as ManifestEntry[];
+  const fingerprint = JSON.stringify([built.body.projectId, built.body.parentVersionId, built.body.previewAssetId,
+    files.map(file => JSON.stringify(file)).sort()]);
+  return { body: built.body, files, fingerprint, previewName: built.previewName,
+    summary: `Files: ${files.map(file => file.fileName).join(', ')}.` };
+}
+
+async function getProjectLinkJson(token: string, url: string) {
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: 'error',
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return await response.json();
+}
+
+async function executePrivateLink(projectId: string, options: LinkOptions, fingerprint: string) {
+  const token = getDecryptedToken();
+  const generation = plCoordinator.generation();
+  const current = () => token === getDecryptedToken() && plCoordinator.generation() === generation;
+  if (!token) return { status: 'denied' as const, reason: 'Sign in first.' };
+  const plan = await planPrivateLink(projectId);
+  if ('status' in plan) return plan;
+  if (!current() || plan.fingerprint !== fingerprint) {
+    return { status: 'denied' as const, reason: 'The selected mix or stems changed. Request a new preview.' };
+  }
+  const privacyCheck = await postDesktopAction(token, 'create-project-link', {
+    projectId: 'invalid-project-id', reviewPrivate: true, collaboratorMode: 'view',
+  });
+  if (!current() || privacyCheck.status !== 400 ||
+      (privacyCheck.json as { error?: unknown } | null)?.error !== 'A private review requires comment mode and an explicit versionId') {
+    return { status: 'unavailable' as const, reason: 'This server did not confirm support for invite-only Project Links. Nothing was published or shared.' };
+  }
+  const cloudId = plan.body.projectId as string;
+  let created: Awaited<ReturnType<typeof createLocalProjectLink>>;
+  try {
+    created = await createLocalProjectLink({ projectId, cloudProjectId: cloudId, ...options, collaboratorMode: 'comment' }, plan);
+  } catch {
+    return { status: 'unavailable' as const, reason: 'The publish or link outcome could not be verified. Check Links before retrying.' };
+  }
+  if ('error' in created || !created.trackingId || !created.versionId) {
+    return { status: 'unavailable' as const, reason: created.error ?? 'Link creation could not be verified.' };
+  }
+  const { trackingId, versionId, linkUrl } = created;
+  try {
+    const listing = await listProjectLinksAll(plServiceDeps(token), { projectId: cloudId, versionId });
+    const item = listing.kind === 'ok' && listing.pageComplete ? listing.records.find(link => link.trackingId === trackingId &&
+      link.ownerAccountId === listing.accountId && link.projectId === cloudId && link.projectVersionId === versionId) : null;
+    if (current() && item?.status === 'active' && item.permissions.reviewPrivate === true &&
+        item.permissions.previewEnabled === true && item.permissions.collaboratorMode === 'comment' &&
+        item.permissions.allowDownload === options.allowDownload &&
+        (options.expiresAt === null ? item.expiresAt === null : Date.parse(item.expiresAt ?? '') === Date.parse(options.expiresAt))) {
+      const data = await getProjectLinkJson(token, `${API_BASE}/project-link/${encodeURIComponent(trackingId)}`);
+      const fileKey = (values: unknown[]) => JSON.stringify(values);
+      if (current() && data.project?.id === cloudId && data.version?.id === versionId && data.link?.token === trackingId &&
+          data.link.reviewPrivate === true && data.previewMeta?.relativePath === plan.body.previewRelativePath &&
+          Array.isArray(data.files) && data.files.map((file: Record<string, unknown>) => fileKey([
+            file.relative_path, file.asset_id, file.sha256,
+          ])).sort().join('\n') === plan.files.map(file => fileKey([file.relativePath, file.assetId, file.sha256])).sort().join('\n')) {
+        return { summary: `Verified invite-only Project Link: ${linkUrl} — ${plan.files.length} mix/stem files, streaming and comments enabled, downloads ${options.allowDownload ? 'allowed' : 'disabled'}, ${options.expiresAt ? `expires ${options.expiresAt}` : 'no expiry'}. No invitations were sent.`,
+          evidence: [trackingId, versionId, linkUrl] };
+      }
+    }
+  } catch { /* No receipt without authoritative read-back. */ }
+  if (current()) {
+    const revoked = await revokeProjectLinkFlow(plServiceDeps(token), trackingId);
+    if (revoked.kind === 'confirmed') {
+      try { require('./db').markLinkRevokedForAccount(trackingId, revoked.accountId); } catch { /* registry best-effort */ }
+      return { status: 'unavailable' as const, reason: 'Studio could not verify the new link’s scope or permissions and revoked it.' };
+    }
+  }
+  return { status: 'unavailable' as const, reason: 'Studio could not verify the new link’s scope, permissions, or revocation. Check Links before retrying.' };
+}
+
+async function readLinkAnalytics(projectId: string, trackingId?: string) {
+  const token = getDecryptedToken();
+  if (!token) return { status: 'denied' as const, reason: 'Sign in first.' };
+  const cloudId = (getProjectById(projectId) as { cloud_id?: string } | undefined)?.cloud_id;
+  if (!cloudId) return { status: 'not_found' as const, reason: 'This project has not been synced.' };
+  const listing = await listProjectLinksAll(plServiceDeps(token), { projectId: cloudId });
+  if (listing.kind === 'failure') return { status: 'unavailable' as const, reason: listing.message ?? listing.reason };
+  if (!listing.pageComplete) return { status: 'unavailable' as const, reason: 'Studio could not finish listing Project Links.' };
+  const links = listing.records.filter(link => link.ownerAccountId === listing.accountId && link.projectId === cloudId &&
+    (trackingId ? link.trackingId === trackingId : link.status === 'active'));
+  if (links.length > 1) return { status: 'ambiguous' as const, reason: 'More than one active Project Link exists. Specify the link tracking ID.' };
+  if (!links.length) return { status: 'not_found' as const, reason: 'No matching Project Link was found.' };
+  const [link] = links;
+  try {
+    const data = await getProjectLinkJson(token, `${API_BASE}/vault?action=link_insights`);
+    const stats: unknown[] | undefined = Array.isArray(data.links) ? data.links : undefined;
+    const rows = stats?.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object' &&
+      (row as Record<string, unknown>).key === `project-link:${link.trackingId}` &&
+      (row as Record<string, unknown>).projectId === cloudId && (row as Record<string, unknown>).linkType === 'project' &&
+      (row as Record<string, unknown>).projectLinkTrackingId === link.trackingId);
+    const counts = rows?.length === 1 ? rows[0] : null;
+    if (data.partial === false && counts && [counts.views, counts.plays, counts.downloads].every(
+        count => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)) {
+      return { summary: `Link Insights reports ${counts.views} recorded views, ${counts.plays} play starts, and ${counts.downloads} downloads for this link. Listener identities are unavailable.`,
+        evidence: [link.trackingId, link.projectVersionId] };
+    }
+  } catch { /* Do not infer zero events when Insights is unreachable. */ }
+  return { status: 'unavailable' as const, reason: 'Link Insights did not return complete verified counts for this Project Link.' };
 }
 
 ipcMain.handle('project:revokeLink', async (_e, opts: { trackingId: string }) => {
@@ -1938,6 +2071,7 @@ const savedSkills = createSavedSkillsService({
 });
 const executeStudioAction = createStudioActionExecutor({
   navigateToComment: reviewNotes.execute,
+  playSection: reviewNotes.playSection,
   playLatestMix: reviewNotes.playLatestMix,
   runSavedSkill: savedSkills.execute,
   agentCommand: createAgentCommandExecutor({
@@ -1951,6 +2085,7 @@ const executeStudioAction = createStudioActionExecutor({
     },
     versions: id => getVersionsByProject(id) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     files: id => getFilesByProject(id) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['files']>,
+    links: { preview: planPrivateLink, create: executePrivateLink, analytics: readLinkAnalytics },
     package: async id => {
       try {
         const result = await buildPortableHandoff({ projectId: id, targetDawType: 'fl-studio' }, true);

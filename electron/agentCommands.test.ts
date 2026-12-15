@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createAgentCommandExecutor, unavailableCommands, type AgentCommand } from './agentCommands';
+import { createAgentCommandExecutor, type AgentCommand } from './agentCommands';
 import { studioCapabilities } from './studioActions';
 
 const projectId = 'afterglow';
@@ -7,13 +7,13 @@ const old = { id: 'old', label: 'Version 1', created_at: '2026-12-01', file_size
   checksum: 'old-checksum', version_type: 'project', confirmed: 1 };
 const latest = { ...old, id: 'latest', label: 'Version 2', file_size: 12, checksum: 'latest-checksum' };
 
-function setup() {
+function setup(links?: Parameters<typeof createAgentCommandExecutor>[0]['links']) {
   const session = vi.fn(() => 'session' as string | null);
   const now = vi.fn(() => 0);
   const files = vi.fn(() => [{ id: 'bass', file_name: 'Bass_DI.wav', role: 'stem' }]);
   const versions = vi.fn(() => [{ ...latest, id: 'bounce', version_type: 'bounce' }, latest, old]);
   const build = vi.fn(async () => ({ root: '/handoff', assets: 2 }) as { root: string; assets: number } | null);
-  const execute = createAgentCommandExecutor({ session, now, versions, files, package: build,
+  const execute = createAgentCommandExecutor({ session, now, versions, files, package: build, links,
     project: id => id === projectId || id === 'other' ? { name: id, source: id } : null });
   return { session, now, files, versions, build, execute: (tool: AgentCommand, args = {}) => execute(tool, { projectId, ...args }) };
 }
@@ -69,11 +69,28 @@ describe('Studio agent commands', () => {
   });
 
   it.each(['create_private_link', 'play_section', 'link_listener_analytics'] as const)(
-    'reports %s as unavailable without claiming success', async tool => {
+    'reports %s as unavailable without a connected dependency', async tool => {
       const { execute } = setup();
-      const reason = unavailableCommands[tool];
-      expect(studioCapabilities([]).tools.find(entry => entry.tool === tool)).toMatchObject({ available: false, unavailableReason: reason });
-      expect(await execute(tool)).toEqual({ status: 'unavailable', reason });
+      expect(studioCapabilities([]).tools.find(entry => entry.tool === tool)).toMatchObject({ available: true });
+      expect(await execute(tool)).toMatchObject({ status: 'unavailable' });
     },
   );
+
+  it('binds private link options and scope to a single-use approval, without accepting package tokens', async () => {
+    const create = vi.fn(async () => ({ summary: 'Verified private link', evidence: ['link'] }));
+    const { execute } = setup({
+      create, preview: async () => ({ fingerprint: 'mix+stems', summary: 'Mix and bass' }),
+      analytics: async () => ({ summary: '3 plays; identities unavailable', evidence: ['link'] }),
+    });
+    expect(await execute('create_private_link', { allowComment: 'false' })).toMatchObject({ status: 'denied', reason: expect.stringContaining('comment mode') });
+    const preview = await execute('create_private_link', { allowDownload: 'true', expiresAt: '2030-01-01T00:00:00Z' });
+    if (preview.status !== 'preview') throw new Error('Expected preview');
+    const approvalToken = preview.approval.token;
+    expect(await execute('prepare_fl_studio_package', { approvalToken })).toMatchObject({ status: 'denied' });
+    expect(create).not.toHaveBeenCalled();
+    expect(await execute('create_private_link', { approvalToken })).toMatchObject({ status: 'verified' });
+    expect(create).toHaveBeenCalledWith(projectId, { allowDownload: true, expiresAt: '2030-01-01T00:00:00.000Z' }, 'mix+stems');
+    expect(await execute('create_private_link', { approvalToken })).toMatchObject({ status: 'expired' });
+    expect(await execute('link_listener_analytics')).toMatchObject({ status: 'verified', receipt: { summary: expect.stringContaining('identities unavailable') } });
+  });
 });
