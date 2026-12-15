@@ -1,6 +1,17 @@
 import { expect, it, vi } from 'vitest';
 import { createSavedSkillsService, type SavedSkill } from './savedSkills';
-import { createStudioActionExecutor, typedStudioAction } from './studioActions';
+import { createStudioActionExecutor, executeTypedStudioAction, typedStudioAction } from './studioActions';
+
+it('lets a projectless overlay navigate with one project, but does not guess when there are two', async () => {
+  const text = "Take me to Maya's vocal note";
+  const execute = vi.fn(async () => ({ status: 'opened_player' as const }));
+  expect(await executeTypedStudioAction(text, null, { projectIds: () => ['vocal-project'], execute }))
+    .toMatchObject({ result: { status: 'opened_player' } });
+  expect(execute).toHaveBeenCalledWith(typedStudioAction(text, 'vocal-project'));
+  expect(await executeTypedStudioAction(text, null, { projectIds: () => ['p1', 'p2'], execute }))
+    .toMatchObject({ result: { status: 'ambiguous' } });
+  expect(execute).toHaveBeenCalledOnce();
+});
 
 it('saves skills per account, previews the declared action, and runs once via the shared action executor', async () => {
   const storage = new Map<string, SavedSkill[]>();

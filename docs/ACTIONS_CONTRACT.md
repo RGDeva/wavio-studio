@@ -6,6 +6,9 @@ Agent sends `POST http://127.0.0.1:47821/v1/actions` with
 non-local Host headers and requests with a browser Origin, and is not a phone
 or browser API. Studio typed chat creates the same action and invokes the same
 validator and executor in-process.
+If the overlay has no project selected, Studio only fills in the project when
+the local library has exactly one; otherwise it asks the user to choose rather
+than guessing from recency. Agent still sends an explicit project ID.
 
 ```json
 {

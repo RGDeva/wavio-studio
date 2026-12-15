@@ -7,7 +7,7 @@ import { sanitizeToolResult, sanitizeArgs } from './copilotTools/envelope';
 import type { ProjectContext } from './copilotTypes';
 import { formatNavigateToComment, type NavigateToCommentResult } from './reviewNotes';
 import { formatSavedSkill, type SavedSkillResult } from './savedSkills';
-import { typedStudioAction, type ExecuteStudioAction } from './studioActions';
+import { executeTypedStudioAction, type ExecuteStudioAction } from './studioActions';
 
 let overlayWindow: BrowserWindow | null = null;
 let _store: any = null;
@@ -269,12 +269,14 @@ function registerIpcHandlers(answerMixQuestion: (question: string, projectId: st
     const token = getAuthToken();
     const latest = messages.at(-1);
     if (latest?.role === 'user' && typeof latest.content === 'string') {
-      const action = typedStudioAction(latest.content, context?.projectId ?? null);
+      const action = await executeTypedStudioAction(latest.content, context?.projectId ?? null, {
+        projectIds: () => (getProjects() as { id: string }[]).map(project => project.id),
+        execute: executeStudioAction,
+      });
       if (action) {
-        const result = await executeStudioAction(action);
         return action.tool === 'run_saved_skill'
-          ? formatSavedSkill(result as SavedSkillResult)
-          : formatNavigateToComment(result as NavigateToCommentResult);
+          ? formatSavedSkill(action.result as SavedSkillResult)
+          : formatNavigateToComment(action.result as NavigateToCommentResult);
       }
       const answer = await answerMixQuestion(latest.content, context?.projectId ?? null);
       if (answer !== null) return answer;
