@@ -31,6 +31,18 @@ describe('navigate_to_comment', () => {
         .toMatchObject({ status: 'opened_player', note: { commentId: note.commentId, versionId: v1.versionId } });
     },
   );
+  it('matches about-text in the note body and only uses explicit authors', async () => {
+    const bass = { ...note, text: 'Raise the bass' };
+    const aboutMaya = { ...note, commentId: 'about-maya', author: 'Rishi', text: 'Ask Maya to sing the outro' };
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [bass, aboutMaya] }] }));
+    const open = (text: string) => service.execute(typedCommentAction(text, projectId));
+    expect(await open('Take me to the note about Maya'))
+      .toMatchObject({ status: 'opened_player', note: { commentId: aboutMaya.commentId } });
+    expect(await open('Take me to the note from Maya about bass'))
+      .toMatchObject({ status: 'opened_player', note: { commentId: bass.commentId } });
+    expect(await open('Take me to the note about Rishi')).toEqual({ status: 'not_found' });
+    expect(await open("Take me to Maya’s note about Rishi")).toEqual({ status: 'not_found' });
+  });
   it('runs typed and Agent proposals identically and opens v1 when v2 exists and no DAW can seek', async () => {
     const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ versions: [v2, v1] }));
     const { service, openExternal } = setup(fetcher);

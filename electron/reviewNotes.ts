@@ -77,25 +77,29 @@ export function createDesktopReviewNotesSource(apiBase: string, fetcher = fetch)
   };
 }
 
-const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(.+?)\s+note(?:\s+about\s+([^.!?]+))?[.!?]*$/iu;
+const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(?:(.+?)\s+)?note(?:\s+from\s+([^.!?]+?))?(?:\s+about\s+([^.!?]+))?[.!?]*$/iu;
 const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 export function typedCommentAction(text: string, projectId: string | null): ActionProposalV1 | null {
-  if (!NOTE_COMMAND.test(text.trim())) return null;
+  if (!parseNoteSelector(text)) return null;
   return { version: 1, tool: 'navigate_to_comment', arguments: { projectId, query: text.trim() } };
 }
 
-function matchesNote(note: ReviewNote, selector: string) {
-  const possessive = /^(.+?)['’]s(?:\s+(.+))?$/iu.exec(selector);
+function parseNoteSelector(query: string) {
+  const match = NOTE_COMMAND.exec(query.trim());
+  if (!match) return null;
+  const [, prefix = '', from = '', about = ''] = match;
+  const possessive = /^(.+?)['’]s(?:\s+(.+))?$/iu.exec(prefix);
+  const author = words([possessive?.[1], from].filter(Boolean).join(' '));
+  const topic = searchTerms([possessive ? possessive[2] : prefix, about].filter(Boolean).join(' '));
+  return author.length || topic.length ? { author, topic } : null;
+}
+
+function matchesNote(note: ReviewNote, selector: NonNullable<ReturnType<typeof parseNoteSelector>>) {
   const author = words(note.author);
   const text = words(note.text);
-  if (possessive) {
-    const requestedAuthor = words(possessive[1]);
-    return requestedAuthor.length > 0 && requestedAuthor.every(word => author.includes(word)) &&
-      searchTerms(possessive[2] ?? '').every(word => text.includes(word));
-  }
-  const requested = searchTerms(selector);
-  return requested.length > 0 && requested.every(word => text.includes(word) || author.includes(word));
+  return selector.author.every(word => author.includes(word)) &&
+    selector.topic.every(word => text.includes(word));
 }
 
 const searchStopwords = new Set(['a', 'an', 'the', 'about', 'on', 'for']);
@@ -155,9 +159,8 @@ export function createReviewNotesService(deps: {
         return { status: 'denied', reason: 'Select the Studio project first.' };
       }
       const byId = query === undefined && isText(commentId) && commentId.length <= 128;
-      const match = commentId === undefined && isText(query) && query.length <= 500
-        ? NOTE_COMMAND.exec(query.trim()) : null;
-      const selector = match ? [match[1], match[2]].filter(Boolean).join(' ') : undefined;
+      const selector = commentId === undefined && isText(query) && query.length <= 500
+        ? parseNoteSelector(query) : null;
       if (Object.keys(extra).length || (!byId && !selector)) {
         return { status: 'denied', reason: 'Provide one note command or comment ID.' };
       }
