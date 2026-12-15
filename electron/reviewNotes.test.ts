@@ -1,0 +1,158 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createDesktopReviewNotesSource, createReviewNotesService, typedCommentAction } from './reviewNotes';
+import { createStudioActionExecutor, typedStudioAction } from './studioActions';
+
+const query = "Take me to Maya’s vocal note";
+const projectId = 'glass-harbor';
+const voiceAction = { version: 1, tool: 'navigate_to_comment', arguments: { projectId, query } };
+const note = { commentId: 'note-a', author: 'Maya Chen', text: 'Bring the vocal up at 0:12', timestampSeconds: 12 };
+const v1 = { versionId: 'published-v1', versionNumber: 1, playerUrl: '/project-link/v1-link', notes: [note] };
+const v2 = { versionId: 'published-v2', versionNumber: 2, playerUrl: '/project-link/v2-link', notes: [] };
+
+function setup(fetcher: typeof fetch = vi.fn(async () => Response.json({ versions: [v2, v1] }))) {
+  const openExternal = vi.fn(async (_url: string) => {});
+  let generation = 0;
+  const service = createReviewNotesService({
+    source: createDesktopReviewNotesSource('https://review.test/api', fetcher),
+    webBase: 'https://review.test',
+    getCloudProjectId: id => id === projectId ? 'cloud-project' : null,
+    getToken: () => 'desktop-test-token',
+    generation: () => generation,
+    openExternal,
+  });
+  return { service, openExternal, changeSession: () => generation++ };
+}
+
+describe('play_latest_mix', () => {
+  const action = { version: 1, tool: 'play_latest_mix', arguments: { projectId } };
+
+  it('uses the same action for typed and bridge callers and opens the newest published version', async () => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [v1, v2] }));
+    const execute = createStudioActionExecutor({
+      navigateToComment: service.execute, playLatestMix: service.playLatestMix, runSavedSkill: vi.fn(),
+    });
+    const typed = typedStudioAction('Please play my newest published mix.', projectId);
+    expect(typed).toEqual(action);
+    const expected = { status: 'opened_player', target: 'player', version: {
+      projectId, versionId: v2.versionId, versionNumber: 2,
+    } };
+    expect(await execute(typed)).toEqual(expected);
+    expect(await execute(action)).toEqual(expected);
+    expect(openExternal.mock.calls).toEqual([
+      ['https://review.test/project-link/v2-link'],
+      ['https://review.test/project-link/v2-link'],
+    ]);
+  });
+
+  it.each([null, 'https://other.test/project-link/v2-link'])('does not fall back to an older player: %s', async playerUrl => {
+    const fetcher = vi.fn(async () => Response.json({ versions: [v1, { ...v2, playerUrl }] }));
+    const { service, openExternal } = setup(fetcher);
+    expect(await service.playLatestMix({ ...action, arguments: { ...action.arguments, playerUrl: v1.playerUrl } }))
+      .toMatchObject({ status: 'denied' });
+    expect(await service.playLatestMix({ ...action, arguments: { projectId: 'wrong-project' } })).toEqual({ status: 'not_found' });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(await service.playLatestMix(action)).toMatchObject({ status: 'unavailable' });
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+});
+
+describe('navigate_to_comment', () => {
+  it.each(["Take me to Maya's note", "Take me to Maya’s note", "Take me to Maya’s note about the vocal"])(
+    'resolves an author-only or filtered possessive command: %s',
+    async text => {
+      const { service } = setup();
+      expect(await service.execute(typedCommentAction(text, projectId)))
+        .toMatchObject({ status: 'opened_player', note: { commentId: note.commentId, versionId: v1.versionId } });
+    },
+  );
+  it('matches about-text in the note body and only uses explicit authors', async () => {
+    const bass = { ...note, text: 'Raise the bass' };
+    const aboutMaya = { ...note, commentId: 'about-maya', author: 'Rishi', text: 'Ask Maya to sing the outro' };
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [bass, aboutMaya] }] }));
+    const open = (text: string) => service.execute(typedCommentAction(text, projectId));
+    expect(await open('Take me to the note about Maya'))
+      .toMatchObject({ status: 'opened_player', note: { commentId: aboutMaya.commentId } });
+    expect(await open('Take me to the note from Maya about bass'))
+      .toMatchObject({ status: 'opened_player', note: { commentId: bass.commentId } });
+    expect(await open('Take me to the note about Rishi')).toEqual({ status: 'not_found' });
+    expect(await open("Take me to Maya’s note about Rishi")).toEqual({ status: 'not_found' });
+  });
+  it('accepts initials with periods in an explicit author name', async () => {
+    const cole = { ...note, author: 'J. Cole', text: 'Raise the bass' };
+    const other = { ...cole, author: 'Cole Smith', commentId: 'other-cole' };
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [other, cole] }] }));
+    const command = 'Take me to the note from J. Cole about bass.';
+    expect(await service.execute(typedCommentAction(command, projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: cole.commentId } });
+  });
+  it('distinguishes A minor from other minor keys without matching the article a', async () => {
+    const aMinor = { ...note, text: 'Try an A minor chord' };
+    const dMinor = { ...note, commentId: 'd-minor', text: 'Try a different D minor chord' };
+    const splitKeys = { ...note, commentId: 'split-keys', text: 'Try A major here and D minor in the chorus' };
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [aMinor, dMinor, splitKeys] }] }));
+    expect(await service.execute(typedCommentAction("Take me to Maya’s note about A minor", projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: aMinor.commentId } });
+  });
+  it('treats a minor tweak as a topic, not a musical key', async () => {
+    const { service } = setup(async () => Response.json({
+      versions: [{ ...v1, notes: [{ ...note, text: 'Minor tweak: bring up the vocal' }] }],
+    }));
+    expect(await service.execute(typedCommentAction("Take me to Maya's note about a minor tweak", projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: note.commentId } });
+  });
+  it('runs typed and Agent proposals identically and opens v1 when v2 exists and no DAW can seek', async () => {
+    const fetcher = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => Response.json({ versions: [v2, v1] }));
+    const { service, openExternal } = setup(fetcher);
+    const typedAction = typedCommentAction(query, projectId);
+    expect(typedAction).toEqual(voiceAction);
+    const expected = { status: 'opened_player', target: 'player', note: { ...note, projectId, versionId: v1.versionId } };
+    expect(await service.execute(typedAction)).toEqual(expected);
+    expect(await service.execute(voiceAction)).toEqual(expected);
+    expect(openExternal.mock.calls).toEqual([
+      ['https://review.test/project-link/v1-link?t=12'],
+      ['https://review.test/project-link/v1-link?t=12'],
+    ]);
+    expect(fetcher).toHaveBeenCalledWith('https://review.test/api/desktop/projects/cloud-project/review-notes',
+      expect.objectContaining({ headers: { Authorization: 'Bearer desktop-test-token' }, redirect: 'error' }));
+    expect(await service.listNotes(projectId)).toEqual({
+      status: 'ok',
+      versions: [
+        { versionId: v2.versionId, versionNumber: 2, notes: [] },
+        { versionId: v1.versionId, versionNumber: 1, notes: [note] },
+      ],
+    });
+  });
+
+  it('does not act on ambiguity or an unauthorized or unavailable source', async () => {
+    const { service, openExternal } = setup(vi.fn()
+      .mockResolvedValueOnce(Response.json({ versions: [v1, { ...v2, notes: [{ ...note, commentId: 'note-b' }] }] }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ versions: [{ ...v1, notes: [] }] })));
+    expect((await service.execute(voiceAction)).status).toBe('ambiguous');
+    expect(await service.execute(voiceAction)).toEqual({ status: 'denied' });
+    expect(await service.execute(voiceAction)).toEqual({ status: 'unavailable' });
+    expect(await service.execute(voiceAction)).toEqual({ status: 'not_found' });
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('supports a selected note but rejects caller offsets and off-origin player URLs', async () => {
+    const { service, openExternal } = setup(async () => Response.json({
+      versions: [{ ...v1, playerUrl: 'https://other.test/project-link/v1-link' }],
+    }));
+    const select = { ...voiceAction, arguments: { projectId, commentId: note.commentId } };
+    expect((await service.execute({ ...select, arguments: { ...select.arguments, timestampSeconds: 1 } })).status).toBe('denied');
+    expect((await service.execute(select)).status).toBe('unavailable');
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('rejects in-flight note data after logout or account change', async () => {
+    let respond!: (response: Response) => void;
+    const { service, openExternal, changeSession } = setup(() => new Promise(resolve => { respond = resolve; }));
+    const pending = service.execute(voiceAction);
+    changeSession();
+    respond(Response.json({ versions: [v1] }));
+    expect((await pending).status).toBe('denied');
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+});

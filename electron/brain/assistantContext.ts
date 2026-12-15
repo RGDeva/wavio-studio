@@ -19,6 +19,8 @@
  * Pure: no I/O, no Electron, no clock.
  */
 import { parseBrainQuery } from './query';
+import { MIX_EXPORT_RE, PREVIEW_FILENAME_RE } from '../adapters/common';
+import { classifyFile } from '../classifier';
 import type { DerivedFact, Inference } from './derive';
 
 // ── Context limits ───────────────────────────────────────────────────────────
@@ -42,6 +44,24 @@ export const CONTEXT_LIMITS = {
 } as const;
 
 export type ContextLimits = Partial<typeof CONTEXT_LIMITS>;
+
+const MIX_ACTION_PREFIX = /^\s*(?:please\s+|(?:can|could|would|will)\s+you\s+(?:please\s+)?)?(open|play|reveal|share|upload|send)\b/i;
+
+export function isLatestBounceQuestion(query: string): boolean {
+  return !MIX_ACTION_PREFIX.test(query) &&
+    /\b(latest|newest|most recent)\b/i.test(query) && /\b(bounce|mix(?:down)?|render)\b/i.test(query);
+}
+
+export function isSharedMixQuestion(query: string): boolean {
+  return !MIX_ACTION_PREFIX.test(query) &&
+    /\b(mix(?:down)?|bounce|render)\b/i.test(query) && /\bshar(?:e|ed|ing)\b/i.test(query);
+}
+
+function isBounce(file: ContextFile): boolean {
+  return file.status !== 'missing' &&
+    (MIX_EXPORT_RE.test(file.name) || PREVIEW_FILENAME_RE.test(file.name) ||
+      (/^(mix|master|bounce|render)$/i.test(file.role ?? '') && classifyFile(file.name) !== 'stem'));
+}
 
 // ── Inputs ───────────────────────────────────────────────────────────────────
 
@@ -341,10 +361,11 @@ export function buildAssistantContext(input: AssistantContextInput): AssistantCo
     return { f, score };
   });
   const broadFileQuery = queryTerms.length === 0;
+  const latestBounce = isLatestBounceQuestion(input.query);
   const files = scoredFiles
-    .filter((s) => broadFileQuery || s.score > 0)
+    .filter((s) => latestBounce ? isBounce(s.f) : broadFileQuery || s.score > 0)
     .sort((a, b) =>
-      b.score - a.score ||
+      (latestBounce ? 0 : b.score - a.score) ||
       (b.f.modifiedAt ?? '').localeCompare(a.f.modifiedAt ?? '') ||
       a.f.name.localeCompare(b.f.name))
     .slice(0, limits.files)

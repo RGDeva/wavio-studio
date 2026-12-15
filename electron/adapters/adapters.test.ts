@@ -11,7 +11,7 @@ import * as zlib from 'zlib';
 
 import { abletonAdapter, getAdapterForFile, getAdapterForProject, getAdapterById, genericAdapter, KNOWN_DAW_PROJECT_EXTENSIONS } from './index';
 import { parseAbletonLiveSet, abletonManifestExtras, scanAbletonFolder } from './ableton';
-import { safeRelativePath, classifyFileRole, findPreviewCandidate, PUBLISH_EXCLUDE, locateProjectFile, RESTORE_PROJECT_EXTENSIONS } from './common';
+import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, PUBLISH_EXCLUDE, locateProjectFile, RESTORE_PROJECT_EXTENSIONS } from './common';
 
 let tmp: string;
 
@@ -216,6 +216,17 @@ ${filler}    </Tracks>
     ];
     expect(findPreviewCandidate(files, tmp)?.file_path).toBe(path.join(tmp, 'preview.wav'));
     expect(findPreviewCandidate([files[0]], tmp)).toBeNull();
+  });
+  it('selects the newest included mix and leaves the excluded take out of the manifest candidates', () => {
+    const synced = (id: string, rel: string, modified_at: string) => ({
+      id, file_path: path.join(tmp, rel), modified_at, cloud_asset_id: id, sync_status: 'synced',
+    });
+    const dry = synced('dry', 'Exports/Mix.wav', '2026-10-01');
+    const wet = synced('wet', 'Exports/Mix v2.wav', '2026-10-02');
+    const privateTake = synced('private', 'Private/Unreleased Alternate Take.wav', '2026-10-03');
+    const selected = selectPublishFiles([dry, wet, privateTake], ['private']);
+    expect(selected).toEqual([dry, wet]);
+    expect(findPreviewCandidate(selected, tmp)).toBe(wet);
   });
   it('adapter object wires the shared + ableton-specific pieces', () => {
     expect(abletonAdapter.projectExtensions).toEqual(['.als']);

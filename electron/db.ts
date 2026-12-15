@@ -130,6 +130,7 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   try { db.exec("ALTER TABLE versions ADD COLUMN label TEXT DEFAULT 'version'"); } catch { /* already exists */ }
   try { db.exec("ALTER TABLE versions ADD COLUMN version_type TEXT DEFAULT 'project'"); } catch { /* already exists */ }
   try { db.exec("ALTER TABLE versions ADD COLUMN confirmed INTEGER DEFAULT 1"); } catch { /* already exists */ }
+  try { db.exec('ALTER TABLE versions ADD COLUMN cloud_version_id TEXT'); } catch { /* already exists */ }
   // Bounce candidates — files awaiting user confirmation
   try { db.exec(`CREATE TABLE IF NOT EXISTS bounce_candidates (
     id TEXT PRIMARY KEY,
@@ -150,6 +151,7 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   try { db.exec('ALTER TABLE files ADD COLUMN cloud_asset_id TEXT'); } catch { /* already exists */ }
   // Store cloud project_version ID returned by daw-sync so share links can reference versions
   try { db.exec('ALTER TABLE projects ADD COLUMN cloud_version_id TEXT'); } catch { /* already exists */ }
+  try { db.exec("ALTER TABLE projects ADD COLUMN share_excluded_file_ids TEXT NOT NULL DEFAULT '[]'"); } catch { /* already exists */ }
   // Rename/move reconciliation: track files that have gone missing so UI can show them
   // and reconciliation logic can relink them if they reappear at a new path.
   try { db.exec("ALTER TABLE files ADD COLUMN local_status TEXT DEFAULT 'present'"); } catch { /* already exists */ }
@@ -168,8 +170,8 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   } catch { /* tables may not exist in edge-case fresh DBs */ }
   // Unique constraint on file_path so the same file can't produce duplicate candidates
   try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_bounce_candidates_path ON bounce_candidates(file_path)'); } catch { /* already exists */ }
-  // Unique constraint on versions to prevent same checksum being stored twice per project
-  try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_versions_project_checksum ON versions(project_id, checksum) WHERE checksum IS NOT NULL'); } catch { /* already exists */ }
+  db.exec('DROP INDEX IF EXISTS idx_versions_project_checksum');
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_native_versions_checksum ON versions(project_id, checksum) WHERE checksum IS NOT NULL AND version_type = 'project'");
   // P3-2c: account-scope Project Link cache rows to their owning account (server
   // Privy DID). Nullable + additive: existing rows stay account_id=NULL (legacy,
   // ownership-unknown), never destructively deleted or auto-assigned.
@@ -564,6 +566,27 @@ export function getProjectById(id: string) {
   return db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
 }
 
+export function getProjectShareExclusions(projectId: string): string[] {
+  const row = db.prepare('SELECT share_excluded_file_ids FROM projects WHERE id = ?')
+    .get(projectId) as { share_excluded_file_ids: string } | undefined;
+  return row ? JSON.parse(row.share_excluded_file_ids) : [];
+}
+
+export function setProjectShareExclusion(projectId: string, fileId: string, excluded: boolean): string[] {
+  return db.transaction(() => {
+    if (!db.prepare('SELECT 1 FROM files WHERE id = ? AND project_id = ?').get(fileId, projectId)) {
+      throw new Error('File is not part of this project.');
+    }
+    const ids = new Set(getProjectShareExclusions(projectId));
+    if (excluded) ids.add(fileId);
+    else ids.delete(fileId);
+    const next = [...ids];
+    db.prepare('UPDATE projects SET share_excluded_file_ids = ? WHERE id = ?')
+      .run(JSON.stringify(next), projectId);
+    return next;
+  })();
+}
+
 export function updateProjectSyncStatus(
   id: string,
   status: string,
@@ -820,7 +843,7 @@ export function upsertFile(file: {
       role = COALESCE(excluded.role, files.role),
       modified_at = excluded.modified_at,
       sync_status = CASE
-        WHEN excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
+        WHEN excluded.checksum IS NOT files.checksum OR excluded.file_size != files.file_size OR excluded.modified_at != files.modified_at
         THEN 'pending'
         ELSE files.sync_status
       END
@@ -912,9 +935,16 @@ export function getFileStats() {
   };
 }
 
-export function updateFileSyncStatus(id: string, status: string, cloudUrl?: string, cloudAssetId?: string) {
-  db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
-    .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);
+export function updateFileSyncStatus(id: string, status: string, cloudUrl?: string, cloudAssetId?: string, uploaded?: {
+  checksum: string; size: number; modifiedAt: string; bpm: number | null; keyNote: string | null; duration: number | null;
+}) {
+  if (uploaded) {
+    db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?, bpm = ?, key_note = ?, duration = ? WHERE id = ?')
+      .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, uploaded.bpm, uploaded.keyNote, uploaded.duration, id);
+  } else {
+    db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
+      .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);
+  }
 }
 
 // ── Sync Queue ────────────────────────────────────────────────────────────────
@@ -1188,8 +1218,33 @@ export function createVersion(version: {
 
 export function getVersionsByProject(projectId: string) {
   return db.prepare(
-    'SELECT * FROM versions WHERE project_id = ? ORDER BY created_at DESC LIMIT 50'
+    'SELECT * FROM versions WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50'
   ).all(projectId);
+}
+
+export function recordSyncedBounce(version: {
+  id: string;
+  project_id: string;
+  file_path: string;
+  file_size: number;
+  checksum: string;
+  label: string;
+  created_at: string;
+}) {
+  db.transaction(() => {
+    const existing = db.prepare(`
+      SELECT id FROM versions WHERE project_id = @project_id AND (id = @id OR cloud_version_id = @id OR (
+        file_path = @file_path AND checksum = @checksum AND cloud_version_id IS NULL AND version_type <> 'project'
+        AND id = (SELECT id FROM versions WHERE project_id = @project_id AND file_path = @file_path ORDER BY created_at DESC, rowid DESC LIMIT 1)
+      )) ORDER BY (id = @id OR cloud_version_id = @id) DESC LIMIT 1
+    `).get(version) as { id: string } | undefined;
+    if (existing) {
+      db.prepare('UPDATE versions SET label = ?, cloud_version_id = ? WHERE id = ?').run(version.label, version.id, existing.id);
+    } else {
+      createVersion({ ...version, version_type: 'bounce' });
+      db.prepare('UPDATE versions SET cloud_version_id = ? WHERE id = ?').run(version.id, version.id);
+    }
+  })();
 }
 
 export function addBounceCandidate(candidate: {
@@ -1239,15 +1294,8 @@ export function resolveBounceCandidate(id: string, status: 'confirmed' | 'ignore
   db.prepare("UPDATE bounce_candidates SET status = ? WHERE id = ?").run(status, id);
 }
 
-/** Returns true if a version with this checksum already exists for the project. */
-export function versionExistsByChecksum(projectId: string, checksum: string): boolean {
-  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND checksum = ?').get(projectId, checksum);
-  return !!row;
-}
-
-/** Returns true if a version pointing at this exact file_path already exists for the project. */
-export function versionExistsByPath(projectId: string, filePath: string): boolean {
-  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND file_path = ?').get(projectId, filePath);
+export function hasBounceRevision(projectId: string, filePath: string, checksum: string): boolean {
+  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND file_path = ? AND checksum = ?').get(projectId, filePath, checksum);
   return !!row;
 }
 

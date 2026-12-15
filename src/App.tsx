@@ -91,9 +91,9 @@ export default function App() {
 
   // Deep-link project open: wavi://open-project?share=<token>
   useEffect(() => {
-    api.project.onOpenLink(({ token }) => {
-      setRestoreToken(token);
-    });
+    const consumeLink = () => { void api.project.takeOpenLink().then(token => { if (token) setRestoreToken(token); }); };
+    api.project.onOpenLink(consumeLink);
+    consumeLink();
   }, []);
 
   // Auto-updater: notify when update is downloaded and ready to install
@@ -134,7 +134,10 @@ export default function App() {
   }
 
   if (authed === false) {
-    return <LoginPage onLogin={() => setAuthed(true)} />;
+    return <>
+      <LoginPage onLogin={() => setAuthed(true)} />
+      {restoreToken && <RestoreWindow token={restoreToken} onClose={() => setRestoreToken(null)} />}
+    </>;
   }
 
   return (

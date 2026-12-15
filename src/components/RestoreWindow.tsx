@@ -79,6 +79,7 @@ const ERROR_LABELS: Record<string, string> = {
 };
 
 export default function RestoreWindow({ token, onClose }: { token: string; onClose: () => void }) {
+  const lastMode = useRef(false);
   const [phase, setPhase] = useState<Phase>('resolving');
   const [link, setLink] = useState<ResolvedLink | null>(null);
   const [existing, setExisting] = useState<Record<string, unknown> | null>(null);
@@ -129,30 +130,21 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
     });
   }, []);
 
-  async function handlePickDestination() {
+  async function handlePickDestination(portable = false) {
     const projectName = link?.project?.name ?? 'Wavi Project';
     const dest = await api.restore.pickDestination(projectName);
     if (!dest) return;
     setDestination(dest);
     setPhase('downloading');
+    lastMode.current = portable;
     startRestore(dest);
   }
 
   async function startRestore(dest: string) {
     if (!link) return;
     const res = await api.restore.start({
-      token: link.token,
-      shareId: link.shareId,
-      projectId: link.projectId,
-      versionId: link.versionId,
-      ownerUserId: link.ownerUserId,
-      collaboratorMode: link.collaboratorMode,
-      parentVersionId: link.parentVersionId,
-      projectName: link.project?.name ?? 'Wavi Project',
-      dawType: link.version?.daw ?? link.compatibility?.daw,
-      fileCount: link.fileCount ?? 0,
-      totalSize: link.totalSize ?? 0,
-      files: link.files,
+      token,
+      portable: lastMode.current,
       destinationFolder: dest,
     });
 
@@ -304,11 +296,11 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                   Restore Another Copy
                 </button>
                 <button
-                  onClick={onClose}
+                  onClick={() => handlePickDestination(true)}
                   className="flex items-center justify-center gap-1.5 py-2.5 bg-layer-2 hover:bg-layer-3 text-fg-quaternary text-xs font-medium rounded-lg transition-colors"
                 >
-                  <X className="w-3.5 h-3.5" />
-                  Cancel
+                  <Package className="w-3.5 h-3.5" />
+                  Prepare Portable Handoff
                 </button>
               </div>
             </div>
@@ -349,11 +341,18 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 </p>
               ) : null}
               <button
-                onClick={handlePickDestination}
+                onClick={() => handlePickDestination()}
                 className="w-full flex items-center justify-center gap-2 py-2.5 bg-primary hover:bg-primary text-white text-sm font-medium rounded-xl transition-colors"
               >
                 <Download className="w-4 h-4" />
                 Choose Destination &amp; Restore
+              </button>
+              <button
+                onClick={() => handlePickDestination(true)}
+                className="w-full flex items-center justify-center gap-2 py-2.5 bg-layer-3 hover:bg-layer-4 text-fg-secondary text-sm font-medium rounded-xl transition-colors"
+              >
+                <Package className="w-4 h-4" />
+                Prepare Portable Handoff
               </button>
             </div>
           )}
@@ -390,23 +389,24 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
               <div className="flex items-start gap-2.5 bg-success/10 border border-success/20 rounded-xl px-4 py-3">
                 <CheckCircle2 className="w-5 h-5 text-success flex-shrink-0 mt-0.5" />
                 <div>
-                  <p className="text-sm font-semibold text-white">Project Restored</p>
+                  <p className="text-sm font-semibold text-white">{lastMode.current ? 'Portable Handoff Ready' : 'Project Restored'}</p>
                   <p className="text-xs text-fg-quaternary mt-0.5 font-mono break-all">{result.projectDir}</p>
                 </div>
               </div>
               <div className="flex gap-2">
-                <button
+                {result.dawProjectPath && <button
                   onClick={handleOpenInAbleton}
                   className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-primary hover:bg-primary text-white text-sm font-medium rounded-xl transition-colors"
                 >
                   <ExternalLink className="w-4 h-4" />
                   Open in {result.dawType ?? 'DAW'}
-                </button>
+                </button>}
                 <button
                   onClick={handleRevealInFinder}
                   className="px-3 flex items-center justify-center py-2.5 bg-layer-3 hover:bg-layer-4 text-fg-secondary rounded-xl transition-colors"
                 >
                   <FolderOpen className="w-4 h-4" />
+                  {lastMode.current && 'Reveal Portable Handoff'}
                 </button>
               </div>
             </div>

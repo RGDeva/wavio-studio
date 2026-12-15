@@ -192,17 +192,22 @@ contextBridge.exposeInMainWorld('waviAPI', {
 
   // Project Links
   project: {
+    getShareExclusions: (projectId: string) => ipcRenderer.invoke('project:getShareExclusions', projectId),
+    setShareExclusion: (projectId: string, fileId: string, excluded: boolean) =>
+      ipcRenderer.invoke('project:setShareExclusion', projectId, fileId, excluded),
     publishVersion: (opts: { localProjectId: string }) => ipcRenderer.invoke('project:publishVersion', opts),
     createLink: (opts: {
       projectId: string;
       cloudProjectId?: string;
       projectVersionId?: string;
+      excludedFileIds?: string[];
       allowDownload?: boolean;
       expiresAt?: string;
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => ipcRenderer.invoke('project:createLink', opts),
     revokeLink: (opts: { trackingId: string }) => ipcRenderer.invoke('project:revokeLink', opts),
     getCloudFiles: (opts: { cloudProjectId: string }) => ipcRenderer.invoke('project:getCloudFiles', opts),
+    takeOpenLink: () => ipcRenderer.invoke('project:takeOpenLink'),
     onOpenLink: (cb: (data: { token: string }) => void) => {
       ipcRenderer.on('project:open-link', (_e, data) => cb(data));
     },
@@ -237,6 +242,16 @@ contextBridge.exposeInMainWorld('waviAPI', {
   // Versions
   versions: {
     getByProject: (projectId: string) => ipcRenderer.invoke('versions:getByProject', projectId),
+  },
+  review: {
+    listNotes: (projectId: string) => ipcRenderer.invoke('review:listNotes', projectId),
+  },
+  skills: {
+    list: () => ipcRenderer.invoke('skills:list'),
+    create: (input: unknown) => ipcRenderer.invoke('skills:create', input),
+  },
+  actions: {
+    execute: (input: unknown) => ipcRenderer.invoke('actions:execute', input),
   },
 
   // Copilot

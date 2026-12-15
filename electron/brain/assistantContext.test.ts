@@ -9,8 +9,12 @@ import { describe, it, expect } from 'vitest';
 import {
   buildAssistantContext, selectMemory, scoreMemory, detectConflicts,
   reconcileInferences, CONTEXT_LIMITS,
+  isSharedMixQuestion, isLatestBounceQuestion,
   type ContextMemory, type AssistantContextInput,
 } from './assistantContext';
+import { buildDeterministicAnswer } from './answer';
+import { classifyFile } from '../classifier';
+import { recordedSharePreview } from './shareHistory';
 import type { Inference } from './derive';
 
 const NOW = '2026-10-06T12:00:00.000Z';
@@ -37,6 +41,41 @@ function input(over: Partial<AssistantContextInput> = {}): AssistantContextInput
 }
 
 describe('deterministic relevance — not every memory for every request', () => {
+  it('recovers the recorded preview for the duplicated snapshot, not the newest mix or another account', () => {
+    const share = (versionId: string, previewName: string, account = 'owner') => ({
+      type: 'project_link_shared', metadata: JSON.stringify({ versionId, previewName, account }),
+    });
+    const events = [share('v1', 'Other.wav', 'other'), share('v2', 'Newest.wav'), share('v1', 'Original.wav')];
+    const preview = recordedSharePreview(events, 'owner', 'v1');
+    expect(preview).toBe('Original.wav');
+    expect(recordedSharePreview([share('v1', preview!), ...events], 'owner')).toBe('Original.wav');
+    expect(recordedSharePreview(events, 'owner', 'unknown')).toBeNull();
+  });
+  it.each(['Share my latest mix', 'Please share my latest mix', 'Could you share my latest mix?'])(
+    'does not route the command "%s" to a deterministic mix answer',
+    (query) => {
+      expect(isSharedMixQuestion(query)).toBe(false);
+      expect(isLatestBounceQuestion(query)).toBe(false);
+    },
+  );
+
+  it('recognizes a shared-mix question and picks the newest present bounce as the local fallback', () => {
+    expect(isSharedMixQuestion('Which mix did I share?')).toBe(true);
+    expect(isLatestBounceQuestion('Open my latest mix')).toBe(false);
+    expect(classifyFile('Snare v2.wav')).toBe('stem');
+    expect(classifyFile('Mix v2.wav')).toBe('mix');
+    const ctx = buildAssistantContext(input({
+      query: 'What is the latest local bounce?',
+      files: [
+        { id: 'a', name: 'Mix.wav', role: 'audio', status: 'present', modifiedAt: '2026-10-03' },
+        { id: 'b', name: 'Mix v2.wav', role: 'audio', status: 'present', modifiedAt: '2026-10-04' },
+        { id: 'c', name: 'Unreleased Alternate Take.wav', role: 'audio', status: 'present', modifiedAt: '2026-10-05' },
+        { id: 'd', name: 'Mix v3.wav', role: 'audio', status: 'missing', modifiedAt: '2026-10-06' },
+        { id: 'e', name: 'Snare v2.wav', role: 'mix', status: 'present', modifiedAt: '2026-10-07' },
+      ],
+    }));
+    expect(buildDeterministicAnswer(ctx)).toBe('The latest local bounce in Sunshine is Mix v2.wav. This does not tell me which mix you shared.');
+  });
   const all = [EXPORT_PREF, COLLAB_PREF, MASTERING];
 
   it('"Where do I usually export vocals?" selects the export note only', () => {

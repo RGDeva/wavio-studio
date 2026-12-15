@@ -13,6 +13,105 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import crypto from 'crypto';
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { rememberVerifiedProfileOwner, resolveProfileOwner, signOutProfile } from './profileLogout';
+import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
+import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
+
+it('binds the verified owner before clearing a legacy profile session', async () => {
+  let owner: string | null = null;
+  let token: string | null = 'desktop-token';
+  const verifyOwner = vi.fn<(token: string) => Promise<string | null>>().mockResolvedValue('acct_original');
+  const archiveProfile = vi.fn();
+  const deps = {
+    getToken: () => token, getOwner: () => owner, hasSavedSession: () => token !== null, verifyOwner, archiveProfile,
+    bindOwner: (value: string) => { owner = value; },
+    clearSession: () => {
+      expect(owner).toBe('acct_original');
+      token = null;
+    },
+  };
+  await signOutProfile(deps);
+  expect(owner).toBe('acct_original');
+  expect(token).toBeNull();
+  expect(archiveProfile).not.toHaveBeenCalled();
+});
+
+it('keeps verified legacy skills available after offline restart without letting stale responses claim the profile', async () => {
+  let owner: string | null = 'legacy-unverified';
+  let token: string | null = 'restored-token';
+  const original = 'acct_' + 'a'.repeat(20);
+  const other = 'acct_' + 'b'.repeat(20);
+  const session = {
+    getToken: () => token, getOwner: () => owner, hasSavedSession: () => token !== null,
+    bindOwner: (value: string) => { owner = value; },
+    verifyOwner: vi.fn(async () => null),
+  };
+  expect(rememberVerifiedProfileOwner(session, { token: 'stale-token', owner: other })).toBe(false);
+  expect(savedSkillsAccount(session)).toBeNull();
+  expect(rememberVerifiedProfileOwner(session, { token, owner: original })).toBe(true);
+  expect(rememberVerifiedProfileOwner(session, { token, owner: other })).toBe(false);
+  const disk = new Map<string, SavedSkill[]>();
+  const skills = () => createSavedSkillsService({
+    account: () => savedSkillsAccount(session), generation: () => 0,
+    load: account => disk.get(account) ?? [], save: (account, rows) => { disk.set(account, rows); },
+    projectName: () => 'Glass Harbor', uuid: () => 'skill-id', now: () => 0,
+  });
+  const draft = { name: 'Bounce review', kind: 'review_checklist', items: ['Check the vocal'] };
+  expect(skills().create(draft)).toMatchObject({ ok: true });
+  expect(skills().list()).toMatchObject([draft]);
+  const archiveProfile = vi.fn();
+  await signOutProfile({ ...session, archiveProfile, clearSession: () => { token = null; } });
+  expect(session.verifyOwner).not.toHaveBeenCalled();
+  expect(archiveProfile).not.toHaveBeenCalled();
+  expect(skills().list()).toEqual([]);
+});
+
+it('does not let a newly verified account claim an unbound profile with an expired token', async () => {
+  const archiveProfile = vi.fn();
+  const clearSession = vi.fn();
+  const bindOwner = vi.fn();
+  const deps = {
+    getToken: () => 'expired-token', getOwner: () => null, hasSavedSession: () => true,
+    verifyOwner: vi.fn(async () => null), archiveProfile, clearSession, bindOwner,
+  };
+  expect(await resolveProfileOwner(deps, { token: 'new-token', owner: 'acct_new' })).toEqual({ kind: 'archive' });
+  await signOutProfile(deps);
+  expect(archiveProfile).toHaveBeenCalledOnce();
+  expect(clearSession).not.toHaveBeenCalled();
+  expect(bindOwner).not.toHaveBeenCalled();
+  expect(await resolveProfileOwner({ ...deps, getToken: () => null }, { token: 'new-token', owner: 'acct_new' }))
+    .toEqual({ kind: 'archive' });
+});
+
+it('moves the entire old profile only after its process exits and leaves discovery disabled in the clean one', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'wavi-profile-archive-'));
+  const root = join(parent, 'studio');
+  try {
+    mkdirSync(join(root, 'Local Storage'), { recursive: true });
+    const entries = {
+      'wavio-studio.db': 'cached projects, brain and upload queue',
+      'wavio-studio.db-wal': 'pending SQLite writes',
+      'config.json': '{"watchedFolders":["/previous-account"]}',
+      'Local Storage/data': 'renderer state',
+    };
+    for (const [file, value] of Object.entries(entries)) writeFileSync(join(root, file), value);
+    requestProfileArchive(root, process.pid);
+    expect(archiveRequestedProfile(root)).toBe('busy');
+    expect(readFileSync(join(root, 'wavio-studio.db'), 'utf8')).toBe(entries['wavio-studio.db']);
+    expect(archiveRequestedProfile(root, () => false)).toBe('archived');
+    const archive = readdirSync(parent).find(name => name.startsWith('studio.archive-'));
+    expect(archive).toMatch(/^studio\.archive-\d{4}-\d{2}-\d{2}T/);
+    for (const [file, value] of Object.entries(entries)) {
+      expect(readFileSync(join(parent, archive!, file), 'utf8')).toBe(value);
+    }
+    expect(readdirSync(root)).toEqual(['.legacy-profile-archived']);
+    expect(shouldSkipAutoDiscovery(root)).toBe(true);
+    expect(archiveRequestedProfile(root)).toBe('none');
+  } finally { rmSync(parent, { recursive: true, force: true }); }
+});
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pure logic extracted from main.ts for testability

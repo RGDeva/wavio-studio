@@ -119,7 +119,7 @@ export const BRIDGE_ROUTES = Object.freeze([
   '/project-versions', '/latest-bounce', '/search-files', '/open-file',
   '/open-folder', '/reveal-file', '/generate-midi', '/analyze-latest-bounce',
   '/log-action', '/open-copilot-panel', '/pending-associations',
-  '/confirm-association', '/classify-file', '/chat',
+  '/confirm-association', '/classify-file', '/chat', '/v1/actions', '/v1/capabilities',
 ]);
 
 /** Routes permanently withdrawn. Asked for by name, they return 410. */

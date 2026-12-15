@@ -1,3 +1,8 @@
+import type { ReviewNotesResult } from '../../electron/reviewNotes';
+import type { SavedSkill } from '../../electron/savedSkills';
+import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
+import type { StudioActionResult } from '../../electron/studioActions';
+
 declare global {
   interface Window {
     waviAPI: WaviAPI;
@@ -102,9 +107,11 @@ export interface SafeContribution {
   revision: string | null;
 }
 
-/** Reply from copilot chat: plain text, or text plus a pending confirmation
- *  that the renderer must surface as a card (the model cannot self-confirm). */
+/** Local-only replies render in chat but must not become assistant context. */
 export type CopilotChatReply = string | {
+  content: string;
+  localOnly: true;
+} | {
   content: string;
   pendingConfirmation: { tool: string; params: Record<string, unknown>; summary: string };
 };
@@ -280,17 +287,21 @@ export interface WaviAPI {
       Promise<{ ok?: boolean; contribution?: SafeContribution; alreadyResolved?: boolean; error?: string; reason?: string }>;
   };
   project: {
+    getShareExclusions: (projectId: string) => Promise<string[]>;
+    setShareExclusion: (projectId: string, fileId: string, excluded: boolean) => Promise<string[]>;
     publishVersion: (opts: { localProjectId: string }) => Promise<{ versionId?: string; versionNumber?: number; fileCount?: number; created?: boolean; skipped?: boolean; error?: string }>;
     createLink: (opts: {
       projectId: string;
       cloudProjectId?: string;
       projectVersionId?: string;
+      excludedFileIds?: string[];
       allowDownload?: boolean;
       expiresAt?: string;
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => Promise<{ linkUrl?: string; trackingId?: string; versionId?: string; error?: string }>;
     revokeLink: (opts: { trackingId: string }) => Promise<{ success?: boolean; error?: string }>;
     getCloudFiles: (opts: { cloudProjectId: string }) => Promise<{ assets?: unknown[]; versions?: unknown[]; error?: string }>;
+    takeOpenLink: () => Promise<string | null>;
     onOpenLink: (cb: (data: { token: string }) => void) => void;
   };
   /** Project Brain — local knowledge, and the local agent above it. */
@@ -347,6 +358,16 @@ export interface WaviAPI {
   };
   versions: {
     getByProject: (projectId: string) => Promise<any[]>;
+  };
+  review: {
+    listNotes: (projectId: string) => Promise<ReviewNotesResult>;
+  };
+  skills: {
+    list: () => Promise<SavedSkill[]>;
+    create: (input: Omit<SavedSkill, 'id'>) => Promise<{ ok: true; skill: SavedSkill } | { ok: false; reason: string }>;
+  };
+  actions: {
+    execute: (input: ActionProposalV1) => Promise<StudioActionResult>;
   };
   settings: {
     get: (key: string) => Promise<any>;
@@ -441,11 +462,14 @@ const _stub: WaviAPI = {
     inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
     publishContribution: _noop, respondContribution: _noop, withdrawContribution: _noop,
   },
-  project: { publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, onOpenLink: () => {} },
+  project: { getShareExclusions: async () => [], setShareExclusion: async () => [], publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, takeOpenLink: _noop, onOpenLink: () => {} },
   brain: { modelStatus: _noop, ask: _noop, proposeAction: _noop, confirmAction: _noop, cancelAction: _noop },
   app: { relaunch: _noop },
   bounces: { getPending: () => Promise.resolve([]), resolve: _noop },
   versions: { getByProject: () => Promise.resolve([]) },
+  review: { listNotes: () => Promise.resolve({ status: 'unavailable' }) },
+  skills: { list: async () => [], create: async () => ({ ok: false, reason: 'Saved skills require Studio.' }) },
+  actions: { execute: async () => ({ status: 'unavailable' }) },
   settings: { get: _noop, set: _noop },
   bridge: { getStatus: () => Promise.resolve(null) },
   association: {

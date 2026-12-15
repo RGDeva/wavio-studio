@@ -147,9 +147,10 @@ export function LinksPage({ visible }: { visible?: boolean }) {
           allowDownload: dupAllowDownload,
         });
         if (r.error) msg = `Duplicate failed: ${r.error}`;
-      } else if (duplicating.kind === 'project' && duplicating.project_id) {
+      } else if (duplicating.kind === 'project' && duplicating.project_id && duplicating.version_id) {
         const result = await client.create({
           projectId: duplicating.project_id,
+          projectVersionId: duplicating.version_id,
           allowDownload: dupAllowDownload,
           collaboratorMode: dupMode,
         });
