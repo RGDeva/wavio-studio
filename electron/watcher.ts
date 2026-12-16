@@ -83,10 +83,8 @@ function getProjectName(filePath: string): string {
   return path.basename(filePath, path.extname(filePath));
 }
 
-// Per-file stabilization: detect → wait STABILIZE_MS → re-check size → process if unchanged.
-const STABILIZE_MS = 1500;    // wait after first detection
-const STABILIZE_RECHECK_MS = 1000; // re-check interval
-const STABILIZE_MAX_RECHECKS = 8;  // give up after ~8s total
+const STABILIZE_MS = 1500;
+const ignoredPath = /(^|[/\\])(\.|(node_modules|__MACOSX|Backup|Autosave|\.trash))/;
 
 export class WatcherManager {
   private watchers = new Map<string, FSWatcher>();
@@ -94,8 +92,7 @@ export class WatcherManager {
   private _rawOnEvent: (event: WatcherEvent) => void;
   private projectMap = new Map<string, string>();
   private pendingVersions = new Map<string, ReturnType<typeof setTimeout>>();
-  // Per-file stabilization: filePath → { timer, size, recheckCount }
-  private stabilizationMap = new Map<string, { timer: ReturnType<typeof setTimeout>; size: number; recheckCount: number }>();
+  private stabilizationMap = new Map<string, ReturnType<typeof setTimeout>>();
   // Debounced association engine: run at most once per 30 s after new files arrive
   private _assocEngineTimer: ReturnType<typeof setTimeout> | null = null;
   // Reconciliation: recently-unlinked paths awaiting possible add event at new path
@@ -110,45 +107,24 @@ export class WatcherManager {
     this._rawOnEvent(event);
   }
 
-  /**
-   * Per-file stabilization gate.
-   * When a file is first seen (or changes), we record its size, wait STABILIZE_MS,
-   * then re-check. If the size is still the same we call onReady; otherwise we
-   * reschedule for another STABILIZE_RECHECK_MS. Gives up after STABILIZE_MAX_RECHECKS.
-   */
   private stableFile(filePath: string, onReady: () => void) {
-    // Cancel any pending stabilization for this path
-    const existing = this.stabilizationMap.get(filePath);
-    if (existing) clearTimeout(existing.timer);
+    clearTimeout(this.stabilizationMap.get(filePath));
+    this.stabilizationMap.delete(filePath);
+    if (this._stopped) return;
+    let snapshot: fs.Stats;
+    try { snapshot = fs.statSync(filePath); } catch { return; }
+    if (!snapshot.isFile()) return;
 
-    let currentSize = 0;
-    try { currentSize = fs.statSync(filePath).size; } catch { return; }
-
-    const check = (prevSize: number, recheckCount: number) => {
+    const timer = setTimeout(() => {
+      this.stabilizationMap.delete(filePath);
       if (this._stopped) return;
-      let nowSize = 0;
-      try { nowSize = fs.statSync(filePath).size; } catch {
-        this.stabilizationMap.delete(filePath);
-        return;
-      }
-      if (nowSize === prevSize && nowSize > 0) {
-        // File is stable
-        this.stabilizationMap.delete(filePath);
+      if (!isSameFileSnapshot(filePath, snapshot)) {
+        this.stableFile(filePath, onReady);
+      } else if (snapshot.size > 0) {
         onReady();
-        return;
       }
-      if (recheckCount >= STABILIZE_MAX_RECHECKS) {
-        // Timed out — process anyway (file may be legitimately large)
-        this.stabilizationMap.delete(filePath);
-        onReady();
-        return;
-      }
-      const timer = setTimeout(() => check(nowSize, recheckCount + 1), STABILIZE_RECHECK_MS);
-      this.stabilizationMap.set(filePath, { timer, size: nowSize, recheckCount: recheckCount + 1 });
-    };
-
-    const timer = setTimeout(() => check(currentSize, 0), STABILIZE_MS);
-    this.stabilizationMap.set(filePath, { timer, size: currentSize, recheckCount: 0 });
+    }, STABILIZE_MS);
+    this.stabilizationMap.set(filePath, timer);
   }
 
   addFolder(folderPath: string) {
@@ -169,7 +145,7 @@ export class WatcherManager {
       // Backup/ (Ableton auto-save history) and Autosave are excluded as unnecessary
       // size; macOS "Icon\r" resource-fork markers and dotfiles are excluded implicitly
       // because they never match the extension glob above.
-      ignored: /(^|[/\\])(\.|(node_modules|__MACOSX|Backup|Autosave|\.trash))/,
+      ignored: ignoredPath,
     });
 
     watcher
@@ -229,7 +205,7 @@ export class WatcherManager {
   async stopAll() {
     this._stopped = true;
     // Cancel all pending stabilization timers
-    for (const { timer } of this.stabilizationMap.values()) clearTimeout(timer);
+    for (const timer of this.stabilizationMap.values()) clearTimeout(timer);
     this.stabilizationMap.clear();
     const closers = Array.from(this.watchers.values()).map(w => w.close().catch(() => {}));
     await Promise.all(closers);
@@ -252,7 +228,6 @@ export class WatcherManager {
     const MAX_DEPTH = 3;
     const BATCH_SIZE = 50;
     const MAX_FILES = 2000; // hard cap per folder — prevents OOM on large libraries
-    const ignoreRe = /(^|[/\\])(\.|(node_modules|__MACOSX|Backup|Autosave|\.trash))/;
 
     const queue: { dir: string; depth: number }[] = [{ dir: folderPath, depth: 0 }];
     let batch = 0;
@@ -268,7 +243,7 @@ export class WatcherManager {
       for (const entry of entries) {
         if (this._stopped) return;
         const rel = path.relative(folderPath, path.join(dir, entry.name));
-        if (ignoreRe.test(rel)) continue;
+        if (ignoredPath.test(rel)) continue;
 
         if (entry.isDirectory() && depth < MAX_DEPTH) {
           queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
@@ -408,7 +383,7 @@ export class WatcherManager {
     }
 
     // Scan dependencies after a short delay
-    setTimeout(() => this.scanDependencies(filePath, projectId), 2000);
+    setTimeout(() => this.scanDir(path.dirname(filePath), 0), 2000);
   }
 
   private async handleDependencyFile(event: 'add' | 'change' | 'unlink', filePath: string) {
@@ -751,29 +726,20 @@ export class WatcherManager {
     return false;
   }
 
-  private scanDependencies(projectFilePath: string, projectId: string) {
-    const dir = path.dirname(projectFilePath);
-    this.scanDir(dir, projectId, 0);
-  }
-
-  private scanDir(dirPath: string, projectId: string, depth: number) {
-    if (depth > 6) return;
+  private async scanDir(dirPath: string, depth: number): Promise<void> {
+    if (this._stopped || depth > 6) return;
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(dirPath, { withFileTypes: true });
-    } catch {
-      return;
-    }
-
+      entries = await fs.promises.readdir(dirPath, { withFileTypes: true });
+    } catch { return; }
     for (const entry of entries) {
+      if (this._stopped) return;
+      if (ignoredPath.test(entry.name)) continue;
       const fullPath = path.join(dirPath, entry.name);
-      if (entry.isDirectory() && !entry.name.startsWith('.')) {
-        this.scanDir(fullPath, projectId, depth + 1);
-      } else if (entry.isFile()) {
-        const ext = path.extname(entry.name).toLowerCase();
-        if (DEPENDENCY_EXTENSIONS.has(ext)) {
-          this.handleDependencyFile('add', fullPath);
-        }
+      if (entry.isDirectory()) {
+        await this.scanDir(fullPath, depth + 1);
+      } else if (entry.isFile() && DEPENDENCY_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
+        this.stableFile(fullPath, () => this.handleFileEvent('add', fullPath));
       }
     }
   }
