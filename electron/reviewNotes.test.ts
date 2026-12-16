@@ -1,6 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDesktopReviewNotesSource, createReviewNotesService, formatNavigateToComment, typedCommentAction } from './reviewNotes';
 import { createStudioActionExecutor, typedStudioAction } from './studioActions';
+import { createReviewNotificationTracker } from '../src/lib/reviewNotifications';
+
+describe('review notifications', () => {
+  it('treats the first successful snapshot as history and reports new notes only once per project', () => {
+    const track = createReviewNotificationTracker();
+    expect(track('a', ['old'])).toEqual(new Set());
+    expect(track('b', [])).toEqual(new Set());
+    expect(track('a', ['old', 'new', 'new'])).toEqual(new Set(['new']));
+    expect(track('a', ['new'])).toEqual(new Set());
+    expect(track('a', ['old', 'new'])).toEqual(new Set());
+    expect(track('b', ['new'])).toEqual(new Set(['new']));
+  });
+});
 
 const query = "Take me to Maya’s vocal note";
 const projectId = 'glass-harbor';

@@ -21,6 +21,7 @@ import { CopilotPage } from './pages/CopilotPage';
 import { AbletonPage } from './pages/AbletonPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { api } from './lib/api';
+import { createReviewNotificationTracker } from './lib/reviewNotifications';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BounceConfirmModal } from './components/BounceConfirmModal';
 import RestoreWindow from './components/RestoreWindow';
@@ -34,6 +35,7 @@ export default function App() {
   const [pendingAssociations, setPendingAssociations] = useState(0);
   const [restoreToken, setRestoreToken] = useState<string | null>(null);
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
   const authChecked = useRef(false);
 
   useEffect(() => {
@@ -119,6 +121,55 @@ export default function App() {
     }
   }, [authed, refreshPendingCount]);
 
+  useEffect(() => {
+    if (!authed) return;
+    let generation = 0;
+    let busy = false;
+    let disposed = false;
+    let track = createReviewNotificationTracker();
+    const reset = () => {
+      generation++;
+      track = createReviewNotificationTracker();
+      setReviewNotice(null);
+    };
+    const refresh = async () => {
+      if (busy || disposed || !navigator.onLine) return;
+      busy = true;
+      const current = generation;
+      try {
+        const projects = await api.projects.getAll();
+        const notices: string[] = [];
+        for (const project of projects) {
+          if (disposed || current !== generation) return;
+          if (!project.cloud_id) continue;
+          const result = await api.review.listNotes(project.id).catch(() => null);
+          if (disposed || current !== generation) return;
+          if (result?.status !== 'ok') continue;
+          const notes = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
+          const added = track(project.id, notes.map(({ note }) => note.commentId));
+          for (const { note, version } of notes) {
+            if (added.has(note.commentId)) notices.push(`${note.author} left a review note on ${project.project_name} v${version.versionNumber}.`);
+          }
+        }
+        if (notices.length) {
+          setReviewNotice(notices.length === 1 ? notices[0] : `${notices.length} new review notes.`);
+        }
+      } catch { /* Retry on the next refresh. */ }
+      finally { busy = false; }
+    };
+    reset();
+    void refresh();
+    const timer = window.setInterval(refresh, 20_000);
+    window.addEventListener('focus', refresh);
+    api.on('auth:account', reset);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refresh);
+      api.off('auth:account', reset);
+    };
+  }, [authed]);
+
   // Dev-only visual preview harness — opt-in via ?ui-preview on a dev build.
   if (import.meta.env.DEV && UiPreview && isUiPreviewEnabled({ dev: true }, window.location.search)) {
     return <Suspense fallback={null}><UiPreview /></Suspense>;
@@ -143,6 +194,12 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen bg-background overflow-hidden">
       <TitleBar />
+      {reviewNotice && (
+        <div role="status" className="flex items-center justify-between gap-2 border-b border-border-subtle bg-layer-2 px-4 py-2 text-sm text-fg-secondary">
+          <span>{reviewNotice}</span>
+          <button type="button" className="text-primary underline" onClick={() => setReviewNotice(null)}>Dismiss</button>
+        </div>
+      )}
       {!online && (
         <div role="status" className="flex items-center gap-2 px-4 py-1.5 bg-warning/10 border-b border-warning/20 text-xs text-warning">
           <span className="w-1.5 h-1.5 rounded-full bg-warning" />
