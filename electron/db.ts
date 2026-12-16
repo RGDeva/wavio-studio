@@ -910,8 +910,10 @@ export function getFileById(id: string) {
   return db.prepare('SELECT * FROM files WHERE id = ?').get(id);
 }
 
-export function getFileByPath(filePath: string): { id: string } | undefined {
-  return db.prepare('SELECT id FROM files WHERE file_path = ?').get(filePath) as { id: string } | undefined;
+export function getFileByPath(filePath: string): {
+  id: string; checksum: string | null; bpm: number | null; key_note: string | null; duration: number | null; role: string | null;
+} | undefined {
+  return db.prepare('SELECT id, checksum, bpm, key_note, duration, role FROM files WHERE file_path = ?').get(filePath) as ReturnType<typeof getFileByPath>;
 }
 
 export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null, key: string | null, duration: number | null): boolean {

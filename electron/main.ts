@@ -6,7 +6,7 @@ import os from 'os';
 import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
-import { analyzeImportedAudio } from './audioMetadata';
+import { analyzeImportedAudio, needsAudioMetadata } from './audioMetadata';
 import { updateImportedAudioMetadata } from './db';
 import { classifyFile } from './classifier';
 import crypto from 'crypto';
@@ -1242,10 +1242,37 @@ async function handleDeepLink(url: string) {
 }
 
 const AUDIO_EXTENSIONS = new Set(['.wav', '.mp3', '.aiff', '.aif', '.flac', '.m4a', '.ogg', '.aac']);
+const pendingImportedAnalysis = new Map<string, string>();
 
 /** Returns the DB id if this file_path already exists in the library, else null. */
 function checkFileExists(filePath: string): string | null {
-  return getFileByPath(filePath)?.id ?? null;
+  const file = getFileByPath(filePath);
+  if (file?.checksum && needsAudioMetadata(filePath, file)) {
+    queueImportedAnalysis(filePath, file.id, file.checksum, file.role ?? 'unknown');
+  }
+  return file?.id ?? null;
+}
+
+function queueImportedAnalysis(filePath: string, id: string, checksum: string, role: string) {
+  if (pendingImportedAnalysis.get(id) === checksum) return;
+  pendingImportedAnalysis.set(id, checksum);
+  const fileName = path.basename(filePath);
+  void analyzeImportedAudio(filePath).then(({ bpm, key_note: key, duration }) => {
+    if ((bpm || key || duration) && updateImportedAudioMetadata(id, checksum, bpm, key, duration)) {
+      const parts: string[] = [];
+      if (bpm) parts.push(`${bpm} BPM`);
+      if (key) parts.push(key);
+      if (role !== 'unknown') parts.push(role);
+      logActivity({
+        id: crypto.randomUUID(),
+        type: 'file_analyzed',
+        message: `${fileName}: ${parts.join(' · ')}`,
+        metadata: { filePath, bpm, key, duration, role },
+      });
+    }
+  }).catch(() => {}).finally(() => {
+    if (pendingImportedAnalysis.get(id) === checksum) pendingImportedAnalysis.delete(id);
+  });
 }
 
 /** Import a single audio file into the library (for drag-drop / manual add). */
@@ -1288,21 +1315,7 @@ async function importAudioFile(filePath: string): Promise<string | null> {
     created_at: now,
   });
 
-  // Async: analyze BPM + key
-  void analyzeImportedAudio(filePath).then(({ bpm, key_note: key, duration }) => {
-    if ((bpm || key || duration) && updateImportedAudioMetadata(id, checksum, bpm, key, duration)) {
-      const parts: string[] = [];
-      if (bpm) parts.push(`${bpm} BPM`);
-      if (key) parts.push(key);
-      if (role !== 'unknown') parts.push(role);
-      logActivity({
-        id: crypto.randomUUID(),
-        type: 'file_analyzed',
-        message: `${fileName}: ${parts.join(' · ')}`,
-        metadata: { filePath, bpm, key, duration, role },
-      });
-    }
-  }).catch(() => {});
+  queueImportedAnalysis(filePath, id, checksum, role);
 
   logActivity({
     id: crypto.randomUUID(),

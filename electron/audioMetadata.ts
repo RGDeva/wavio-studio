@@ -5,6 +5,11 @@ export const BPM_EXTENSIONS = new Set(['.wav', '.aif', '.aiff', '.flac', '.mp3',
 
 export type AudioMetadata = { bpm: number | null; key_note: string | null; duration: number | null };
 const emptyMetadata: AudioMetadata = { bpm: null, key_note: null, duration: null };
+
+export function needsAudioMetadata(filePath: string, metadata: Partial<AudioMetadata>): boolean {
+  return BPM_EXTENSIONS.has(path.extname(filePath).toLowerCase()) &&
+    metadata.bpm == null && metadata.key_note == null && metadata.duration == null;
+}
 let worker: Worker | undefined;
 let nextId = 0;
 const pending = new Map<number, (metadata: AudioMetadata) => void>();
