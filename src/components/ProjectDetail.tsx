@@ -284,13 +284,13 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   }, []);
 
   const projectRoot = project.file_path ? project.file_path.split(/[/\\]/).slice(0, -1).join('/') + '/' : '';
-  const groups = useMemo(() => groupFilesByRole(files), [files]);
-  const summary = useMemo(() => deriveProjectSummary(files), [files]);
-  const bounce = useMemo(() => pickLatestBounce(files), [files]);
+  const groups = useMemo(() => groupFilesByRole(files, projectRoot), [files, projectRoot]);
+  const summary = useMemo(() => deriveProjectSummary(files, projectRoot), [files, projectRoot]);
+  const bounce = useMemo(() => pickLatestBounce(files, projectRoot), [files, projectRoot]);
   // Opaque, id-only media URL — never a raw filesystem path. null → no playable
   // bounce, so we never hand the <audio> element an empty or file:// src.
   const bounceMediaUrl = useMemo(() => buildBounceMediaUrl(project.id, bounce), [project.id, bounce]);
-  const comparisonBounces = useMemo(() => listComparisonBounces(project.id, files, versions), [project.id, files, versions]);
+  const comparisonBounces = useMemo(() => listComparisonBounces(project.id, files, versions, projectRoot), [project.id, files, versions, projectRoot]);
   const comparisonOpen = comparisonBounces.length >= 2 && comparisonProjectId === project.id;
   const missingFiles = useMemo(() => files.filter((f) => f.local_status === 'missing'), [files]);
 
@@ -438,8 +438,8 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   };
 
   const cloudReady = !!project.cloud_id && project.sync_status === 'synced';
-  const facts = useMemo(() => projectStudioFacts(files, versions, sessionMetadata?.projectId === project.id ? sessionMetadata : null),
-    [files, versions, sessionMetadata, project.id]);
+  const facts = useMemo(() => projectStudioFacts(files, versions, sessionMetadata?.projectId === project.id ? sessionMetadata : null, projectRoot),
+    [files, versions, sessionMetadata, project.id, projectRoot]);
   const [invalidArtwork, setInvalidArtwork] = useState<string | null>(null);
   const artworkUrl = facts.artwork?.cloud_url?.startsWith('https://') ? facts.artwork.cloud_url : null;
 

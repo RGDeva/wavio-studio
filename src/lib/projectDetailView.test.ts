@@ -120,9 +120,9 @@ describe('listComparisonBounces', () => {
   it.each(['master', 'mix', 'bounce'])('keeps an explicit %s in Stems eligible for A/B and the main player', role => {
     const bounce = f({ id: 'render', file_name: 'Final.wav', file_path: '/p/Stems/Final.wav', classifier_role: role, role: 'stem' });
     const rough = f({ id: 'rough', file_name: 'rough.wav', file_path: '/p/rough.wav', modified_at: '2026-07-02T00:00:00Z' });
-    expect(deriveRole(bounce)).toBe('audio');
-    expect(pickLatestBounce([rough, bounce])).toBe(bounce);
-    expect(listComparisonBounces('project', [rough, bounce], []).map(({ id }) => id)).toEqual(['render', 'rough']);
+    expect(deriveRole(bounce, '/p')).toBe('audio');
+    expect(pickLatestBounce([rough, bounce], '/p')).toBe(bounce);
+    expect(listComparisonBounces('project', [rough, bounce], [], '/p').map(({ id }) => id)).toEqual(['render', 'rough']);
   });
 
   it('uses distinct local file IDs and only labels the revision still on disk', () => {
@@ -149,24 +149,34 @@ describe('listComparisonBounces', () => {
 });
 
 describe('deriveRole', () => {
-  it.each(['Kick Stem Export Final.wav', 'Kick_Export_Final.wav'])('keeps %s under Stems despite a master classification', file_name => {
+  it.each(['Kick Stem Export Final.wav', 'Kick_Stems_Export_Final.wav'])('keeps %s under Stems despite a master classification', file_name => {
     const stem = f({ file_name, file_path: `/p/Stems/${file_name}`, classifier_role: 'master' });
-    expect(groupFilesByRole([stem])).toEqual([{ role: 'stem', files: [stem] }]);
-    expect(listComparisonBounces('project', [stem], [])).toEqual([]);
-    expect(deriveRole({ ...stem, file_path: `/p/Exports/${file_name}` })).toBe('audio');
+    expect(groupFilesByRole([stem], '/p')).toEqual([{ role: 'stem', files: [stem] }]);
+    expect(listComparisonBounces('project', [stem], [], '/p')).toEqual([]);
+    expect(deriveRole({ ...stem, file_path: `/p/Exports/${file_name}` }, '/p')).toBe('audio');
+  });
+
+  it('keeps instrument-titled masters and ignores Stems folders outside the project', () => {
+    const root = '/archive/Stems/My project';
+    const guitarMaster = f({ id: 'master', file_name: 'Guitar Master.wav', file_path: `${root}/Stems/Guitar Master.wav`, classifier_role: 'master' });
+    const exportMaster = f({ id: 'export', file_name: 'Guitar Stem Master.wav', file_path: `${root}/Exports/Guitar Stem Master.wav`, classifier_role: 'master' });
+    const linkedMaster = f({ id: 'linked', file_name: 'Bass Stem master.wav', file_path: `${root} backup/Stems/Bass Stem master.wav`, classifier_role: 'master' });
+    expect(listComparisonBounces('project', [guitarMaster, exportMaster, linkedMaster], [], root).map(({ id }) => id))
+      .toEqual(['master', 'export', 'linked']);
   });
 
   it('groups the three Glass Harbor audio stems together without reclassifying the MIDI', () => {
     const lead = f({ file_name: '01 Lead.wav', file_path: '/p/Stems/01 Lead.wav', role: 'stem', classifier_role: 'stem' });
-    const harmony = f({ file_name: '02 Harmony.wav', file_path: 'C:\\p\\Stems\\02 Harmony.wav', role: 'stem', classifier_role: 'vocal_take' });
+    const harmony = f({ file_name: '02 Harmony.wav', file_path: '/p/Stems/02 Harmony.wav', role: 'stem', classifier_role: 'vocal_take' });
     const pulse = f({ file_name: '03 Pulse.wav', file_path: '/p/Stems/03 Pulse.wav', role: 'unknown', classifier_role: 'stem' });
     const midi = f({ file_name: 'Glass Harbor Lead.mid', file_path: '/p/MIDI/Glass Harbor Lead.mid', role: 'stem', classifier_role: 'midi' });
-    expect(groupFilesByRole([lead, harmony, pulse, midi])).toEqual([
+    expect(groupFilesByRole([lead, harmony, pulse, midi], '/p')).toEqual([
       { role: 'stem', files: [lead, harmony, pulse] },
       { role: 'midi', files: [midi] },
     ]);
-    expect(deriveRole({ ...lead, local_status: 'missing' })).toBe('missing');
-    expect(deriveRole({ ...harmony, file_path: '/p/Takes/02 Harmony.wav' })).toBe('audio');
+    expect(deriveRole({ ...lead, local_status: 'missing' }, '/p')).toBe('missing');
+    expect(deriveRole({ ...harmony, file_path: '/p/Takes/02 Harmony.wav' }, '/p')).toBe('audio');
+    expect(deriveRole({ ...harmony, file_path: 'C:\\p\\Stems\\02 Harmony.wav' }, 'C:/p/')).toBe('stem');
   });
 
   it('missing beats everything', () => {

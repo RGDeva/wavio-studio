@@ -48,8 +48,6 @@ export type RoleSignal =
 
 // ── Role signal patterns ────────────────────────────────────────────────────
 
-const STEM_NAME_RE = /\b(stem|stems|kick|snare|hi[_\-]?hat|hihat|hi\s+hat|clap|cymbal|perc|percussion|bass|sub|808|lead|pad|synth|keys|piano|guitar|strings|brass|fx|drums?|drum[_\-]?bus|melody|melodies)\b/i;
-
 const ROLE_PATTERNS: Array<{ signal: RoleSignal; re: RegExp }> = [
   { signal: 'master',      re: /\b(master|mastered|mastering|mast)\b/i },
   { signal: 'bounce',      re: /\b(bounce|bounced|export|render|rendered)\b/i },
@@ -57,7 +55,7 @@ const ROLE_PATTERNS: Array<{ signal: RoleSignal; re: RegExp }> = [
   { signal: 'mix',         re: /\b(mix|mixed|mixdown|mix[_\-]?down|rough[_\-]?mix|rough|wip|demo|revision|rev\d*)\b/i },
   { signal: 'reference',   re: /\b(ref(?!rain)|reference|references|inspo|inspiration|inspired|sample[_\-]?ref)\b/i },
   { signal: 'vocal_take',  re: /\b(vox|vocal|vocals|take(?:\s*\d+)?|comp|adlib|ad[_\-]?lib|harmony|harmonies|bgv|bg[_\-]?vox|acapella|acappella|a[_\-]?cap)\b/i },
-  { signal: 'stem',        re: STEM_NAME_RE },
+  { signal: 'stem',        re: /\b(stem|stems|kick|snare|hi[_\-]?hat|hihat|hi\s+hat|clap|cymbal|perc|percussion|bass|sub|808|lead|pad|synth|keys|piano|guitar|strings|brass|fx|drums?|drum[_\-]?bus|melody|melodies)\b/i },
   { signal: 'midi',        re: /\b(midi|mid)\b/i },
   { signal: 'artwork',     re: /\b(cover|art|artwork|coverart|thumb|thumbnail|artwork|visual)\b/i },
   { signal: 'plugin_preset', re: /\b(preset|patch|bank|program|fxp|nki|nkm)\b/i },
@@ -93,10 +91,6 @@ function normalise(name: string): string {
     .replace(/[_\-]+/g, ' ')       // underscores/dashes → space
     .replace(/\s+/g, ' ')          // collapse whitespace
     .trim();
-}
-
-export function hasStemName(name: string): boolean {
-  return STEM_NAME_RE.test(normalise(name));
 }
 
 // ── Artist/song hint heuristic ──────────────────────────────────────────────
