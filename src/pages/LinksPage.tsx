@@ -1,3 +1,4 @@
+import { RoomEntry } from '../components/StudioRoom';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Link2, Copy, Check, ExternalLink, Pencil, Ban, RefreshCw, Loader2,
@@ -169,15 +170,16 @@ export function LinksPage({ visible }: { visible?: boolean }) {
       <div className="p-6 max-w-4xl mx-auto space-y-5">
         <PageHeader
           title="Shared"
-          subtitle="Manage project and listening links created on this device."
+          subtitle="Join a Room with an invite or manage links created on this device."
           status={!online
             ? <StatusBadge tone="offline" label="Offline" title="Showing last known local state" />
             : undefined}
-          actions={
+          actions={<>
+            <RoomEntry/>
             <Button variant="secondary" size="compact" onClick={refresh} aria-label="Refresh links">
               <RefreshCw className="w-4 h-4" /> Refresh
             </Button>
-          }
+          </>}
         />
 
         {/* Account attribution status (P3-2b prep): honest, non-alarming note while

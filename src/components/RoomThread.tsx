@@ -7,7 +7,7 @@ import type { Project } from '../types';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 
-export function RoomThread({ room, project, connected }: { room: Room; project: Project; connected: boolean }) {
+export function RoomThread({ room, project, connected }: { room: Room; project?: Project; connected: boolean }) {
   const [body,setBody] = useState('');
   const [track,setTrack] = useState('Mix');
   const [stamp,setStamp] = useState<string | null>(null);
@@ -28,7 +28,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project: 
   const pending = useRef<{key:string;id:string}>();
   const {roomId,versionId,events} = room;
   const seconds = stamp === null ? position : readTime(stamp);
-  const canSeek = room.isHost && room.projectId === project.cloud_id && /[.]als$/i.test(project.file_path);
+  const canSeek = project && room.isHost && room.projectId === project.cloud_id && /[.]als$/i.test(project.file_path);
   useEffect(() => {
     let active = true;
     let url = '';
@@ -59,6 +59,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project: 
     void player.current.play().catch(() => setNotice('Cannot play this audio.'));
   };
   const seek = (id:string, modified?:number) => run(async () => {
+    if (!project || !canSeek || !bpm) return;
     setConfirm(undefined);
     player.current?.pause();
     const result = await api.room!.seek(project.id,versionId,id,modified);
@@ -80,7 +81,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project: 
       <div className="truncate">Mix v{room.versionNumber} · {room.participants.map(p => p.name + (p.isHost ? ' (host)' : '')).join(', ')}</div>
       {mix ? <audio className="h-8 w-full" ref={player} src={audition ? variation?.url : mix} controls controlsList="nodownload"
         onTimeUpdate={e => setPosition(e.currentTarget.currentTime)} /> : loading ? 'Loading pinned mix…' : 'Mix unavailable'}
-      {mapping ? <form onSubmit={e => {
+      {!project ? <p>Pinned player · No local DAW bound</p> : mapping ? <form onSubmit={e => {
         e.preventDefault(); setBpm(Number(tempo)); setMapping(false);
       }}>
         <p>Confirm constant 4/4 and zero offset from the session.</p>
