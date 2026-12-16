@@ -19,7 +19,6 @@ import { api } from './lib/api';
 import { studioSection } from './lib/studioNavigation';
 import { cn } from './lib/utils';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { BounceConfirmModal } from './components/BounceConfirmModal';
 import RestoreWindow from './components/RestoreWindow';
 import type { Page, SyncProgress } from './types';
 
@@ -169,7 +168,6 @@ export default function App() {
       <div className="flex flex-1 overflow-hidden">
         <Sidebar currentPage={page} onNavigate={navigate} pendingAssociations={pendingAssociations} />
         <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-surface">
-          <BounceConfirmModal />
           {restoreToken && (
             <RestoreWindow token={restoreToken} onClose={() => setRestoreToken(null)} />
           )}
