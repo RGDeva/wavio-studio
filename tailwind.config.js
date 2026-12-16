@@ -80,11 +80,11 @@ export default {
       transitionTimingFunction: { out: 'var(--ease-out)' },
       fontFamily: {
         // Dense application text stays on the readable Inter / system stack.
-        sans: ['Inter', 'system-ui', 'sans-serif'],
+        sans: ['Inter Variable', 'system-ui', 'sans-serif'],
         // Jura is brand-level only (headings / project titles) — used selectively.
-        brand: ['Jura', 'Inter', 'system-ui', 'sans-serif'],
+        brand: ['Jura Variable', 'Inter Variable', 'system-ui', 'sans-serif'],
         // Technical values: hashes, metadata, versions, states.
-        mono: ['JetBrains Mono', 'Fira Code', 'monospace'],
+        mono: ['JetBrains Mono Variable', 'monospace'],
       },
     },
   },

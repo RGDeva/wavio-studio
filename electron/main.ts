@@ -28,12 +28,12 @@ import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from '.
 import { createStudioActionExecutor } from './studioActions';
 import { createAgentCommandExecutor, isIndexedAudioStem, type LinkOptions } from './agentCommands';
 import { transcribeAgentVoice } from './agentLocalVoice';
-import { resolvePublishTempo } from './publishTempo';
+import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion } from './db';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
-import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
+import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, describeWatchedFolders, FolderClassification } from './discovery';
 import { registerWaviMediaPrivileges, registerWaviMediaProtocol } from './mediaProtocolRegister';
 import { AssistantLinkRefRegistry, toAssistantSafeLink } from './assistantLinkRefs';
 import {
@@ -3155,13 +3155,7 @@ ipcMain.handle('restore:openExisting', async (_e, restoreId: string) => {
 });
 
 // Folders
-ipcMain.handle('folders:getAll', () => {
-  const folders = store.get('watchedFolders', []) as string[];
-  // Filter out stale paths (e.g. deleted e2e test dirs) so UI stays clean
-  const existing = folders.filter(f => { try { return fs.statSync(f).isDirectory(); } catch { return false; } });
-  if (existing.length !== folders.length) store.set('watchedFolders', existing);
-  return existing;
-});
+ipcMain.handle('folders:getAll', () => describeWatchedFolders(store.get('watchedFolders', []) as string[]));
 
 ipcMain.handle('folders:discover', () => {
   return new Promise<string[]>((resolve) => {
@@ -3349,6 +3343,11 @@ ipcMain.handle('projects:getAdoptionInfo', (_e, localProjectId: string) => {
 });
 
 ipcMain.handle('projects:getById', (_e, id: string) => getProjectById(id));
+ipcMain.handle('projects:getSessionMetadata', (_e, id: string) => {
+  if (typeof id !== 'string') return null;
+  const project = getProjectById(id) as { file_path?: string; daw_type?: string } | undefined;
+  return project?.file_path ? readDawSessionMetadata(project.file_path, project.daw_type ?? null) : null;
+});
 ipcMain.handle('projects:getDemoStatus', (_e, projectId: string) => {
   const db = require('./db').getDb() as import('better-sqlite3').Database;
   const project = getProjectById(projectId) as any;

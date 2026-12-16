@@ -17,6 +17,14 @@ npm install
 npm run dev
 ```
 
+### Original demo library
+
+```bash
+node scripts/generate-studio-demo-library.mjs "$HOME/Wavi Studio Demo"
+```
+
+Choose a new directory. In Studio, open **Library → Watched folders**, add that directory, and let the normal watcher index it. The library includes four Ableton Live sets (including Glass Harbor), two FL Studio project files, original mixes, stems, takes, and standalone reference audio. The generated sets and projects are intended for Studio indexing; the original rendered audio is available separately. The mix versions are separate local exports; they are not pre-published cloud versions. No account, collaboration, or activity data is seeded.
+
 ## Build
 
 ```bash

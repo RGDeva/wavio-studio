@@ -1,6 +1,6 @@
 /** Project Detail presentation logic (Phase D). */
 import { describe, it, expect } from 'vitest';
-import { deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, DetailFile } from './projectDetailView';
+import { deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
 
 function f(overrides: Partial<DetailFile> = {}): DetailFile {
   return {
@@ -10,6 +10,30 @@ function f(overrides: Partial<DetailFile> = {}): DetailFile {
     ...overrides,
   };
 }
+
+describe('projectStudioFacts', () => {
+  it('takes metadata from present files and reports only synchronized project versions', () => {
+    const artwork = f({ file_name: 'cover.png' });
+    expect(projectStudioFacts([
+      f({ bpm: 90, key_note: 'A minor', local_status: 'missing' }),
+      f({ bpm: 124, key_note: 'E minor', role: 'mix' }),
+      artwork,
+    ], [
+      { version_type: 'bounce', confirmed: 1, label: 'Mix 3' },
+      { version_type: 'project', confirmed: 0, version_number: 2 },
+      { version_type: 'project', confirmed: 1, version_number: 1 },
+    ])).toEqual({ bpm: 124, key: 'E minor', bpmEstimated: true, keyEstimated: true, syncedVersion: 'v1', artwork });
+    expect(projectStudioFacts([], [])).toEqual({ bpm: null, key: null, bpmEstimated: false, keyEstimated: false, syncedVersion: null, artwork: null });
+  });
+
+  it('prefers known session metadata and falls back per field to labeled estimates', () => {
+    const files = [f({ bpm: 174, key_note: 'E minor', role: 'mix' })];
+    expect(projectStudioFacts(files, [], { bpm: 120, key: 'C' }))
+      .toMatchObject({ bpm: 120, key: 'C', bpmEstimated: false, keyEstimated: false });
+    expect(projectStudioFacts(files, [], { bpm: 120, key: null }))
+      .toMatchObject({ bpm: 120, key: 'E minor', bpmEstimated: false, keyEstimated: true });
+  });
+});
 
 describe('deriveNextAction (honest next step, precedence)', () => {
   it('missing files take precedence (warn)', () => {
@@ -93,6 +117,21 @@ describe('buildBounceMediaUrl (renderer gets an opaque url, never a raw path)', 
 });
 
 describe('listComparisonBounces', () => {
+  it.each(['master', 'mix', 'mixdown', 'bounce', 'premaster'])('keeps an explicit %s in Stems eligible for A/B and the main player', token => {
+    const file_name = `Guitar_${token}_Final.wav`;
+    const bounce = f({ id: 'render', file_name, file_path: `/p/Stems/${file_name}`, classifier_role: 'stem' });
+    const rough = f({ id: 'rough', file_name: 'rough.wav', file_path: '/p/rough.wav', modified_at: '2026-07-02T00:00:00Z' });
+    expect(deriveRole(bounce, '/p')).toBe('audio');
+    expect(pickLatestBounce([rough, bounce], '/p')).toBe(bounce);
+    expect(listComparisonBounces('project', [rough, bounce], [], '/p').map(({ id }) => id)).toEqual(['render', 'rough']);
+  });
+
+  it('keeps Song Mastered.wav eligible in Stems', () => {
+    const master = f({ id: 'master', file_name: 'Song Mastered.wav', file_path: '/p/Stems/Song Mastered.wav', classifier_role: 'master' });
+    expect(deriveRole(master, '/p')).toBe('audio');
+    expect(listComparisonBounces('project', [master], [], '/p').map(({ id }) => id)).toEqual(['master']);
+  });
+
   it('uses distinct local file IDs and only labels the revision still on disk', () => {
     const mix = f({ id: 'mix', file_name: 'mix.wav', file_path: '/p/mix.wav', checksum: 'mix-hash' });
     const master = f({ id: 'master', file_name: 'master.wav', file_path: '/p/master.wav', classifier_role: 'master', checksum: 'new' });
@@ -117,6 +156,43 @@ describe('listComparisonBounces', () => {
 });
 
 describe('deriveRole', () => {
+  it.each([
+    ['Kick Stem Export Final.wav', 'master'],
+    ['Kick_Stems_Export_Final.wav', 'master'],
+    ['Kick_Export_Final.wav', 'master'],
+    ['Kick Stem Bounce.wav', 'bounce'],
+  ])('keeps %s under Stems despite a %s classification', (file_name, classifier_role) => {
+    const stem = f({ file_name, file_path: `/p/Stems/${file_name}`, classifier_role });
+    const mix = f({ id: 'mix', file_name: 'Full Mix.wav', file_path: '/p/Exports/Full Mix.wav', classifier_role: 'mix', modified_at: '2026-05-01T00:00:00Z' });
+    expect(groupFilesByRole([stem], '/p')).toEqual([{ role: 'stem', files: [stem] }]);
+    expect(pickLatestBounce([stem, mix], '/p')).toBe(mix);
+    expect(listComparisonBounces('project', [stem, mix], [], '/p').map(({ id }) => id)).toEqual(['mix']);
+    expect(deriveRole({ ...stem, file_path: `/p/Exports/${file_name}` }, '/p')).toBe('audio');
+  });
+
+  it('keeps instrument-titled masters and ignores Stems folders outside the project', () => {
+    const root = '/archive/Stems/My project';
+    const guitarMaster = f({ id: 'master', file_name: 'Guitar Master.wav', file_path: `${root}/Stems/Guitar Master.wav`, classifier_role: 'master' });
+    const exportMaster = f({ id: 'export', file_name: 'Guitar Stem Final.wav', file_path: `${root}/Exports/Guitar Stem Final.wav`, classifier_role: 'master' });
+    const linkedMaster = f({ id: 'linked', file_name: 'Bass Stem Final.wav', file_path: `${root} backup/Stems/Bass Stem Final.wav`, classifier_role: 'master' });
+    expect(listComparisonBounces('project', [guitarMaster, exportMaster, linkedMaster], [], root).map(({ id }) => id))
+      .toEqual(['master', 'export', 'linked']);
+  });
+
+  it('groups the three Glass Harbor audio stems together without reclassifying the MIDI', () => {
+    const lead = f({ file_name: '01 Lead.wav', file_path: '/p/Stems/01 Lead.wav', role: 'stem', classifier_role: 'stem' });
+    const harmony = f({ file_name: '02 Harmony.wav', file_path: '/p/Stems/02 Harmony.wav', role: 'stem', classifier_role: 'vocal_take' });
+    const pulse = f({ file_name: '03 Pulse.wav', file_path: '/p/Stems/03 Pulse.wav', role: 'unknown', classifier_role: 'stem' });
+    const midi = f({ file_name: 'Glass Harbor Lead.mid', file_path: '/p/MIDI/Glass Harbor Lead.mid', role: 'stem', classifier_role: 'midi' });
+    expect(groupFilesByRole([lead, harmony, pulse, midi], '/p')).toEqual([
+      { role: 'stem', files: [lead, harmony, pulse] },
+      { role: 'midi', files: [midi] },
+    ]);
+    expect(deriveRole({ ...lead, local_status: 'missing' }, '/p')).toBe('missing');
+    expect(deriveRole({ ...harmony, file_path: '/p/Takes/02 Harmony.wav' }, '/p')).toBe('audio');
+    expect(deriveRole({ ...harmony, file_path: 'C:\\p\\Stems\\02 Harmony.wav' }, 'C:/p/')).toBe('stem');
+  });
+
   it('missing beats everything', () => {
     expect(deriveRole(f({ file_name: 'x.als', local_status: 'missing' }))).toBe('missing');
   });

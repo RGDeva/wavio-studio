@@ -1,600 +1,313 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import {
-  Search, Music, FileAudio, ArrowUpDown, Cloud,
-  FolderOpen, ChevronDown, RefreshCw, X,
-  Upload, Plus, Loader2, Sparkles, UploadCloud, Music2,
-} from 'lucide-react';
-import { api } from '../lib/api';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, AudioLines, Cloud, File as FileIcon, Folder, HardDrive, Music2, Pause, Play, Plus, RefreshCw, Search, Star } from 'lucide-react';
+import { api, type WatchedFolder } from '../lib/api';
+import { cn, formatBytes, formatRelativeTime, truncatePath } from '../lib/utils';
+import { fileAvailability, isInWatchedFolder, LIBRARY_FILTERS, libraryFilterRows, localAudioUrl, matchesLibraryFilter, type IndexedFile, type LibraryFilter } from '../lib/studioLibrary';
+import { Button } from '../components/ui/Button';
+import { IconButton } from '../components/ui/IconButton';
+import { Input } from '../components/ui/Input';
+import { EmptyState } from '../components/ui/EmptyState';
+import { ErrorState } from '../components/ui/ErrorState';
+import { PageHeader } from '../components/ui/PageHeader';
+import { WaveformPreview } from '../components/ui/Waveform';
+import { LibraryTransport } from '../components/LibraryTransport';
 import { SyncStatusBadge } from '../components/SyncStatusBadge';
-import { DawLogo } from '../components/DawLogo';
-import { formatBytes, formatRelativeTime } from '../lib/utils';
-import { parseSearchQuery, filterFiles, describeQuery } from '../lib/searchParser';
-import type { LibraryFile, FileStats, SyncQueueItem, SyncProgress } from '../types';
+import type { Page, Project } from '../types';
 
-type SortField = 'file_name' | 'bpm' | 'key_note' | 'duration' | 'file_size' | 'modified_at' | 'role';
-type SortDir = 'asc' | 'desc';
-type RoleFilter = 'all' | 'stem' | 'mix' | 'master' | 'reference' | 'sample' | 'unknown';
+const PAGE_SIZE = 40;
+const INDEX_BATCH = 500;
+const FAVORITES_KEY = 'studio-library-favorites';
+const selectClass = 'control-focus h-9 rounded-md border border-border bg-background px-2.5 text-xs text-fg-secondary';
 
-function formatDuration(seconds: number | null): string {
-  if (!seconds || seconds <= 0) return '—';
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${m}:${s.toString().padStart(2, '0')}`;
+async function getIndex() {
+  const files: IndexedFile[] = [];
+  for (let offset = 0; ; offset += INDEX_BATCH) {
+    const page: IndexedFile[] = await api.files.getAll(INDEX_BATCH, offset);
+    files.push(...page);
+    if (page.length < INDEX_BATCH) return files;
+  }
 }
 
-function getRoleColor(role: string): string {
-  const map: Record<string, string> = {
-    stem: 'text-accent bg-accent/10 border-accent/20',
-    mix: 'text-primary bg-primary/10 border-primary/20',
-    master: 'text-success bg-success/10 border-success/20',
-    reference: 'text-warning bg-warning/10 border-warning/20',
-    sample: 'text-pink-400 bg-pink-500/10 border-pink-500/20',
-    unknown: 'text-fg-quaternary bg-layer-2 border-hairline-strong',
-  };
-  return map[role] ?? map.unknown;
+function initialFavorites(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]');
+    return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []);
+  } catch { return new Set(); }
 }
 
-export function LibraryPage({ visible }: { visible?: boolean }) {
-  const [allFiles, setAllFiles] = useState<LibraryFile[]>([]);
-  const [stats, setStats] = useState<FileStats | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortField, setSortField] = useState<SortField>('modified_at');
-  const [sortDir, setSortDir] = useState<SortDir>('desc');
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
-  const [typeFilter, setTypeFilter] = useState<string>('all');
-  const [isDragOver, setIsDragOver] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [dawPaths, setDawPaths] = useState<Record<string, string>>({});
-  const [openDawMenu, setOpenDawMenu] = useState<string | null>(null);
-  // Sync progress
-  const [syncQueue, setSyncQueue] = useState<SyncQueueItem[]>([]);
-  const [syncProgresses, setSyncProgresses] = useState<Record<string, SyncProgress>>({});
-  const [syncStatus, setSyncStatus] = useState('idle');
+function formatTime(seconds: number | null) {
+  if (seconds == null || !Number.isFinite(seconds)) return '—';
+  return `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+}
 
-  const mountedRef = useRef(true);
-  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
-
-  useEffect(() => {
-    api.settings.get('dawPaths').then((d) => { if (d) setDawPaths(d); });
-  }, []);
-
-  // Expensive: load files + stats — only on mount or real file changes
-  const refreshFiles = useCallback(async () => {
-    try {
-      const [fetchedFiles, fileStats] = await Promise.all([
-        api.files.getAll(500),
-        api.files.stats(),
-      ]);
-      if (!mountedRef.current) return;
-      setAllFiles((fetchedFiles ?? []) as LibraryFile[]);
-      setStats(fileStats);
-      setLoading(false);
-    } catch { /* unmounted or IPC error */ }
-  }, []);
-
-  // Cheap: only sync queue + status — safe to poll every few seconds
-  const refreshSync = useCallback(async () => {
-    try {
-      const [queue, status] = await Promise.all([
-        api.sync.getQueue(),
-        api.sync.getStatus(),
-      ]);
-      if (!mountedRef.current) return;
-      setSyncQueue((queue ?? []) as SyncQueueItem[]);
-      setSyncStatus(status ?? 'idle');
-    } catch { /* unmounted or IPC error */ }
-  }, []);
+export function LibraryPage({ visible, onNavigate, onOpenProject }: {
+  visible?: boolean;
+  onNavigate: (page: Page) => void;
+  onOpenProject: (projectId: string) => void;
+}) {
+  const [files, setFiles] = useState<IndexedFile[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [folders, setFolders] = useState<WatchedFolder[]>([]);
+  const [favorites, setFavorites] = useState(initialFavorites);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<LibraryFilter>('all');
+  const [folder, setFolder] = useState('');
+  const [sort, setSort] = useState('recent');
+  const [page, setPage] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [failure, setFailure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [selected, setSelected] = useState<IndexedFile | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [playProgress, setPlayProgress] = useState(0);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const request = useRef(0);
 
   const refresh = useCallback(async () => {
-    await Promise.all([refreshFiles(), refreshSync()]);
-  }, [refreshFiles, refreshSync]);
-
-  // Debounce watcher events — rapid file changes won't flood IPC
-  const watcherTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const debouncedFileRefresh = useCallback(() => {
-    if (watcherTimerRef.current) clearTimeout(watcherTimerRef.current);
-    watcherTimerRef.current = setTimeout(() => refreshFiles(), 1500);
-  }, [refreshFiles]);
-
-  const handleDrop = useCallback(async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-    const paths: string[] = [];
-    for (const file of Array.from(e.dataTransfer.files)) {
-      const filePath = (file as any).path;
-      if (filePath) paths.push(filePath);
-    }
-    if (paths.length === 0) return;
-    setImporting(true);
+    const sequence = ++request.current;
     try {
-      await api.files.import(paths);
-      await refresh();
+      const [indexed, projectRows, watched] = await Promise.all([getIndex(), api.projects.getAll(), api.folders.getAll()]);
+      if (sequence !== request.current) return;
+      setFiles(indexed);
+      setProjects(projectRows as Project[]);
+      setFolders(watched);
+      setFolder(current => watched.some(folder => folder.path === current) ? current : '');
+      setFailure(false);
+    } catch {
+      if (sequence === request.current) setFailure(true);
     } finally {
-      setImporting(false);
+      if (sequence === request.current) setLoading(false);
     }
-  }, [refresh]);
-
-  const handleAddFiles = useCallback(async () => {
-    setImporting(true);
-    try {
-      await api.files.addViaDialog();
-      await refresh();
-    } finally {
-      setImporting(false);
-    }
-  }, [refresh]);
-
-  const handleSyncAll = useCallback(async () => {
-    setIsSyncing(true);
-    await api.sync.now();
-    setTimeout(() => { refresh(); setIsSyncing(false); }, 1500);
-  }, [refresh]);
-
-  const didLoadRef = useRef(false);
-  useEffect(() => {
-    if (!didLoadRef.current) {
-      didLoadRef.current = true;
-      refresh();
-    }
-    const syncInterval = setInterval(refreshSync, 8000);
-    return () => clearInterval(syncInterval);
-  }, [refresh, refreshSync]);
+  }, []);
 
   useEffect(() => {
-    const onProgress = (progress: unknown) => {
-      const p = progress as SyncProgress;
-      setSyncProgresses(prev => ({ ...prev, [p.itemId]: p }));
+    if (!visible) return;
+    void refresh();
+    let timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void refresh(), 800);
     };
-    api.on('watcher:event', debouncedFileRefresh);
-    api.on('sync:progress', onProgress);
+    api.on('watcher:event', schedule);
+    api.on('sync:progress', schedule);
     return () => {
-      api.off('watcher:event', debouncedFileRefresh);
-      api.off('sync:progress', onProgress);
+      request.current++;
+      clearTimeout(timer);
+      api.off('watcher:event', schedule);
+      api.off('sync:progress', schedule);
     };
-  }, [debouncedFileRefresh]);
+  }, [refresh, visible]);
 
-  // ── AI-powered search: parse natural language then filter locally ──
-  const parsedQuery = useMemo(() => {
-    const q = searchQuery.trim();
-    if (!q) return null;
-    return parseSearchQuery(q);
-  }, [searchQuery]);
+  useEffect(() => { if (!visible) audioRef.current?.pause(); }, [visible]);
 
-  const queryDescription = useMemo(() => {
-    if (!parsedQuery) return '';
-    return describeQuery(parsedQuery);
-  }, [parsedQuery]);
-
-  // Whether the parsed query extracted any structured filters
-  const hasStructuredFilters = useMemo(() => {
-    if (!parsedQuery) return false;
-    return !!(
-      parsedQuery.bpmExact !== undefined ||
-      parsedQuery.bpmMin !== undefined ||
-      parsedQuery.key ||
-      parsedQuery.mode ||
-      parsedQuery.roles.length ||
-      parsedQuery.fileTypes.length ||
-      parsedQuery.durationMaxSecs !== undefined ||
-      parsedQuery.durationMinSecs !== undefined
-    );
-  }, [parsedQuery]);
-
-  // Derive unique file types for filter dropdown
-  const fileTypes = useMemo(() => {
-    const types = new Set(allFiles.map(f => f.file_type));
-    return Array.from(types).sort();
-  }, [allFiles]);
-
-  // Filter + sort pipeline
-  const displayFiles = useMemo(() => {
-    let filtered = allFiles;
-
-    // AI search filter (handles BPM, key, role, duration, free text)
-    if (parsedQuery) {
-      filtered = filterFiles(filtered, parsedQuery);
-    }
-
-    // Manual dropdown filters (additive)
-    if (roleFilter !== 'all') filtered = filtered.filter(f => f.role === roleFilter);
-    if (typeFilter !== 'all') filtered = filtered.filter(f => f.file_type === typeFilter);
-
-    return [...filtered].sort((a, b) => {
-      let aVal: any = a[sortField];
-      let bVal: any = b[sortField];
-      if (aVal == null) aVal = sortDir === 'asc' ? Infinity : -Infinity;
-      if (bVal == null) bVal = sortDir === 'asc' ? Infinity : -Infinity;
-      if (typeof aVal === 'string') aVal = aVal.toLowerCase();
-      if (typeof bVal === 'string') bVal = bVal.toLowerCase();
-      if (aVal < bVal) return sortDir === 'asc' ? -1 : 1;
-      if (aVal > bVal) return sortDir === 'asc' ? 1 : -1;
-      return 0;
-    });
-  }, [allFiles, parsedQuery, roleFilter, typeFilter, sortField, sortDir]);
-
-  const toggleSort = (field: SortField) => {
-    if (sortField === field) setSortDir(d => d === 'asc' ? 'desc' : 'asc');
-    else { setSortField(field); setSortDir(field === 'file_name' ? 'asc' : 'desc'); }
+  const runAction = async (action: () => Promise<unknown>) => {
+    setBusy(true);
+    setActionError('');
+    try { await action(); await refresh(); }
+    catch { setActionError('The operation could not be completed. Try again.'); }
+    finally { setBusy(false); }
   };
 
-  const activeUploads = syncQueue.filter(q => q.status === 'uploading');
-  const pendingCount = syncQueue.filter(q => q.status === 'pending' || q.status === 'retrying').length;
+  const toggleFavorite = (id: string) => {
+    const next = new Set(favorites);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    setFavorites(next);
+    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next])); }
+    catch { setActionError('Favorites are available for this session only.'); }
+  };
 
-  const SortHeader = ({ field, label, className = '' }: { field: SortField; label: string; className?: string }) => (
-    <button
-      onClick={() => toggleSort(field)}
-      className={`flex items-center gap-1 text-meta uppercase tracking-wider font-medium hover:text-fg-tertiary transition-colors ${
-        sortField === field ? 'text-primary' : 'text-fg-quaternary'
-      } ${className}`}
-    >
-      {label}
-      {sortField === field && <ArrowUpDown className="w-2.5 h-2.5" />}
-    </button>
-  );
+  const play = async (file: IndexedFile) => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    setActionError('');
+    if (selected?.id === file.id && !audio.paused) { audio.pause(); return; }
+    const source = localAudioUrl(file, folders);
+    if (!source) return;
+    if (selected?.id !== file.id || audio.getAttribute('src') !== source) {
+      audio.src = source;
+      setSelected(file);
+      setPlayProgress(0);
+    }
+    try { await audio.play(); }
+    catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setActionError('This audio file could not be played.');
+    }
+  };
+
+  const displayed = useMemo(() => {
+    const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const matching = libraryFilterRows(files, projects, filter).filter(file => {
+      if (folder && !isInWatchedFolder(file.file_path, folder)) return false;
+      if (!matchesLibraryFilter(file, filter, favorites)) return false;
+      const metadata = [file.file_name, file.project_name, file.role, file.daw_type, file.bpm, file.key_note, file.file_type].join(' ').toLowerCase();
+      return terms.every(term => metadata.includes(term));
+    });
+    if (sort === 'name') return matching.sort((a, b) => a.file_name.localeCompare(b.file_name));
+    if (sort === 'duration') return matching.sort((a, b) => (b.duration ?? -1) - (a.duration ?? -1));
+    if (sort === 'size') return matching.sort((a, b) => b.file_size - a.file_size);
+    return matching;
+  }, [favorites, files, projects, filter, folder, query, sort]);
+
+  const recents = useMemo(() => [...projects].sort((a, b) => b.modified_at.localeCompare(a.modified_at)).slice(0, 3), [projects]);
+  const dependencyWarnings = useMemo(() => {
+    const warnings = new Set<string>();
+    for (const file of files) if (file.project_id && !fileAvailability(file, folders).local) warnings.add(file.project_id);
+    return warnings;
+  }, [files, folders]);
+  const maxPage = Math.max(0, Math.ceil(displayed.length / PAGE_SIZE) - 1);
+  const currentPage = Math.min(page, maxPage);
+  const rows = displayed.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
 
   return (
-    <div
-      className="h-full overflow-y-auto relative"
-      onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragOver(true); }}
-      onDragLeave={(e) => { e.preventDefault(); e.stopPropagation(); setIsDragOver(false); }}
-      onDrop={handleDrop}
-    >
-      {/* Drag-over overlay */}
-      {isDragOver && (
-        <div className="absolute inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center pointer-events-none">
-          <div className="border-2 border-dashed border-primary/50 rounded-2xl p-12 text-center">
-            <Upload className="w-12 h-12 text-primary mx-auto mb-3" />
-            <p className="text-lg font-semibold text-white">Drop audio files here</p>
-            <p className="text-sm text-fg-quaternary mt-1">WAV, MP3, AIFF, FLAC, M4A, OGG, AAC</p>
-          </div>
-        </div>
-      )}
+    <div className="h-full overflow-y-auto"
+      onDragOver={event => event.preventDefault()}
+      onDrop={event => {
+        event.preventDefault();
+        const paths = [...event.dataTransfer.files].map(file => (file as File & { path?: string }).path).filter((path): path is string => !!path);
+        if (paths.length && !busy) void runAction(() => api.files.import(paths));
+      }}>
+      <audio ref={audioRef} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+        onTimeUpdate={event => {
+          const audio = event.currentTarget;
+          setPlayProgress(Number.isFinite(audio.duration) && audio.duration ? audio.currentTime / audio.duration : 0);
+        }} />
+      {selected && <LibraryTransport fileName={selected.file_name} playing={playing}
+        canPlay={Boolean(localAudioUrl(selected, folders))} onToggle={() => void play(selected)} />}
+      <PageHeader title="Library" subtitle={loading ? 'Reading the local index…' : `${files.length} indexed files · ${folders.length} watched ${folders.length === 1 ? 'folder' : 'folders'}`}
+        className="px-6 pb-4 pt-6"
+        actions={<>
+          <Button variant="outline" onClick={() => onNavigate('folders')}><Folder /> Watch folders</Button>
+          <Button variant="outline" onClick={() => void runAction(api.sync.now)} disabled={busy}><Cloud /> Sync</Button>
+          <Button variant="primary" onClick={() => void runAction(api.files.addViaDialog)} disabled={busy}><Plus /> Add files</Button>
+          <IconButton label="Refresh library" onClick={() => void refresh()} disabled={busy}><RefreshCw /></IconButton>
+        </>} />
 
-      {/* Importing overlay */}
-      {importing && (
-        <div className="absolute inset-0 z-40 bg-black/60 backdrop-blur-sm flex items-center justify-center">
-          <div className="flex items-center gap-3 text-white">
-            <Loader2 className="w-5 h-5 animate-spin text-primary" />
-            <span className="text-sm">Importing files...</span>
-          </div>
-        </div>
-      )}
-
-      <div className="p-6 max-w-6xl mx-auto space-y-5">
-
-        {/* Header */}
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-white flex items-center gap-2">
-              <Music className="w-5 h-5 text-primary" />
-              Library
-            </h1>
-            <p className="text-xs text-fg-quaternary mt-0.5">
-              {stats ? `${stats.totalFiles} files · ${formatBytes(stats.totalSize)} · ${stats.syncedFiles} synced` : 'Loading...'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={handleAddFiles}
-              disabled={importing}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg bg-[#111] border border-[#222] text-fg-tertiary hover:text-fg-secondary hover:border-[#333] transition-colors disabled:opacity-50"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Add Files
-            </button>
-            <button
-              onClick={handleSyncAll}
-              disabled={isSyncing}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg bg-primary/20 border border-primary/30 text-primary hover:bg-primary/30 transition-colors disabled:opacity-50"
-            >
-              {isSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5" />}
-              {isSyncing ? 'Syncing...' : 'Sync All'}
-            </button>
-            <button
-              onClick={refresh}
-              title="Refresh"
-              className="p-1.5 rounded-lg bg-[#111] border border-[#222] text-fg-quaternary hover:text-fg-secondary transition-colors"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Live sync progress panel */}
-        {(activeUploads.length > 0 || pendingCount > 0) && (
-          <div className="bg-[#0d0d0d] border border-primary/20 rounded-xl p-3 space-y-2">
-            <div className="flex items-center gap-2 mb-1">
-              <UploadCloud className="w-3.5 h-3.5 text-primary animate-pulse" />
-              <span className="text-xs font-semibold text-primary">
-                {activeUploads.length > 0 ? `Uploading ${activeUploads.length} file${activeUploads.length !== 1 ? 's' : ''}` : `${pendingCount} file${pendingCount !== 1 ? 's' : ''} queued`}
-              </span>
-              <span className="ml-auto text-meta text-fg-quaternary">
-                {syncStatus.includes('uploading') ? 'syncing…' : syncStatus === 'paused:auth' ? 'paused — sign in' : syncStatus === 'paused:limit' ? 'plan limit' : 'idle'}
-              </span>
+      <div className="space-y-5 px-6 pb-5">
+        {actionError && <p role="alert" className="text-xs text-warning">{actionError}</p>}
+        {recents.length > 0 && filter === 'all' && !query && !folder && (
+          <section aria-labelledby="library-recent">
+            <h2 id="library-recent" className="mb-2 text-sm font-semibold text-fg">Recently modified projects</h2>
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {recents.map(project => (
+                <button type="button" key={project.id} onClick={() => onOpenProject(project.id)}
+                  className="control-focus flex min-w-0 items-center gap-3 rounded-md border border-border-subtle bg-surface-2 px-3 py-2.5 text-left hover:border-border hover:bg-surface-3">
+                  <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-primary"><Music2 size={15} aria-hidden /></span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium text-fg">{project.project_name}</span>
+                    <span className="block truncate text-meta text-fg-tertiary">{project.daw_type} · {formatRelativeTime(project.modified_at)}</span>
+                  </span>
+                  {dependencyWarnings.has(project.id) && <AlertTriangle size={14} className="shrink-0 text-warning" aria-label="Missing dependencies" />}
+                </button>
+              ))}
             </div>
-            {activeUploads.slice(0, 3).map((item) => {
-              const p = syncProgresses[item.id];
-              const pct = p?.percentage ?? 0;
-              const name = item.file_name ?? item.type;
-              return (
-                <div key={item.id} className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-meta text-fg-tertiary font-mono truncate max-w-[260px]">{name}</span>
-                    <span className="text-meta text-primary tabular-nums">{pct}%</span>
-                  </div>
-                  <div className="h-0.5 bg-layer-2 rounded-full overflow-hidden">
-                    <div className="h-full bg-primary rounded-full transition-all duration-300" style={{ width: `${pct}%` }} />
-                  </div>
-                  {p?.bytesUploaded !== undefined && (
-                    <p className="text-meta text-fg-quaternary">{formatBytes(p.bytesUploaded)} / {formatBytes(p.bytesTotal ?? 0)}</p>
-                  )}
-                </div>
-              );
-            })}
-            {activeUploads.length === 0 && pendingCount > 0 && (
-              <div className="flex items-center gap-2">
-                <div className="w-1.5 h-1.5 rounded-full bg-warning" />
-                <span className="text-meta text-fg-quaternary">{pendingCount} file{pendingCount !== 1 ? 's' : ''} waiting to upload</span>
-              </div>
-            )}
-          </div>
+          </section>
         )}
 
-        {/* Stats cards */}
-        {stats && (
-          <div className="grid grid-cols-5 gap-2">
-            {(stats.byRole ?? []).slice(0, 5).map(({ role, count }: any) => (
-              <button
-                key={role}
-                onClick={() => setRoleFilter(roleFilter === role ? 'all' : role)}
-                className={`px-3 py-2 rounded-lg border text-left transition-all ${
-                  roleFilter === role ? 'border-primary/40 bg-primary/5' : 'border-[#1a1a1a] bg-[#111] hover:border-[#2a2a2a]'
-                }`}
-              >
-                <span className={`text-meta uppercase tracking-wider ${getRoleColor(role).split(' ')[0]}`}>{role}</span>
-                <p className="text-lg font-bold text-fg-secondary mt-0.5">{count}</p>
-              </button>
+        <section aria-label="Indexed files" className="overflow-hidden rounded-lg border border-border-subtle bg-surface-2">
+          <div className="flex flex-wrap items-center gap-2 border-b border-border-subtle px-3 py-3">
+            <label className="relative min-w-44 flex-1">
+              <Search size={15} aria-hidden className="pointer-events-none absolute left-3 top-2.5 text-fg-quaternary" />
+              <Input type="search" aria-label="Search library" placeholder="Search files, projects, key or BPM" value={query} className="w-full pl-9"
+                onChange={event => { setQuery(event.target.value); setPage(0); }} />
+            </label>
+            <select aria-label="Watched folder" className={cn(selectClass, 'max-w-48')} value={folder}
+              onChange={event => { setFolder(event.target.value); setPage(0); }}>
+              <option value="">All folders</option>
+              {folders.map(({ path, available }) => (
+                <option key={path} value={path} title={path}>{truncatePath(path, 35)}{available ? '' : ' (unavailable)'}</option>
+              ))}
+            </select>
+            <select aria-label="Sort library" className={selectClass} value={sort}
+              onChange={event => { setSort(event.target.value); setPage(0); }}>
+              <option value="recent">Recently modified</option>
+              <option value="name">Name</option>
+              <option value="duration">Duration</option>
+              <option value="size">Size</option>
+            </select>
+          </div>
+          <div role="group" aria-label="File filters" className="flex flex-wrap gap-1 border-b border-border-subtle px-3 py-2">
+            {LIBRARY_FILTERS.map(([id, label]) => (
+              <Button key={id} type="button" size="compact" variant="ghost" aria-pressed={filter === id}
+                className={filter === id ? 'bg-primary/10 text-primary hover:text-primary' : undefined}
+                onClick={() => { setFilter(id); setPage(0); }}>{label}</Button>
             ))}
           </div>
-        )}
-
-        {/* AI Search + Filters */}
-        <div className="flex items-center gap-3">
-          <div className="relative flex-1">
-            <Sparkles className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-fuchsia-400/60" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Try: 140 bpm G# stems · trap beats · minor key samples under 3 minutes"
-              className="w-full pl-9 pr-8 py-2 text-xs bg-[#111] border border-[#222] rounded-lg text-white placeholder:text-fg-quaternary focus:outline-none focus:border-fuchsia-500/30"
-            />
-            {searchQuery && (
-              <button
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-fg-quaternary hover:text-fg-tertiary"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Type filter */}
-          <div className="relative">
-            <select
-              value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value)}
-              className="appearance-none pl-3 pr-7 py-2 text-xs bg-[#111] border border-[#222] rounded-lg text-fg-tertiary focus:outline-none focus:border-primary/40 cursor-pointer"
-            >
-              <option value="all">All types</option>
-              {fileTypes.map(t => (
-                <option key={t} value={t}>.{t}</option>
-              ))}
-            </select>
-            <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-fg-quaternary pointer-events-none" />
-          </div>
-
-          {/* Role filter */}
-          <div className="relative">
-            <select
-              value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value as RoleFilter)}
-              className="appearance-none pl-3 pr-7 py-2 text-xs bg-[#111] border border-[#222] rounded-lg text-fg-tertiary focus:outline-none focus:border-primary/40 cursor-pointer"
-            >
-              <option value="all">All roles</option>
-              <option value="stem">Stems</option>
-              <option value="mix">Mixes</option>
-              <option value="master">Masters</option>
-              <option value="reference">References</option>
-              <option value="sample">Samples</option>
-              <option value="unknown">Unclassified</option>
-            </select>
-            <ChevronDown className="absolute right-2 top-1/2 -translate-y-1/2 w-3 h-3 text-fg-quaternary pointer-events-none" />
-          </div>
-        </div>
-
-        {/* AI search interpretation badge */}
-        {searchQuery && hasStructuredFilters && (
-          <div className="flex items-center gap-2 -mt-1">
-            <Sparkles className="w-3 h-3 text-fuchsia-400/60 shrink-0" />
-            <p className="text-meta text-fuchsia-300/60">
-              Interpreted: <span className="text-fuchsia-300/80 font-medium">{queryDescription}</span>
-            </p>
-            <span className="text-meta text-fg-quaternary">·</span>
-            <span className="text-meta text-fg-quaternary">{displayFiles.length} result{displayFiles.length !== 1 ? 's' : ''}</span>
-          </div>
-        )}
-
-        {/* Table */}
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <div className="w-5 h-5 border-2 border-hairline-focus border-t-cyan-500 rounded-full animate-spin" />
-          </div>
-        ) : displayFiles.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <FileAudio className="w-10 h-10 text-fg-quaternary mb-3" />
-            <p className="text-sm text-fg-quaternary">
-              {searchQuery ? 'No files match your search' : 'No audio files detected yet'}
-            </p>
-            {searchQuery ? (
-              <div className="mt-3 space-y-2">
-                <p className="text-xs text-fg-quaternary">Try broader terms — e.g. remove BPM or key filters</p>
-                {hasStructuredFilters && (
-                  <p className="text-meta text-fuchsia-400/50">Parsed: {queryDescription}</p>
-                )}
-              </div>
-            ) : (
-              <>
-                <p className="text-xs text-fg-quaternary mt-1">Drag &amp; drop audio files here, or click Add Files</p>
-                <button
-                  onClick={handleAddFiles}
-                  className="mt-4 flex items-center gap-2 px-4 py-2 text-xs rounded-lg bg-primary/20 border border-primary/30 text-primary hover:bg-primary/30 transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Add Audio Files
-                </button>
-              </>
-            )}
-          </div>
-        ) : (
-          <div className="bg-[#111] border border-[#1a1a1a] rounded-xl overflow-hidden" onClick={() => setOpenDawMenu(null)}>
-            {/* Table header */}
-            <div className="grid grid-cols-[1fr_80px_70px_60px_70px_70px_80px_60px_72px] gap-2 px-4 py-2.5 border-b border-[#1a1a1a] bg-[#0d0d0d]">
-              <SortHeader field="file_name" label="Name" />
-              <SortHeader field="role" label="Role" />
-              <SortHeader field="bpm" label="BPM" />
-              <SortHeader field="key_note" label="Key" />
-              <SortHeader field="duration" label="Duration" />
-              <SortHeader field="file_size" label="Size" />
-              <SortHeader field="modified_at" label="Modified" />
-              <span className="text-meta uppercase tracking-wider text-fg-quaternary font-medium">Sync</span>
-              <span className="text-meta uppercase tracking-wider text-fg-quaternary font-medium">Open</span>
-            </div>
-
-            {/* Rows */}
-            <div className="divide-y divide-[#1a1a1a]">
-              {displayFiles.map((file) => (
-                <div
-                  key={file.id}
-                  className="grid grid-cols-[1fr_80px_70px_60px_70px_70px_80px_60px_72px] gap-2 px-4 py-2.5 hover:bg-layer-1 transition-colors group cursor-default"
-                  title={file.file_path}
-                >
-                  {/* Name + project */}
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      {file.daw_type && <DawLogo daw={file.daw_type} size={16} />}
-                      <span className="text-xs text-fg-secondary truncate font-medium">{file.file_name}</span>
-                      <span className="text-meta text-fg-quaternary font-mono">.{file.file_type}</span>
-                    </div>
-                    {file.project_name && (
-                      <p className="text-meta text-fg-quaternary mt-0.5 flex items-center gap-1 truncate">
-                        <FolderOpen className="w-2.5 h-2.5 inline shrink-0" />
-                        {file.project_name}
-                      </p>
-                    )}
-                  </div>
-
-                  {/* Role */}
-                  <div className="flex items-center">
-                    <span className={`text-meta px-1.5 py-0.5 rounded border ${getRoleColor(file.role)}`}>
-                      {file.role}
-                    </span>
-                  </div>
-
-                  {/* BPM */}
-                  <div className="flex items-center">
-                    <span className={`text-xs tabular-nums ${file.bpm ? 'text-fg-tertiary' : 'text-fg-quaternary'}`}>
-                      {file.bpm ?? '—'}
-                    </span>
-                  </div>
-
-                  {/* Key */}
-                  <div className="flex items-center">
-                    <span className={`text-xs ${file.key_note ? 'text-fg-tertiary' : 'text-fg-quaternary'}`}>
-                      {file.key_note ?? '—'}
-                    </span>
-                  </div>
-
-                  {/* Duration */}
-                  <div className="flex items-center">
-                    <span className={`text-xs tabular-nums ${file.duration ? 'text-fg-tertiary' : 'text-fg-quaternary'}`}>
-                      {formatDuration(file.duration)}
-                    </span>
-                  </div>
-
-                  {/* Size */}
-                  <div className="flex items-center">
-                    <span className="text-xs text-fg-quaternary tabular-nums">{formatBytes(file.file_size)}</span>
-                  </div>
-
-                  {/* Modified */}
-                  <div className="flex items-center">
-                    <span className="text-meta text-fg-quaternary">{formatRelativeTime(file.modified_at)}</span>
-                  </div>
-
-                  {/* Sync status */}
-                  <div className="flex items-center">
-                    <SyncStatusBadge status={file.sync_status} />
-                  </div>
-
-                  {/* Open actions */}
-                  <div className="flex items-center gap-1 relative">
-                    <button
-                      title="Reveal in Finder"
-                      onClick={(e) => { e.stopPropagation(); api.shell.revealInFinder(file.file_path); }}
-                      className="p-1 rounded text-fg-quaternary hover:text-fg-tertiary hover:bg-layer-2 transition-colors"
-                    >
-                      <FolderOpen className="w-3.5 h-3.5" />
-                    </button>
-                    {Object.values(dawPaths).some(Boolean) && (
-                      <div className="relative">
-                        <button
-                          title="Open in DAW"
-                          onClick={(e) => { e.stopPropagation(); setOpenDawMenu(openDawMenu === file.id ? null : file.id); }}
-                          className="p-1 rounded text-fg-quaternary hover:text-pink-400 hover:bg-layer-2 transition-colors"
-                        >
-                          <Music2 className="w-3.5 h-3.5" />
-                        </button>
-                        {openDawMenu === file.id && (
-                          <div
-                            className="absolute right-0 bottom-7 z-50 min-w-[140px] rounded-xl border border-hairline-strong bg-[#111] shadow-2xl py-1"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {Object.entries(dawPaths).filter(([, v]) => !!v).map(([key, appPath]) => (
-                              <button
-                                key={key}
-                                onClick={() => { api.shell.openWithApp(file.file_path, appPath); setOpenDawMenu(null); }}
-                                className="w-full px-3 py-2 text-left text-xs text-fg-secondary hover:bg-layer-2 hover:text-white transition-colors"
-                              >
-                                {key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}
-                              </button>
-                            ))}
+          {failure ? <ErrorState title="Couldn’t read the library" description="The local index did not respond." onRetry={refresh} /> : loading ? (
+            <p role="status" className="px-4 py-8 text-sm text-fg-tertiary">Loading indexed files…</p>
+          ) : !rows.length ? (
+            <EmptyState icon={AudioLines} title={files.length || projects.length ? 'No matching files' : 'Your library is empty'}
+              description={files.length || projects.length ? 'Try another filter, folder or search term.' : 'Add files or watch a folder to start indexing your work.'} />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[660px] table-fixed text-left">
+                <thead className="bg-background/60 text-meta uppercase tracking-wider text-fg-quaternary">
+                  <tr className="h-9">
+                    <th className="w-11"><span className="sr-only">Play</span></th>
+                    <th className="w-[34%] font-medium">Name</th>
+                    <th className="w-[21%] pr-3 font-medium">Waveform</th>
+                    <th className="w-[17%] font-medium">Audio</th>
+                    <th className="w-[18%] font-medium">Availability</th>
+                    <th className="w-10"><span className="sr-only">Favorite</span></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {rows.map(file => {
+                    const media = localAudioUrl(file, folders);
+                    const availability = fileAvailability(file, folders);
+                    const localLabel = availability.local ? 'Local file available' : 'Local file unavailable';
+                    const isSelected = file.id === selected?.id;
+                    const starred = favorites.has(file.id);
+                    return (
+                      <tr key={file.id} className={cn('h-12 hover:bg-layer-1', isSelected && 'bg-primary/5')}>
+                        <td className="pl-1.5">
+                          {media ? <IconButton label={isSelected && playing ? `Pause ${file.file_name}` : `Play ${file.file_name}`} onClick={() => void play(file)} className={isSelected ? 'text-primary' : ''}>
+                            {isSelected && playing ? <Pause /> : <Play />}
+                          </IconButton> : <span className="flex size-8 items-center justify-center text-fg-quaternary"><FileIcon size={14} aria-hidden /></span>}
+                        </td>
+                        <td className="min-w-0 pr-3">
+                          <button type="button" className="control-focus block max-w-full truncate text-sm font-medium text-fg hover:text-primary" title={file.file_path}
+                            onClick={() => file.project_id ? onOpenProject(file.project_id) : void api.shell.revealInFinder(file.file_path)}>{file.file_name}</button>
+                          <span className="block truncate text-meta text-fg-tertiary">{file.project_name || 'Standalone'} · {file.role === 'unknown' ? formatBytes(file.file_size) : file.role}</span>
+                        </td>
+                        <td className="pr-4">
+                          {media && file.file_size <= 16 * 1024 * 1024 ? (
+                            <WaveformPreview key={`${media}:${file.modified_at}`} source={media} enabled={visible === true} progress={isSelected ? playProgress : 0} />
+                          ) : <span className="text-meta text-fg-quaternary">—</span>}
+                        </td>
+                        <td className="pr-2 font-mono text-meta text-fg-tertiary">
+                          <span className="block truncate">{formatTime(file.duration)}{file.bpm ? ` · ${file.bpm} BPM` : ''}</span>
+                          {file.key_note && <span className="block truncate">{file.key_note}</span>}
+                        </td>
+                        <td>
+                          <div className="flex items-center gap-1.5">
+                            <span aria-label={localLabel} title={localLabel} className={availability.local ? 'text-fg-tertiary' : 'text-warning'}><HardDrive size={13} aria-hidden /></span>
+                            <span aria-label={availability.cloud ? 'Cloud copy available' : 'No cloud copy'} title={availability.cloud ? 'Cloud copy available' : 'No cloud copy'} className={availability.cloud ? 'text-primary' : 'text-fg-quaternary'}><Cloud size={14} aria-hidden /></span>
+                            <SyncStatusBadge status={availability.local ? file.sync_status : 'missing'} />
                           </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))}
+                        </td>
+                        <td className="pr-1">
+                          <IconButton label={starred ? `Remove ${file.file_name} from favorites` : `Favorite ${file.file_name}`}
+                            aria-pressed={starred} className={starred ? 'text-warning' : ''} onClick={() => toggleFavorite(file.id)}>
+                            <Star className={starred ? 'fill-current' : ''} />
+                          </IconButton>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-
-            {/* Footer */}
-            <div className="px-4 py-2 border-t border-[#1a1a1a] bg-[#0d0d0d] flex items-center justify-between text-meta text-fg-quaternary">
-              <span>Showing {displayFiles.length} of {allFiles.length} files</span>
-              {(roleFilter !== 'all' || typeFilter !== 'all' || searchQuery) && (
-                <button
-                  onClick={() => { setRoleFilter('all'); setTypeFilter('all'); setSearchQuery(''); }}
-                  className="text-primary/60 hover:text-primary transition-colors"
-                >
-                  Clear all filters
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+          )}
+          <footer className="flex items-center justify-between border-t border-border-subtle px-3 py-2 text-xs text-fg-tertiary">
+            <span>{displayed.length} {displayed.length === 1 ? 'result' : 'results'}</span>
+            {maxPage > 0 && <div className="flex items-center gap-2">
+              <Button size="compact" variant="outline" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</Button>
+              <span>{currentPage + 1} / {maxPage + 1}</span>
+              <Button size="compact" variant="outline" disabled={currentPage === maxPage} onClick={() => setPage(currentPage + 1)}>Next</Button>
+            </div>}
+          </footer>
+        </section>
       </div>
     </div>
   );

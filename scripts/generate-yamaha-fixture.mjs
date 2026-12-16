@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const [root, mode = 'initial'] = process.argv.slice(2);
-if (!root || !['initial', 'overwrite', 'rename'].includes(mode)) {
-  throw new Error('Usage: node scripts/generate-yamaha-fixture.mjs <directory> [initial|overwrite|rename]');
+const [root, mode = 'initial', option] = process.argv.slice(2);
+if (!root || !['initial', 'overwrite', 'rename'].includes(mode) || (option && option !== '--audio-only')) {
+  throw new Error('Usage: node scripts/generate-yamaha-fixture.mjs <directory> [initial|overwrite|rename] [--audio-only]');
 }
 
 const name = 'Glass Harbor';
@@ -69,7 +69,8 @@ if (mode === 'initial') {
   for (const [file, sample] of stems) fs.writeFileSync(path.join(project, 'Stems', file), wav(sample));
   fs.writeFileSync(path.join(project, 'MIDI', 'Glass Harbor Lead.mid'), midi());
   fs.writeFileSync(path.join(project, 'Private', 'Unreleased Alternate Take.wav'), wav(t => lead(t, true)));
-  const tracks = stems.map(([file]) => `  <TRACK
+  if (option !== '--audio-only') {
+    const tracks = stems.map(([file]) => `  <TRACK
     NAME "${file.slice(0, -4)}"
     <ITEM
       POSITION 0
@@ -79,10 +80,11 @@ if (mode === 'initial') {
       >
     >
   >`).join('\n');
-  fs.writeFileSync(path.join(project, `${name}.rpp`), `<REAPER_PROJECT 0.1 "7.0" 0
+    fs.writeFileSync(path.join(project, `${name}.rpp`), `<REAPER_PROJECT 0.1 "7.0" 0
   TEMPO ${bpm} 4 4
 ${tracks}
 >\n`);
+  }
 }
 
 const target = path.join(project, 'Exports', mode === 'rename' ? 'Mix v2.wav' : 'Mix.wav');

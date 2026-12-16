@@ -221,7 +221,7 @@ export function CopilotPanel() {
 
   return (
     <div
-      className="flex flex-col h-screen bg-[#0a0a0a]/95 backdrop-blur-xl text-white rounded-2xl border border-hairline-strong shadow-2xl overflow-hidden"
+      className="flex h-screen flex-col overflow-hidden rounded-xl border border-border bg-surface text-fg shadow-lg"
       style={{ fontFamily: 'Inter, sans-serif' }}
     >
       {/* Header */}

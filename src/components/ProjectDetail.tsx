@@ -11,13 +11,16 @@ import { DawLogo } from './DawLogo';
 import { SyncStatusBadge } from './SyncStatusBadge';
 import {
   DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, ROLE_ORDER,
-  buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction,
+  buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
 import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION, type LinkResult } from '../lib/projectLinks';
 import { createProjectLinkClient } from '../lib/projectLinkClientFactory';
 import { StatusBadge } from './ui/StatusBadge';
 import { Button } from './ui/Button';
+import { Input } from './ui/Input';
+import { IconButton } from './ui/IconButton';
+import { WaveformPreview } from './ui/Waveform';
 import { Tabs } from './ui/Tabs';
 import { CollaboratorsPanel, CollaboratorActivityFeed, ContributionsList } from './CollaboratorsPanel';
 import { lineageCaption } from '../lib/collaborationView';
@@ -72,16 +75,20 @@ interface ProjectDetailProps {
   project: Project;
   onClose: () => void;
   onNavigate?: (page: Page) => void;
+  workspace?: boolean;
+  onAskAgent?: (projectId: string, prompt: string) => void;
 }
 
-export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailProps) {
+export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAgent }: ProjectDetailProps) {
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('wavi:active-project', { detail: project.id }));
     return () => { window.dispatchEvent(new CustomEvent('wavi:active-project', { detail: '' })); };
   }, [project.id]);
   const [tab, setTab] = useState<Tab>('overview');
+  const [agentInput, setAgentInput] = useState('');
   const [files, setFiles] = useState<DetailFile[]>([]);
   const [versions, setVersions] = useState<any[]>([]);
+  const [sessionMetadata, setSessionMetadata] = useState<{ projectId: string; bpm: number | null; key: string | null } | null>(null);
   const [reviewNotes, setReviewNotes] = useState<{ projectId: string; result: ReviewNotesResult } | null>(null);
   // Multiplayer v1. Ownership is server-authoritative: it comes from the
   // roster's own `owner` row, never from a local guess. Until the roster
@@ -108,6 +115,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playError, setPlayError] = useState(false);
+  const [bounceProgress, setBounceProgress] = useState(0);
   const [comparisonProjectId, setComparisonProjectId] = useState<string | null>(null);
   const [compat, setCompat] = useState<DawCapabilityReport | null>(null);
   // Cross-DAW handoff. Null until the user asks for one: building it writes a
@@ -175,10 +183,19 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     setVersions([]);
     setPlaying(false);
     setPlayError(false);
+    setBounceProgress(0);
     setComparisonProjectId(null);
     setTab('overview');
     load();
   }, [project.id, load]);
+
+  useEffect(() => {
+    let active = true;
+    api.projects.getSessionMetadata?.(project.id).then(metadata => {
+      if (active) setSessionMetadata(metadata ? { projectId: project.id, ...metadata } : null);
+    }).catch(() => { if (active) setSessionMetadata(null); });
+    return () => { active = false; };
+  }, [project.id, project.file_path, project.modified_at]);
 
   useEffect(() => {
     let active = true;
@@ -271,13 +288,13 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   }, []);
 
   const projectRoot = project.file_path ? project.file_path.split(/[/\\]/).slice(0, -1).join('/') + '/' : '';
-  const groups = useMemo(() => groupFilesByRole(files), [files]);
-  const summary = useMemo(() => deriveProjectSummary(files), [files]);
-  const bounce = useMemo(() => pickLatestBounce(files), [files]);
+  const groups = useMemo(() => groupFilesByRole(files, projectRoot), [files, projectRoot]);
+  const summary = useMemo(() => deriveProjectSummary(files, projectRoot), [files, projectRoot]);
+  const bounce = useMemo(() => pickLatestBounce(files, projectRoot), [files, projectRoot]);
   // Opaque, id-only media URL — never a raw filesystem path. null → no playable
   // bounce, so we never hand the <audio> element an empty or file:// src.
   const bounceMediaUrl = useMemo(() => buildBounceMediaUrl(project.id, bounce), [project.id, bounce]);
-  const comparisonBounces = useMemo(() => listComparisonBounces(project.id, files, versions), [project.id, files, versions]);
+  const comparisonBounces = useMemo(() => listComparisonBounces(project.id, files, versions, projectRoot), [project.id, files, versions, projectRoot]);
   const comparisonOpen = comparisonBounces.length >= 2 && comparisonProjectId === project.id;
   const missingFiles = useMemo(() => files.filter((f) => f.local_status === 'missing'), [files]);
 
@@ -425,6 +442,10 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   };
 
   const cloudReady = !!project.cloud_id && project.sync_status === 'synced';
+  const facts = useMemo(() => projectStudioFacts(files, versions, sessionMetadata?.projectId === project.id ? sessionMetadata : null, projectRoot),
+    [files, versions, sessionMetadata, project.id, projectRoot]);
+  const [invalidArtwork, setInvalidArtwork] = useState<string | null>(null);
+  const artworkUrl = facts.artwork?.cloud_url?.startsWith('https://') ? facts.artwork.cloud_url : null;
 
   // Honest next recommended action (uses only present data).
   const nextAction = useMemo(() => loading ? null : deriveNextAction({
@@ -453,43 +474,54 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
             : 'Latest bounce'}
         </p>
       </div>
+      {bounceMediaUrl && !playError && bounce.file_size <= 16 * 1024 * 1024 && (
+        <div className="w-2/5"><WaveformPreview key={bounceMediaUrl} source={bounceMediaUrl} progress={bounceProgress} eager /></div>
+      )}
       {/* Opaque protocol URL only; never file://. Element omitted (no src="") when unplayable. */}
       {bounceMediaUrl && (
-        <audio ref={audioRef} src={bounceMediaUrl} onEnded={() => setPlaying(false)} onError={() => setPlayError(true)} />
+        <audio ref={audioRef} src={bounceMediaUrl} onEnded={() => setPlaying(false)} onError={() => setPlayError(true)}
+          onTimeUpdate={event => {
+            const { currentTime, duration } = event.currentTarget;
+            setBounceProgress(Number.isFinite(duration) && duration ? currentTime / duration : 0);
+          }} />
       )}
     </div>
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-overlay/60 backdrop-blur-sm flex items-end justify-end" onClick={onClose}>
-      <div className="w-[560px] h-full bg-surface border-l border-border flex flex-col shadow-lg" onClick={(e) => e.stopPropagation()}>
+    <div className={workspace ? 'flex h-full' : 'fixed inset-0 z-50 flex justify-end bg-overlay/60'} onClick={workspace ? undefined : onClose}>
+      <div className={workspace ? 'flex h-full min-w-0 flex-1 flex-col bg-surface' : 'flex h-full w-[560px] max-w-full flex-col border-l border-border bg-surface shadow-lg'} onClick={(e) => e.stopPropagation()}>
 
-        {/* Compact header */}
-        <div className="flex items-center gap-3 px-5 py-3.5 border-b border-border">
-          <DawLogo daw={project.daw_type ?? 'Unknown'} size={32} />
-          <div className="flex-1 min-w-0">
-            <h2 className="font-brand text-base font-bold text-foreground truncate">{project.project_name}</h2>
-            <div className="flex items-center gap-2 mt-0.5 text-meta text-muted-fg">
-              <SyncStatusBadge status={project.sync_status ?? 'pending'} />
-              <span>·</span>
-              <span className="truncate">{project.daw_type ?? 'DAW'}</span>
-              <span>·</span>
-              <span className="font-mono">v{project.version_count ?? 1}</span>
-              {lastUpdated && <><span>·</span><span>{lastUpdated}</span></>}
+        <div className="flex shrink-0 items-start gap-4 border-b border-border-subtle px-5 py-5">
+          <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface-2">
+            {artworkUrl && invalidArtwork !== artworkUrl ? (
+              <img src={artworkUrl} alt="Project artwork" className="size-full object-cover" onError={() => setInvalidArtwork(artworkUrl)} />
+            ) : facts.artwork ? (
+              <IconButton label="Reveal project artwork" onClick={() => void api.shell.revealInFinder(facts.artwork!.file_path)}><Image /></IconButton>
+            ) : (
+              <Music size={25} className="text-primary/75" role="img" aria-label="No indexed project artwork" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-2xl font-semibold tracking-tight text-fg">{project.project_name}</h1>
+              <SyncStatusBadge status={project.sync_status} />
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-tertiary">
+              <span className="flex items-center gap-1.5"><DawLogo daw={project.daw_type ?? 'Unknown'} size={17} />{project.daw_type ?? 'Unknown DAW'}</span>
+              <span>Tempo <b className="font-mono font-medium text-fg">{facts.bpm ? `${facts.bpm} BPM` : 'Unknown'}</b>{facts.bpmEstimated && ' (est.)'}</span>
+              <span>Key <b className="font-mono font-medium text-fg">{facts.key ?? 'Unknown'}</b>{facts.keyEstimated && ' (est.)'}</span>
+              <span>Latest synced <b className="font-mono font-medium text-fg">{facts.syncedVersion ?? (project.last_synced_at ? new Date(project.last_synced_at).toLocaleDateString() : 'Not synced yet')}</b></span>
+              {lastUpdated && <span>Modified {lastUpdated}</span>}
             </div>
           </div>
-          <Button variant="ghost" size="compact" onClick={() => onNavigate?.('copilot')} title="Ask Copilot about this project">
-            <Sparkles /> Copilot
-          </Button>
-          <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded hover:bg-layer-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <X className="w-4 h-4 text-fg-tertiary" />
-          </button>
+          <IconButton label={workspace ? 'Back to projects' : 'Close project'} onClick={onClose}><X /></IconButton>
         </div>
 
         {/* Primary + secondary actions */}
         <div className="px-5 py-3 border-b border-border-subtle space-y-2.5">
           <div className="flex items-center gap-2 flex-wrap">
-            <Button variant="primary" onClick={handleOpenInDaw} disabled={!project.file_path}
+            <Button variant="primary" onClick={handleOpenInDaw} disabled={!project.file_path || project.sync_status === 'missing'}
               title={project.file_path ? 'Open the project in its DAW' : 'No local project file on this device to open'}>
               <ExternalLink /> Open in DAW
             </Button>
@@ -518,6 +550,13 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
               {!sharingProject && <Package />} Share Project
             </Button>
           </div>
+          {onAskAgent ? (
+            <form className="flex max-w-xl items-center gap-2" onSubmit={event => { event.preventDefault(); onAskAgent(project.id, agentInput.trim()); }}>
+              <Input aria-label="Ask about this project" placeholder="Ask the Wavi Agent about this project…" value={agentInput}
+                onChange={event => setAgentInput(event.target.value)} className="flex-1" />
+              <Button type="submit" variant="outline"><Sparkles /> Open Agent</Button>
+            </form>
+          ) : onNavigate && <Button variant="ghost" size="compact" onClick={() => onNavigate('copilot')}><Sparkles /> Agent</Button>}
           <details className="text-xs text-foreground/70">
             <summary className="cursor-pointer">Project Link files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
             <p className="my-2">Uncheck files to keep them out of the new Project Link. This does not change existing links.</p>

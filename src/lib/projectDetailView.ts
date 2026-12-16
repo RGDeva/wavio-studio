@@ -3,6 +3,8 @@
  * it is unit-testable under node vitest (no renderer test environment).
  */
 
+import { hasExplicitBounceName } from '../../electron/projectAssociation/namingParser';
+
 export interface DetailFile {
   id: string;
   file_name: string;
@@ -17,6 +19,25 @@ export interface DetailFile {
   role?: string | null;
   modified_at?: string | null;
   local_status?: string | null;
+  bpm?: number | null;
+  key_note?: string | null;
+}
+
+export function projectStudioFacts(files: DetailFile[], versions: Array<{
+  version_type?: string | null; confirmed?: number | boolean | null;
+  cloud_version_id?: string | null; version_number?: number | null; label?: string | null;
+}>, session?: { bpm: number | null; key: string | null } | null, projectRoot?: string) {
+  const candidates = [pickLatestBounce(files, projectRoot), ...files].filter((file): file is DetailFile => Boolean(file && file.local_status !== 'missing'));
+  const synced = versions.find(version => version.version_type === 'project' && Boolean(version.confirmed || version.cloud_version_id));
+  const bpm = session?.bpm ?? candidates.find(file => file.bpm != null && file.bpm > 0)?.bpm ?? null;
+  const key = session?.key ?? candidates.find(file => file.key_note)?.key_note ?? null;
+  return {
+    bpm, key,
+    bpmEstimated: bpm !== null && session?.bpm == null,
+    keyEstimated: key !== null && session?.key == null,
+    syncedVersion: synced ? (synced.label || (synced.version_number ? `v${synced.version_number}` : 'Synced')) : null,
+    artwork: candidates.find(file => deriveRole(file, projectRoot) === 'artwork') ?? null,
+  };
 }
 
 export const ROLE_ORDER = ['project', 'audio', 'stem', 'sample', 'midi', 'artwork', 'document', 'archive', 'missing', 'other'];
@@ -37,11 +58,27 @@ export const ROLE_LABELS: Record<string, string> = {
 const PROJECT_EXTS = ['.als', '.ptx', '.flp', '.logic', '.logicx', '.nproject', '.cpr', '.rpp'];
 const AUDIO_EXTS = ['.wav', '.mp3', '.aiff', '.aif', '.flac', '.m4a', '.ogg', '.aac'];
 
-export function deriveRole(file: DetailFile): string {
+function isBounceRole(role: string) {
+  return role === 'master' || role === 'mix' || role === 'bounce';
+}
+
+function isInProjectStems(filePath: string, projectRoot?: string) {
+  if (!projectRoot) return false;
+  const prefix = projectRoot.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
+  const normalizedPath = filePath.replace(/\\/g, '/');
+  if (!normalizedPath.startsWith(prefix)) return false;
+  const folders = normalizedPath.slice(prefix.length).split('/').slice(0, -1);
+  return !folders.includes('..') && folders.some(folder => /^stems?$/i.test(folder));
+}
+
+export function deriveRole(file: DetailFile, projectRoot?: string): string {
   const ext = '.' + (file.file_name.split('.').pop()?.toLowerCase() ?? '');
   if (file.local_status === 'missing') return 'missing';
   if (PROJECT_EXTS.includes(ext)) return 'project';
   const cr = file.classifier_role ?? file.role ?? 'misc';
+  if (AUDIO_EXTS.includes(ext) && isInProjectStems(file.file_path, projectRoot)) {
+    return hasExplicitBounceName(file.file_name) ? 'audio' : 'stem';
+  }
   if (cr === 'stem') return 'stem';
   if (cr === 'sample') return 'sample';
   if (AUDIO_EXTS.includes(ext)) return 'audio';
@@ -52,10 +89,10 @@ export function deriveRole(file: DetailFile): string {
   return 'other';
 }
 
-export function groupFilesByRole(files: DetailFile[]): Array<{ role: string; files: DetailFile[] }> {
+export function groupFilesByRole(files: DetailFile[], projectRoot?: string): Array<{ role: string; files: DetailFile[] }> {
   const groups: Record<string, DetailFile[]> = {};
   for (const f of files) {
-    const role = deriveRole(f);
+    const role = deriveRole(f, projectRoot);
     (groups[role] ??= []).push(f);
   }
   return ROLE_ORDER.filter((r) => groups[r]?.length).map((r) => ({ role: r, files: groups[r] }));
@@ -66,15 +103,15 @@ export function groupFilesByRole(files: DetailFile[]): Array<{ role: string; fil
  * master/mix/bounce roles, then any present audio file; newest wins within a
  * tier. Missing-on-disk files are never playable.
  */
-export function pickLatestBounce(files: DetailFile[]): DetailFile | null {
+export function pickLatestBounce(files: DetailFile[], projectRoot?: string): DetailFile | null {
   const present = files.filter(
     (f) => f.local_status !== 'missing' && AUDIO_EXTS.includes('.' + (f.file_name.split('.').pop()?.toLowerCase() ?? '')),
   );
   if (present.length === 0) return null;
   const tier = (f: DetailFile) => {
     const r = f.classifier_role ?? f.role ?? '';
-    if (r === 'master' || r === 'mix' || r === 'bounce') return 0;
-    if (r === 'stem') return 2; // stems are the least representative single file
+    if (deriveRole(f, projectRoot) === 'stem') return 2; // stems are the least representative single file
+    if (isBounceRole(r) || (isInProjectStems(f.file_path, projectRoot) && hasExplicitBounceName(f.file_name))) return 0;
     return 1;
   };
   return [...present].sort((a, b) => {
@@ -124,10 +161,10 @@ export function listComparisonBounces(projectId: string, files: DetailFile[], ve
   checksum?: string | null;
   label?: string | null;
   version_type?: string;
-}>) {
+}>, projectRoot?: string) {
   const candidates = files.filter(file =>
-    deriveRole(file) === 'audio' && (!file.local_status || file.local_status === 'present'));
-  const latest = pickLatestBounce(candidates);
+    deriveRole(file, projectRoot) === 'audio' && (!file.local_status || file.local_status === 'present'));
+  const latest = pickLatestBounce(candidates, projectRoot);
   const ordered = latest ? [latest, ...candidates.filter(file => file !== latest)] : [];
   const seen = new Set<string>();
   return ordered.flatMap(file => {
@@ -161,13 +198,13 @@ export interface ProjectSummary {
  * component stays declarative. Roles come from the same deriveRole used by the
  * grouped view, so counts and groups never disagree.
  */
-export function deriveProjectSummary(files: DetailFile[]): ProjectSummary {
+export function deriveProjectSummary(files: DetailFile[], projectRoot?: string): ProjectSummary {
   let stemCount = 0, midiCount = 0, artworkCount = 0, missingCount = 0, syncedCount = 0, totalSize = 0;
   let hasNativeProject = false;
-  const bounce = pickLatestBounce(files);
+  const bounce = pickLatestBounce(files, projectRoot);
 
   for (const f of files) {
-    const role = deriveRole(f);
+    const role = deriveRole(f, projectRoot);
     if (role === 'project') hasNativeProject = true;
     else if (role === 'stem') stemCount++;
     else if (role === 'midi') midiCount++;
