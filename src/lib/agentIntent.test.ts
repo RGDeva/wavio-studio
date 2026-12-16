@@ -23,6 +23,7 @@ describe('Studio agent intent', () => {
     expect(matchAgentIntent('Go to that vocal feedback.')).toMatchObject({ context: 'note' });
     expect(matchAgentIntent('What changed between these two versions?')).toMatchObject({ context: 'versionPair' });
     expect(matchAgentIntent('Find the stem')).toHaveProperty('clarify');
+    expect(matchAgentIntent('show me the stem')).toHaveProperty('clarify');
     expect(matchAgentIntent('turn up the lights')).toBeNull();
   });
   it('does not redirect a meaningful punctuation match to another project', () => {

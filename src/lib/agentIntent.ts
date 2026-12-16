@@ -16,10 +16,10 @@ export function matchAgentIntent(raw: string): AgentIntent | { clarify: string }
   if ((m = /^(?:find|show(?: me)?|what is) (?:the )?(?:latest|newest|most recent) (?:version|revision)(?: (?:of|for|in) (.+))?$/i.exec(command))) {
     return { tool: 'find_latest_version', project: project(m[1]) };
   }
+  if (/^(?:find|show(?: me)?|locate|list) (?:(?:all(?: the)?|the|an?) )?stems?(?: (?:from|in|for) .+)?$/i.test(command)) return { clarify: 'Which stem role? Try “Show me all the vocal stems.”' };
   if ((m = /^(?:find|show(?: me)?|locate|list) (?:(?:all(?: the)?|the|an?) )?(.+?) (stems?)(?: (?:from|in|for) (.+))?$/i.exec(command))) {
     return { tool: m[2].toLowerCase() === 'stems' ? 'list_stems' : 'find_stem', project: project(m[3]), fields: { role: m[1] } };
   }
-  if (/^(?:find|show(?: me)?|list) (?:the )?stems?$/i.test(command)) return { clarify: 'Which stem role? Try “Show me all the vocal stems.”' };
   if (/^(?:(?:show me )?what changed between|compare|diff) (?:these|those) two (?:versions|revisions)$/i.test(command)) {
     return { tool: 'diff_versions', context: 'versionPair' };
   }
