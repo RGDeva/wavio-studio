@@ -72,3 +72,16 @@ export function resolveAgentProject<T extends { id: string; project_name: string
   }
   return matches.length === 1 ? matches[0] : undefined;
 }
+
+export function resolveAgentProjectId(
+  intent: AgentIntent,
+  projects: { id: string; project_name: string }[],
+  selected: string,
+  noteProjectId: string | undefined,
+  recentProjectId: string,
+): string | undefined {
+  const candidate = intent.project ? resolveAgentProject(intent.project, projects)?.id
+    : intent.context === 'note' ? noteProjectId
+      : selected || recentProjectId || (projects.length === 1 ? projects[0].id : '');
+  return projects.some(project => project.id === candidate) ? candidate : undefined;
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchAgentIntent, resolveAgentProject } from './agentIntent';
+import { matchAgentIntent, resolveAgentProject, resolveAgentProjectId } from './agentIntent';
 
 describe('Studio agent intent', () => {
   it.each([
@@ -43,5 +43,13 @@ describe('Studio agent intent', () => {
     expect(matchAgentIntent(`Where did Maya want the vocal ${direction}?`)).toMatchObject({
       fields: { query: `Jump to Maya's note about vocal ${direction}` },
     });
+  });
+  it.each(['Go to that feedback.', 'Play this section.'])('revalidates the note project for %s', utterance => {
+    const intent = matchAgentIntent(utterance);
+    if (!intent || 'clarify' in intent) throw new Error('Expected a note reference');
+    const selected = { id: 'selected', project_name: 'Selected project' };
+    const note = { id: 'note', project_name: 'Note project' };
+    expect(resolveAgentProjectId(intent, [selected, note], selected.id, note.id, note.id)).toBe(note.id);
+    expect(resolveAgentProjectId(intent, [selected], selected.id, note.id, note.id)).toBeUndefined();
   });
 });
