@@ -80,6 +80,7 @@ const ERROR_LABELS: Record<string, string> = {
 
 export default function RestoreWindow({ token, onClose }: { token: string; onClose: () => void }) {
   const lastMode = useRef(false);
+  const portableTarget = useRef<'fl-studio' | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>('resolving');
   const [link, setLink] = useState<ResolvedLink | null>(null);
   const [existing, setExisting] = useState<Record<string, unknown> | null>(null);
@@ -130,13 +131,14 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
     });
   }, []);
 
-  async function handlePickDestination(portable = false) {
+  async function handlePickDestination(portable = false, target?: 'fl-studio') {
     const projectName = link?.project?.name ?? 'Wavi Project';
     const dest = await api.restore.pickDestination(projectName);
     if (!dest) return;
     setDestination(dest);
     setPhase('downloading');
     lastMode.current = portable;
+    portableTarget.current = target;
     startRestore(dest);
   }
 
@@ -145,6 +147,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
     const res = await api.restore.start({
       token,
       portable: lastMode.current,
+      portableTarget: portableTarget.current,
       destinationFolder: dest,
     });
 
@@ -302,6 +305,13 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                   <Package className="w-3.5 h-3.5" />
                   Prepare Portable Handoff
                 </button>
+                <button
+                  onClick={() => handlePickDestination(true, 'fl-studio')}
+                  className="flex items-center justify-center gap-1.5 py-2.5 bg-layer-2 hover:bg-layer-3 text-fg-quaternary text-xs font-medium rounded-lg transition-colors"
+                >
+                  <Package className="w-3.5 h-3.5" />
+                  Prepare WAV Stems for FL Studio
+                </button>
               </div>
             </div>
           )}
@@ -354,6 +364,13 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 <Package className="w-4 h-4" />
                 Prepare Portable Handoff
               </button>
+              <button
+                onClick={() => handlePickDestination(true, 'fl-studio')}
+                className="w-full flex items-center justify-center gap-2 py-2.5 bg-layer-3 hover:bg-layer-4 text-fg-secondary text-sm font-medium rounded-xl transition-colors"
+              >
+                <Package className="w-4 h-4" />
+                Prepare WAV Stems for FL Studio
+              </button>
             </div>
           )}
 
@@ -391,6 +408,9 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 <div>
                   <p className="text-sm font-semibold text-white">{lastMode.current ? 'Portable Handoff Ready' : 'Project Restored'}</p>
                   <p className="text-xs text-fg-quaternary mt-0.5 font-mono break-all">{result.projectDir}</p>
+                  {portableTarget.current === 'fl-studio' && (
+                    <p className="text-xs text-fg-secondary mt-2">Read wavi/PORTABLE.md, then manually import the WAV stems into the FL Studio Playlist. A mixdown is not a stem. No FL Studio project was created.</p>
+                  )}
                 </div>
               </div>
               <div className="flex gap-2">

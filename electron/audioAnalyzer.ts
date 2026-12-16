@@ -37,7 +37,7 @@ function parseWavHeader(buf: Buffer): AudioInfo | null {
         dataLength = size;
         break;
       }
-      offset += 8 + size;
+      offset += 8 + size + (size % 2);
     }
     if (!sampleRate || !dataOffset) return null;
     return { sampleRate, channels, bitsPerSample, dataOffset, dataLength };
@@ -186,6 +186,10 @@ function extractMono(buf: Buffer, info: AudioInfo, maxSamples = 44100 * 30): Flo
 export interface AudioAnalysis {
   duration: number;       // seconds
   key: string | null;     // e.g. "A minor"
+}
+
+export function sampleRateFromAudioHeader(bytes: Buffer): number | null {
+  return parseHeader(bytes)?.sampleRate ?? null;
 }
 
 export async function analyzeAudio(filePath: string): Promise<AudioAnalysis | null> {
