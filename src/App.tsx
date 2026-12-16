@@ -21,7 +21,7 @@ import { CopilotPage } from './pages/CopilotPage';
 import { AbletonPage } from './pages/AbletonPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { api } from './lib/api';
-import { createReviewAccountChangeTracker, createReviewNotificationTracker } from './lib/reviewNotifications';
+import { appendReviewNotices, createReviewAccountChangeTracker, createReviewNotificationTracker, type ReviewNotice } from './lib/reviewNotifications';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BounceConfirmModal } from './components/BounceConfirmModal';
 import RestoreWindow from './components/RestoreWindow';
@@ -35,7 +35,7 @@ export default function App() {
   const [pendingAssociations, setPendingAssociations] = useState(0);
   const [restoreToken, setRestoreToken] = useState<string | null>(null);
   const [online, setOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
-  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const [reviewNotice, setReviewNotice] = useState<ReviewNotice | null>(null);
   const authChecked = useRef(false);
 
   useEffect(() => {
@@ -157,7 +157,7 @@ export default function App() {
           }
         }
         if (notices.length) {
-          setReviewNotice(notices.length === 1 ? notices[0] : `${notices.length} new review notes.`);
+          setReviewNotice(pending => appendReviewNotices(pending, notices));
         }
       } catch { /* Retry on the next refresh. */ }
       finally { busy = false; }
@@ -201,7 +201,7 @@ export default function App() {
       <TitleBar />
       {reviewNotice && (
         <div role="status" className="flex items-center justify-between gap-2 border-b border-border-subtle bg-layer-2 px-4 py-2 text-sm text-fg-secondary">
-          <span>{reviewNotice}</span>
+          <span>{reviewNotice.count === 1 ? reviewNotice.first : `${reviewNotice.count} new review notes.`}</span>
           <button type="button" className="text-primary underline" onClick={() => setReviewNotice(null)}>Dismiss</button>
         </div>
       )}

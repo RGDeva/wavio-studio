@@ -1,9 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDesktopReviewNotesSource, createReviewNotesService, formatNavigateToComment, typedCommentAction } from './reviewNotes';
 import { createStudioActionExecutor, typedStudioAction } from './studioActions';
-import { createReviewAccountChangeTracker, createReviewNotificationTracker } from '../src/lib/reviewNotifications';
+import { appendReviewNotices, createReviewAccountChangeTracker, createReviewNotificationTracker } from '../src/lib/reviewNotifications';
 
 describe('review notifications', () => {
+  it('counts undismissed notes from earlier polls in the current notice', () => {
+    const pending = appendReviewNotices(null, ['First']);
+    expect(pending).toEqual({ count: 1, first: 'First' });
+    expect(appendReviewNotices(pending, ['Second', 'Third'])).toEqual({ count: 3, first: 'First' });
+  });
+
   it('preserves the baseline when the active account is first identified or repeated', () => {
     const changed = createReviewAccountChangeTracker();
     expect(changed('owner')).toBe(false);

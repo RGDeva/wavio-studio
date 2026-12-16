@@ -7,6 +7,12 @@ export function createReviewAccountChangeTracker() {
   };
 }
 
+export type ReviewNotice = { count: number; first: string };
+
+export function appendReviewNotices(pending: ReviewNotice | null, notices: string[]): ReviewNotice {
+  return { count: (pending?.count ?? 0) + notices.length, first: pending?.first ?? notices[0] };
+}
+
 export function createReviewNotificationTracker() {
   const seen = new Map<string, Set<string>>();
   return (projectId: string, commentIds: string[]) => {
