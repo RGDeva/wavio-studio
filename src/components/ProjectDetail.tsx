@@ -13,6 +13,7 @@ import { SyncStatusBadge } from './SyncStatusBadge';
 import {
   DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, ROLE_ORDER,
   buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
+  rosterProjectId,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
 import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION } from '../lib/projectLinks';
@@ -80,7 +81,10 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   // Multiplayer v1. Ownership is server-authoritative: it comes from the
   // roster's own `owner` row, never from a local guess. Until the roster
   // loads we assume NOT owner, so owner-only controls never flash on.
-  const [isProjectOwner, setIsProjectOwner] = useState(false);
+  const rosterId = rosterProjectId(project);
+  const [ownedRoster, setOwnedRoster] = useState<string | null>(null);
+  const isProjectOwner = !!rosterId && ownedRoster === rosterId;
+  const setIsProjectOwner = useCallback((owner: boolean) => setOwnedRoster(owner ? rosterId : null), [rosterId]);
   // Session-scoped only — see the note in the Contributions section (P3-4-CL).
   const [contributions, setContributions] = useState<SafeContribution[]>([]);
   const [links, setLinks] = useState<LinkListItem[]>([]);
@@ -630,7 +634,9 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
           ) : tab === 'collaborators' ? (
             // Server-authoritative roster + invite flow. Ownership comes from
             // the server's own membership rows, not a local guess.
-            <CollaboratorsPanel projectId={project.id} isOwner={isProjectOwner} onOwnershipResolved={setIsProjectOwner} />
+            rosterId ? (
+              <CollaboratorsPanel key={rosterId} projectId={rosterId} isOwner={isProjectOwner} onOwnershipResolved={setIsProjectOwner} />
+            ) : <p className="p-5 text-sm text-muted-fg">Sync this project to view collaborators.</p>
           ) : tab === 'dependencies' ? (
             <div className="p-5 space-y-4">
               <div>
