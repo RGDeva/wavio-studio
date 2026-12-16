@@ -46,6 +46,7 @@ const classifier_1 = require("./classifier");
 const crypto_1 = __importDefault(require("crypto"));
 const watcher_1 = require("./watcher");
 const syncAgent_1 = require("./syncAgent");
+const remoteReceiver_1 = require("./remoteReceiver");
 const electron_store_1 = __importDefault(require("electron-store"));
 const Sentry = __importStar(require("@sentry/electron/main"));
 Sentry.init({ dsn: process.env.SENTRY_DSN });
@@ -565,6 +566,26 @@ electron_1.ipcMain.handle('sync:getStatus', () => syncAgent?.getStatus() ?? 'idl
 electron_1.ipcMain.handle('sync:now', () => { syncAgent?.retryFailed(); syncAgent?.tick?.(); });
 // Activity
 electron_1.ipcMain.handle('activity:getAll', () => (0, db_1.getActivityLog)(100));
+// Studio Remote & Mobile Reference Takes (authenticated outbound HTTPS only; no raw DAW ports exposed)
+const remoteReceiver = new remoteReceiver_1.StudioRemoteReceiver({
+    getToken: () => {
+        const encrypted = store.get('authTokenEncrypted');
+        if (encrypted && electron_1.safeStorage.isEncryptionAvailable()) {
+            try {
+                return electron_1.safeStorage.decryptString(Buffer.from(encrypted, 'base64'));
+            }
+            catch { /* fallback */ }
+        }
+        return store.get('authToken') ?? null;
+    },
+    getServerUrl: () => store.get('serverUrl') || 'https://wavi.stream',
+});
+electron_1.ipcMain.handle('remote:createPairing', (_e, ttlHours) => remoteReceiver.createPairing(ttlHours));
+electron_1.ipcMain.handle('remote:listSessions', () => remoteReceiver.listSessions());
+electron_1.ipcMain.handle('remote:revokeSession', (_e, sessionId) => remoteReceiver.revokeSession(sessionId));
+electron_1.ipcMain.handle('remote:pollNow', () => remoteReceiver.pollAndExecute());
+electron_1.ipcMain.handle('remote:listReferenceTakes', (_e, reviewStatus) => remoteReceiver.listReferenceTakes(reviewStatus));
+electron_1.ipcMain.handle('remote:reviewReferenceTake', (_e, takeId, decision, notes) => remoteReceiver.reviewReferenceTake(takeId, decision, notes));
 // Shell — open external URL (restricted to wavi.stream)
 electron_1.ipcMain.handle('shell:openExternal', (_e, url) => {
     try {

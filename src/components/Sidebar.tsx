@@ -1,4 +1,4 @@
-import { LayoutDashboard, Music, FolderOpen, Activity, Settings } from 'lucide-react';
+import { LayoutDashboard, Music, FolderOpen, Activity, Radio, Settings } from 'lucide-react';
 import { cn } from '../lib/utils';
 import type { Page } from '../types';
 
@@ -12,6 +12,7 @@ const NAV_ITEMS: { id: Page; label: string; icon: React.FC<{ className?: string 
   { id: 'library', label: 'Library', icon: Music },
   { id: 'folders', label: 'Folders', icon: FolderOpen },
   { id: 'activity', label: 'Activity', icon: Activity },
+  { id: 'remote', label: 'Remote', icon: Radio },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 

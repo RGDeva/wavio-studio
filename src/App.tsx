@@ -5,6 +5,7 @@ import { Dashboard } from './pages/Dashboard';
 import { LibraryPage } from './pages/LibraryPage';
 import { FoldersPage } from './pages/FoldersPage';
 import { ActivityPage } from './pages/ActivityPage';
+import { RemotePage } from './pages/RemotePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { LoginPage } from './pages/LoginPage';
 import { api } from './lib/api';
@@ -83,6 +84,7 @@ export default function App() {
           {page === 'library' && <LibraryPage />}
           {page === 'folders' && <FoldersPage />}
           {page === 'activity' && <ActivityPage />}
+          {page === 'remote' && <RemotePage />}
           {page === 'settings' && <SettingsPage onLogout={() => setAuthed(false)} />}
         </main>
       </div>

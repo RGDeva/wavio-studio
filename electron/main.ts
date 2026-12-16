@@ -8,6 +8,7 @@ import { classifyFile } from './classifier';
 import crypto from 'crypto';
 import { WatcherManager } from './watcher';
 import { SyncAgent } from './syncAgent';
+import { StudioRemoteReceiver } from './remoteReceiver';
 import Store from 'electron-store';
 import * as Sentry from '@sentry/electron/main';
 
@@ -525,6 +526,33 @@ ipcMain.handle('sync:now', () => { syncAgent?.retryFailed(); syncAgent?.tick?.()
 
 // Activity
 ipcMain.handle('activity:getAll', () => getActivityLog(100));
+
+// Studio Remote & Mobile Reference Takes (authenticated outbound HTTPS only; no raw DAW ports exposed)
+const remoteReceiver = new StudioRemoteReceiver({
+  getToken: () => {
+    const encrypted = store.get('authTokenEncrypted') as string | undefined;
+    if (encrypted && safeStorage.isEncryptionAvailable()) {
+      try {
+        return safeStorage.decryptString(Buffer.from(encrypted, 'base64'));
+      } catch { /* fallback */ }
+    }
+    return (store.get('authToken') as string | undefined) ?? null;
+  },
+  getServerUrl: () => (store.get('serverUrl') as string | undefined) || 'https://wavi.stream',
+});
+
+ipcMain.handle('remote:createPairing', (_e, ttlHours?: number) => remoteReceiver.createPairing(ttlHours));
+ipcMain.handle('remote:listSessions', () => remoteReceiver.listSessions());
+ipcMain.handle('remote:revokeSession', (_e, sessionId: string) => remoteReceiver.revokeSession(sessionId));
+ipcMain.handle('remote:pollNow', () => remoteReceiver.pollAndExecute());
+ipcMain.handle('remote:listReferenceTakes', (_e, reviewStatus?: 'pending' | 'approved' | 'rejected') =>
+  remoteReceiver.listReferenceTakes(reviewStatus),
+);
+ipcMain.handle(
+  'remote:reviewReferenceTake',
+  (_e, takeId: string, decision: 'approved' | 'rejected', notes?: string) =>
+    remoteReceiver.reviewReferenceTake(takeId, decision, notes),
+);
 
 // Shell — open external URL (restricted to wavi.stream)
 ipcMain.handle('shell:openExternal', (_e, url: string) => {

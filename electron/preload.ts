@@ -49,6 +49,17 @@ contextBridge.exposeInMainWorld('waviAPI', {
     getAll: () => ipcRenderer.invoke('activity:getAll'),
   },
 
+  // Studio Remote & Reference Takes
+  remote: {
+    createPairing: (ttlHours?: number) => ipcRenderer.invoke('remote:createPairing', ttlHours),
+    listSessions: () => ipcRenderer.invoke('remote:listSessions'),
+    revokeSession: (sessionId: string) => ipcRenderer.invoke('remote:revokeSession', sessionId),
+    pollNow: () => ipcRenderer.invoke('remote:pollNow'),
+    listReferenceTakes: (reviewStatus?: string) => ipcRenderer.invoke('remote:listReferenceTakes', reviewStatus),
+    reviewReferenceTake: (takeId: string, decision: string, notes?: string) =>
+      ipcRenderer.invoke('remote:reviewReferenceTake', takeId, decision, notes),
+  },
+
   // Shell
   shell: {
     openPath: (p: string) => ipcRenderer.invoke('shell:openPath', p),

@@ -94,4 +94,4 @@ export interface FileStats {
   byRole: { role: string; count: number }[];
 }
 
-export type Page = 'dashboard' | 'library' | 'folders' | 'activity' | 'settings';
+export type Page = 'dashboard' | 'library' | 'folders' | 'activity' | 'remote' | 'settings';

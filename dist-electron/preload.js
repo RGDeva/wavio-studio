@@ -43,6 +43,15 @@ electron_1.contextBridge.exposeInMainWorld('waviAPI', {
     activity: {
         getAll: () => electron_1.ipcRenderer.invoke('activity:getAll'),
     },
+    // Studio Remote & Reference Takes
+    remote: {
+        createPairing: (ttlHours) => electron_1.ipcRenderer.invoke('remote:createPairing', ttlHours),
+        listSessions: () => electron_1.ipcRenderer.invoke('remote:listSessions'),
+        revokeSession: (sessionId) => electron_1.ipcRenderer.invoke('remote:revokeSession', sessionId),
+        pollNow: () => electron_1.ipcRenderer.invoke('remote:pollNow'),
+        listReferenceTakes: (reviewStatus) => electron_1.ipcRenderer.invoke('remote:listReferenceTakes', reviewStatus),
+        reviewReferenceTake: (takeId, decision, notes) => electron_1.ipcRenderer.invoke('remote:reviewReferenceTake', takeId, decision, notes),
+    },
     // Shell
     shell: {
         openPath: (p) => electron_1.ipcRenderer.invoke('shell:openPath', p),
