@@ -17,9 +17,9 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 // ── Window management ─────────────────────────────────────────────────────────
 
-export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction) {
+export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction, focusAgent: () => void) {
   _store = store;
-  registerHotkey();
+  registerHotkey(focusAgent);
   registerIpcHandlers(answerMixQuestion, executeStudioAction);
 }
 
@@ -101,9 +101,9 @@ export function toggleOverlay() {
   }
 }
 
-function registerHotkey() {
+function registerHotkey(focusAgent: () => void) {
   const shortcut = process.platform === 'darwin' ? 'Command+Shift+W' : 'Control+Shift+W';
-  const ok = globalShortcut.register(shortcut, toggleOverlay);
+  const ok = globalShortcut.register(shortcut, focusAgent);
   if (!ok) {
     console.warn('[copilot] Failed to register global shortcut:', shortcut);
   }

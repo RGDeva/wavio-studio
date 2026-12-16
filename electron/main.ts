@@ -26,9 +26,10 @@ import { createDesktopReviewNotesSource, createReviewNotesService } from './revi
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
 import { createAgentCommandExecutor, isIndexedAudioStem, type LinkOptions } from './agentCommands';
+import { transcribeAgentVoice } from './agentLocalVoice';
 import { resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
-import { getProjectShareExclusions, setProjectShareExclusion } from './db';
+import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion } from './db';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
@@ -82,6 +83,7 @@ import { planLegacyMemoryMigration } from './brain/legacyMemoryMigration';
 // Server-authoritative account DID (Privy) for the active session; scopes the
 // Project Link cache. Set on any authenticated PL response, cleared on logout.
 let currentAccountId: string | null = null;
+let agentSelectedProjectId: string | null = null;
 
 // P3-3b: session-scoped assistant link references. The model receives `plink_…`
 // handles instead of canonical trackingIds/DIDs; cleared on logout/switch.
@@ -465,6 +467,7 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    agentSelectedProjectId = null;
   });
 }
 
@@ -908,12 +911,17 @@ app.whenReady().then(async () => {
   initCopilot(store, async (question, projectId) => {
     if (!isSharedMixQuestion(question) && !isLatestBounceQuestion(question)) return null;
     return (await answerBrainQuestion({ question, projectId })).text;
-  }, executeStudioAction);
+  }, executeStudioAction, () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    mainWindow.show();
+    mainWindow.focus();
+    mainWindow.webContents.send('agent:focus');
+  });
   registerAbletonHandlers();
   startBridgeServer(executeStudioAction, () => getDecryptedToken()
     ? (getProjects() as Array<{ id: string; project_name: string }>)
       .map(project => ({ id: project.id, name: project.project_name }))
-    : [], abletonNoteSeek.isConnected);
+    : [], abletonNoteSeek.isConnected, () => agentSelectedProjectId);
 
   // Steps 6-7: Create window after DB + services are ready — eliminates IPC race
   // where renderer fires projects:getAll before initDatabase() completed.
@@ -1475,6 +1483,7 @@ function clearDesktopSession() {
   // and is discarded, never persisted), and tell the renderer to reset its
   // account-context resolver + epoch. Only the null handle crosses the IPC.
   currentAccountId = null;
+  agentSelectedProjectId = null;
   plCoordinator.bumpGeneration();
   savedSkills.invalidate();
   assistantLinkRefs.clear(); // every assistant link ref dies with the session
@@ -1966,7 +1975,7 @@ async function executePrivateLink(projectId: string, options: LinkOptions, finge
   return { status: 'unavailable' as const, reason: 'Studio could not verify the new link’s scope, permissions, or revocation. Check Links before retrying.' };
 }
 
-async function readLinkAnalytics(projectId: string, trackingId?: string) {
+async function readLinkAnalytics(projectId: string, trackingId?: string, projectDownloads = false) {
   const token = getDecryptedToken();
   if (!token) return { status: 'denied' as const, reason: 'Sign in first.' };
   const cloudId = (getProjectById(projectId) as { cloud_id?: string } | undefined)?.cloud_id;
@@ -1976,21 +1985,36 @@ async function readLinkAnalytics(projectId: string, trackingId?: string) {
   if (!listing.pageComplete) return { status: 'unavailable' as const, reason: 'Studio could not finish listing Project Links.' };
   const links = listing.records.filter(link => link.ownerAccountId === listing.accountId && link.projectId === cloudId &&
     (trackingId ? link.trackingId === trackingId : link.status === 'active'));
-  if (links.length > 1) return { status: 'ambiguous' as const, reason: 'More than one active Project Link exists. Specify the link tracking ID.' };
+  if (!projectDownloads && links.length > 1) return { status: 'ambiguous' as const, reason: 'More than one active Project Link exists. Specify the link tracking ID.' };
   if (!links.length) return { status: 'not_found' as const, reason: 'No matching Project Link was found.' };
   const [link] = links;
   try {
     const data = await getProjectLinkJson(token, `${API_BASE}/vault?action=link_insights`);
     const stats: unknown[] | undefined = Array.isArray(data.links) ? data.links : undefined;
-    const rows = stats?.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object' &&
-      (row as Record<string, unknown>).key === `project-link:${link.trackingId}` &&
+    const rowsFor = (trackingId: string) => stats?.filter((row): row is Record<string, unknown> => !!row && typeof row === 'object' &&
+      (row as Record<string, unknown>).key === `project-link:${trackingId}` &&
       (row as Record<string, unknown>).projectId === cloudId && (row as Record<string, unknown>).linkType === 'project' &&
-      (row as Record<string, unknown>).projectLinkTrackingId === link.trackingId);
+      (row as Record<string, unknown>).projectLinkTrackingId === trackingId);
+    if (projectDownloads && data.partial === false) {
+      const ids = [...new Set(links.map(row => row.trackingId))];
+      let downloads = 0;
+      for (const id of ids) {
+        const rows = rowsFor(id);
+        const count = rows?.length === 1 ? rows[0].downloads : undefined;
+        if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+          return { status: 'unavailable' as const, reason: 'Studio could not verify download counts for every matching Project Link. Check Link Insights.' };
+        }
+        downloads += count;
+      }
+      if (!Number.isSafeInteger(downloads)) return { status: 'unavailable' as const, reason: 'The combined download count could not be verified. Check Link Insights.' };
+      return { summary: 'Verified Project Link download counts.', downloads, linkCount: ids.length, evidence: ids };
+    }
+    const rows = rowsFor(link.trackingId);
     const counts = rows?.length === 1 ? rows[0] : null;
     if (data.partial === false && counts && [counts.views, counts.plays, counts.downloads].every(
         count => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)) {
       return { summary: `Link Insights reports ${counts.views} recorded views, ${counts.plays} play starts, and ${counts.downloads} downloads for this link. Listener identities are unavailable.`,
-        evidence: [link.trackingId, link.projectVersionId] };
+        evidence: [link.trackingId, link.projectVersionId], downloads: counts.downloads as number };
     }
   } catch { /* Do not infer zero events when Insights is unreachable. */ }
   return { status: 'unavailable' as const, reason: 'Link Insights did not return complete verified counts for this Project Link.' };
@@ -2101,6 +2125,25 @@ const executeStudioAction = createStudioActionExecutor({
       return row ? { name: row.project_name, source: row.file_path } : null;
     },
     versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
+    versionPair: (id, first, second) => getConfirmedProjectVersionPair(id, first, second) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
+    recentProjects: since => getRecentProjectRowsDb(since) as { id: string; project_name: string }[],
+    openAbleton: async (source, current) => {
+      if (process.platform !== 'darwin') return { status: 'unsupported', reason: 'Studio can verify Ableton sets on macOS only. Open the set manually, or retry on macOS with the Wavi control surface enabled.' };
+      const target = validateSafePath(canonicalPathOrNull(source), { requireFile: true });
+      if (!target.ok || path.extname(target.resolved).toLowerCase() !== '.als') {
+        return { status: 'failed', reason: 'No authorized local Ableton set is available. Restore or index the project’s .als file first.' };
+      }
+      const observed = () => ({ summary: `Ableton Live confirmed the active set: ${path.basename(target.resolved)}.`, evidence: [path.basename(target.resolved)] });
+      if (await abletonNoteSeek.matchesSet(target.resolved, current)) return observed();
+      if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+      if (await shell.openPath(target.resolved)) return { status: 'failed', reason: 'The set could not be opened. Open the .als in Live and enable the Wavi control surface.' };
+      const deadline = Date.now() + 8_000;
+      while (current() && Date.now() < deadline) {
+        if (await abletonNoteSeek.matchesSet(target.resolved, current)) return observed();
+        await new Promise(resolve => setTimeout(resolve, 350));
+      }
+      return { status: 'failed', reason: 'Studio could not verify the active set. Open it in Live, enable the Wavi control surface, and retry.' };
+    },
     files: id => getFilesByProject(id) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['files']>,
     links: { preview: planPrivateLink, create: executePrivateLink, analytics: readLinkAnalytics },
     package: async id => {
@@ -2118,6 +2161,27 @@ const executeStudioAction = createStudioActionExecutor({
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
 ipcMain.handle('actions:execute', (_e, input: unknown) => executeStudioAction(input));
+ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
+  const contents = mainWindow?.webContents;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
+  if (projectId === null || (typeof projectId === 'string' && projectId.length <= 128 && getProjectById(projectId))) {
+    agentSelectedProjectId = projectId;
+  }
+});
+let voiceInFlight = false;
+ipcMain.handle('agent:transcribe', async (event, input: unknown) => {
+  const token = getDecryptedToken();
+  if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame || !token || voiceInFlight) {
+    return { reason: 'Local voice is unavailable. Type your command instead.' };
+  }
+  const generation = plCoordinator.generation();
+  voiceInFlight = true;
+  try {
+    const result = await transcribeAgentVoice(input);
+    return generation === plCoordinator.generation() && token === getDecryptedToken()
+      ? result : { reason: 'The Studio session changed.' };
+  } finally { voiceInFlight = false; }
+});
 
 /** Raw desktop POST returning the full response (status/json/threw) for the service. */
 async function postDesktopAction(token: string, action: string, body: Record<string, unknown>): Promise<DesktopResponse> {
@@ -2151,11 +2215,13 @@ function captureAccountId(did: string, token: string) {
   if (did && did !== currentAccountId) {
     const account = toRendererAccountHandle(did);
     if (!rememberVerifiedProfileOwner(profileSession, { token, owner: account })) return;
+    const initial = currentAccountId === null;
+    if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
     if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }
     currentAccountId = did;
-    mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did) });
+    mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }
 }
 

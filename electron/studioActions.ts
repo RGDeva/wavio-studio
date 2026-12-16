@@ -28,7 +28,7 @@ function matchesArguments(schema: ArgumentSchema, value: unknown): boolean {
 }
 
 interface ActionHandlers {
-  navigateToComment: (input: unknown) => Promise<NavigateToCommentResult>;
+  navigateToComment: (input: unknown, requireUniqueAuthor?: boolean) => Promise<NavigateToCommentResult>;
   playSection?: (projectId: string, position: string, versionId?: string) => Promise<PlayLatestMixResult>;
   playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
   runSavedSkill: (input: unknown) => SavedSkillResult;
@@ -87,14 +87,20 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   ] },
   play_section: { oneOf: [
     object({ projectId }), object({ projectId, commentId: text(128) }),
+    object({ projectId, author: text(128), commentId: text(128) }, ['projectId', 'author']),
     object({ projectId, position: text(32), versionId: text(128) }, ['projectId', 'position']),
   ] },
-  diff_versions: object({ projectId }),
+  diff_versions: { oneOf: [object({ projectId }), object({ projectId, firstVersionId: text(128), secondVersionId: text(128) })] },
   prepare_fl_studio_package: object({ projectId, approvalToken: text(128) }, ['projectId']),
   link_listener_analytics: object({ projectId, linkId: text(128) }, ['projectId']),
+  list_stems: object({ projectId, role: text(128) }),
+  open_in_ableton: object({ projectId }),
+  list_unresolved_comments: object({ projectId }),
+  list_recent_projects: object({}),
+  download_activity: object({ projectId, linkId: text(128) }, ['projectId']),
 };
 
-export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false) {
+export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false, selectedProjectId: string | null = null) {
   return {
     version: 1,
     tools: [
@@ -105,11 +111,15 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
       ...Object.entries(agentCommandSchemas).map(([tool, argumentSchema]) => {
         const permissions = tool === 'prepare_fl_studio_package' ? ['write_package']
           : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
-          : tool === 'link_listener_analytics' ? ['read_link_analytics'] : ['open_player'];
+          : tool === 'link_listener_analytics' || tool === 'download_activity' ? ['read_link_analytics']
+          : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
         return { tool, argumentSchema, available: true,
           permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
             ...(tool === 'play_section' && abletonConnected ? ['seek_daw'] : [])],
-          resultStatuses: ['denied', 'not_found', 'unavailable', tool === 'play_section' ? 'opened_player' : 'verified', 'ambiguous',
+          resultStatuses: ['denied', 'not_found', 'unavailable', 'ambiguous',
+            ...(tool === 'play_section' ? ['opened_player']
+              : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
+            ...(tool === 'open_in_ableton' ? ['failed', 'unsupported'] : []),
             ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
             ...(['prepare_fl_studio_package', 'create_private_link'].includes(tool) ? ['preview', 'expired'] : [])] };
       }),
@@ -119,7 +129,7 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
         ? { available: true, target: 'ableton' }
         : { available: false, reason: 'The Ableton Live Remote Script is not connected.' },
       player: 'wavi_project_link',
-      selectedProjectId: null,
+      selectedProjectId: projects.some(project => project.id === selectedProjectId) ? selectedProjectId : null,
       projects: projects.map(({ id, name }) => ({ id, name })),
     },
   };
@@ -164,6 +174,12 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
       const command = tool as AgentCommand;
       if (!matchesArguments(agentCommandSchemas[command], args)) return { status: 'denied', reason: 'Invalid action arguments.' };
       if (command === 'play_section') {
+        if (typeof args.author === 'string') {
+          return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: {
+            projectId: args.projectId, author: args.author,
+            ...(typeof args.commentId === 'string' ? { commentId: args.commentId } : {}),
+          } }, true);
+        }
         if (typeof args.commentId === 'string') {
           return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, commentId: args.commentId } });
         }

@@ -67,6 +67,13 @@ class NoteSeekTest(unittest.TestCase):
         })
         self.assertFalse(self.song.back_to_arranger)
 
+    def test_matches_only_the_active_set(self):
+        for path, expected in [(self.song.file_path, True), ("/projects/Other.als", False), ("Glass Harbor.als", False)]:
+            with self.subTest(path=path):
+                self.payload = json.dumps({"protocol": script.PROTOCOL, "command": "matches_set", "set_path": path})
+                reply = self.reply(self.token)
+                self.assertIs(json.loads(reply["payload"])["matches"], expected)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,281 @@
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUp, Mic, Square } from 'lucide-react';
+import { api } from '../lib/api';
+import { matchAgentIntent, playerHandoffReceipt, resolveAgentProjectId } from '../lib/agentIntent';
+import { startLocalAgentRecording } from '../lib/localAgentRecording';
+import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
+
+type Stage = 'Requested' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Failed' | 'Unsupported';
+type Receipt = { id: number; text: string; stages: Stage[]; message?: string; evidence?: string[]; approval?: ActionProposalV1 };
+type Project = { id: string; project_name: string };
+type Version = { id: string; label: string; confirmed: number; version_type: string };
+
+export function AgentComposer() {
+  const [input, setInput] = useState('');
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [project, setProject] = useState('');
+  const [active, setActive] = useState('');
+  const [versions, setVersions] = useState<Version[]>([]);
+  const [pair, setPair] = useState(['', '']);
+  const [choosingPair, setChoosingPair] = useState(false);
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [voice, setVoice] = useState<'idle' | 'starting' | 'recording' | 'transcribing'>('idle');
+  const [voiceMessage, setVoiceMessage] = useState('');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const recorder = useRef<null | (() => Uint8Array)>(null);
+  const epoch = useRef(0);
+  const sequence = useRef(0);
+  const running = useRef(false);
+  const lastNote = useRef<{ projectId: string; commentId: string; text: string; author: string } | null>(null);
+  const recentProject = useRef('');
+  const target = project || active;
+
+  useEffect(() => {
+    let mounted = true;
+    const refresh = () => {
+      const generation = epoch.current;
+      return api.projects.getAll().then(rows => {
+        if (mounted && generation === epoch.current) setProjects(rows ?? []);
+      }).catch(() => {});
+    };
+    const focus = () => inputRef.current?.focus();
+    const activeProject = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      setActive(id);
+      if (id) { setProject(''); recentProject.current = id; }
+    };
+    function clear(event?: unknown) {
+      if ((event as { initial?: boolean } | undefined)?.initial) return;
+      epoch.current++;
+      recorder.current?.();
+      recorder.current = null;
+      running.current = false;
+      lastNote.current = null;
+      recentProject.current = '';
+      setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
+      setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false);
+      void refresh();
+    }
+    void refresh();
+    api.on('agent:focus', focus);
+    api.on('auth:account', clear);
+    api.on('watcher:event', refresh);
+    window.addEventListener('wavi:active-project', activeProject);
+    return () => {
+      mounted = false;
+      epoch.current++;
+      recorder.current?.();
+      recorder.current = null;
+      api.off('agent:focus', focus);
+      api.off('auth:account', clear);
+      api.off('watcher:event', refresh);
+      window.removeEventListener('wavi:active-project', activeProject);
+    };
+  }, []);
+
+  useEffect(() => {
+    void api.agent.selectProject(target || null).catch(() => {});
+  }, [target]);
+
+  useEffect(() => {
+    let current = true;
+    setPair(['', '']);
+    setVersions([]);
+    if (choosingPair && target) void api.versions.getByProject(target).then(rows => {
+      if (current) setVersions(rows.filter(row => row.confirmed && row.version_type === 'project'));
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [choosingPair, target]);
+
+  function update(id: number, stage: Stage, message?: string, evidence?: string[], approval?: ActionProposalV1) {
+    setReceipts(rows => rows.map(row => row.id === id ? {
+      ...row, stages: [...row.stages, stage], message, evidence, approval,
+    } : row));
+  }
+
+  async function execute(id: number, action: ActionProposalV1) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    const generation = epoch.current;
+    update(id, 'Running');
+    try {
+      const result = await api.actions.execute(action);
+      if (generation !== epoch.current) return;
+      const { projectId } = action.arguments;
+      if (result.status === 'preview' && 'approval' in result) {
+        update(id, 'Awaiting approval', result.approval.summary, undefined, {
+          ...action, arguments: { projectId, approvalToken: result.approval.token },
+        });
+        return;
+      }
+      if ('note' in result && result.note && (result.status === 'opened_player' || result.status === 'seek_verified')) {
+        lastNote.current = result.note;
+      }
+      const handoff = playerHandoffReceipt(result, action.arguments.position);
+      if (result.status === 'verified' && 'receipt' in result) {
+        if (typeof projectId === 'string') recentProject.current = projectId;
+        update(id, 'Verified', result.receipt.summary, result.receipt.evidence);
+      } else if (result.status === 'seek_verified') {
+        if (typeof projectId === 'string') recentProject.current = projectId;
+        update(id, 'Verified', `Ableton Live confirmed playback at ${result.note?.timestampSeconds ?? 'the requested'} seconds.${result.warning ? ` ${result.warning}.` : ''}`, result.note ? [result.note.commentId] : undefined);
+      } else if (handoff) {
+        if (typeof projectId === 'string') recentProject.current = projectId;
+        update(id, handoff.stage, handoff.message, handoff.evidence);
+      } else {
+        const reason = 'reason' in result ? result.reason : undefined;
+        const evidence = 'evidence' in result ? result.evidence : undefined;
+        update(id, result.status === 'unsupported' ? 'Unsupported' : 'Failed',
+          reason ?? (action.tool === 'play_section' || action.tool === 'navigate_to_comment'
+            ? 'Could not open that section. Check the project’s published review notes or reconnect Live.'
+            : 'Studio could not verify a result. Check the project and try a more specific command.'), evidence);
+      }
+    } catch {
+      if (generation === epoch.current) update(id, 'Failed', 'Studio did not return a receipt. Check the application state before retrying.');
+    } finally {
+      if (generation === epoch.current) {
+        running.current = false;
+        setBusy(false);
+      }
+    }
+  }
+
+  function submit() {
+    const text = input.trim();
+    if (!text || running.current) return;
+    const id = ++sequence.current;
+    setReceipts(rows => [{ id, text, stages: ['Requested'] }, ...rows.slice(0, 9)]);
+    const intent = matchAgentIntent(text);
+    if (!intent || 'clarify' in intent) {
+      update(id, intent ? 'Failed' : 'Unsupported', intent?.clarify ?? 'This does not match a typed action. Try “Find the latest version” or choose a project and try again.');
+      return;
+    }
+    const note = lastNote.current;
+    const projectId = resolveAgentProjectId(intent, projects, target, note?.projectId, recentProject.current);
+    if (intent.tool !== 'list_recent_projects' && !projectId) {
+      update(id, 'Failed', intent.context === 'note' ? 'Open an accessible review note first, then retry.'
+        : intent.project ? 'That project name did not match a unique indexed project. Choose a project and make the request without a name.'
+          : 'Which project? Choose one below and retry.');
+      return;
+    }
+    const fields = { ...intent.fields };
+    if (intent.tool === 'play_section' && fields.author && note && note.projectId === projectId) {
+      const author = fields.author.toLowerCase();
+      const previousAuthor = note.author.trim().toLowerCase();
+      if (previousAuthor === author || previousAuthor.startsWith(`${author} `)) {
+        fields.commentId = note.commentId;
+      }
+    }
+    if (intent.context === 'note') {
+      if (!note || note.projectId !== projectId || (intent.topic && !note.text.toLowerCase().includes(intent.topic.toLowerCase()))) {
+        update(id, 'Failed', 'Which section? Open a review note in this project first, or name its author.');
+        return;
+      }
+      fields.commentId = note.commentId;
+    }
+    if (intent.context === 'versionPair') {
+      if (projectId !== target || !pair[0] || !pair[1] || pair[0] === pair[1]) {
+        if (!target && projectId) setProject(projectId);
+        setChoosingPair(true);
+        update(id, 'Failed', 'Choose two different indexed project versions below, then submit again.');
+        return;
+      }
+      [fields.firstVersionId, fields.secondVersionId] = pair;
+    }
+    setInput('');
+    void execute(id, { version: 1, tool: intent.tool, arguments: intent.tool === 'list_recent_projects' ? {} : { ...fields, projectId } });
+  }
+
+  async function stopVoice() {
+    const stop = recorder.current;
+    if (!stop) return;
+    recorder.current = null;
+    const generation = epoch.current;
+    setVoice('transcribing');
+    setVoiceMessage('');
+    try {
+      const result = await api.agent.transcribe(stop());
+      if (generation !== epoch.current) return;
+      if ('transcript' in result) {
+        setInput(result.transcript);
+        inputRef.current?.focus();
+        setVoiceMessage('Transcribed on this device. Review the text before sending.');
+      } else setVoiceMessage(result.reason);
+    } catch {
+      if (generation === epoch.current) setVoiceMessage('Local transcription failed. Type your command instead.');
+    } finally {
+      if (generation === epoch.current) setVoice('idle');
+    }
+  }
+
+  async function startVoice() {
+    if (voice === 'recording') { await stopVoice(); return; }
+    if (voice !== 'idle') return;
+    const generation = epoch.current;
+    setVoice('starting');
+    setVoiceMessage('');
+    try {
+      const stop = await startLocalAgentRecording(() => void stopVoice());
+      if (generation !== epoch.current) { stop(); return; }
+      recorder.current = stop;
+      setVoice('recording');
+    } catch {
+      if (generation === epoch.current) {
+        setVoice('idle');
+        setVoiceMessage('Microphone unavailable. Check Studio’s microphone permission or type your command.');
+      }
+    }
+  }
+
+  const latest = receipts[0];
+  const control = 'rounded-md border border-border bg-surface px-2 py-1.5 text-xs text-foreground';
+  return (
+    <section aria-label="Wavi Agent" className="shrink-0 border-t border-border bg-background px-4 py-3">
+      <div className="mx-auto max-w-4xl">
+        {latest && (
+          <div aria-live="polite" className="mb-2 text-xs text-muted-foreground">
+            <strong className="text-foreground">{latest.stages.at(-1)}</strong>{latest.message && ` · ${latest.message}`}
+          </div>
+        )}
+        <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (!latest?.approval) submit(); }}>
+          <label className="text-xs font-semibold text-foreground" htmlFor="wavi-agent-input">Wavi Agent</label>
+          <input id="wavi-agent-input" ref={inputRef} value={input} maxLength={500} onChange={event => setInput(event.target.value)}
+            className="min-w-40 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline focus-visible:outline-accent"
+            placeholder="Find the latest version…" />
+          <select aria-label="Command project" className={control} value={target} onChange={event => { setProject(event.target.value); setActive(''); }}>
+            <option value="">Choose project</option>
+            {projects.map(row => <option key={row.id} value={row.id}>{row.project_name}</option>)}
+          </select>
+          <button type="button" aria-label={voice === 'recording' ? 'Stop recording' : 'Record a local voice command'}
+            disabled={voice === 'starting' || voice === 'transcribing'} onClick={() => void startVoice()} className={control}>
+            {voice === 'recording' ? <Square size={16} /> : <Mic size={16} />}
+          </button>
+          <button type="submit" aria-label="Run command" disabled={busy || !!latest?.approval || !input.trim()} className={control}><ArrowUp size={16} /></button>
+        </form>
+        {(voice !== 'idle' || voiceMessage) && <p role="status" className="mt-1 text-xs text-muted-foreground">
+          {voice === 'recording' ? 'Recording on this device…' : voice === 'transcribing' ? 'Transcribing on this device…' : voice === 'starting' ? 'Waiting for microphone…' : voiceMessage}
+        </p>}
+        {choosingPair && <div className="mt-2 flex gap-2">{pair.map((value, index) => (
+          <select className={control} key={index} aria-label={`Version ${index + 1}`} value={value} onChange={event => setPair(current => current.map((id, i) => i === index ? event.target.value : id))}>
+            <option value="">Choose version</option>
+            {versions.map(row => <option key={row.id} value={row.id}>{row.label}</option>)}
+          </select>
+        ))}</div>}
+        {latest?.approval && <div className="mt-2 flex gap-2">
+          <button className={control} disabled={busy} onClick={() => void execute(latest.id, latest.approval!)}>Approve</button>
+          <button className={control} onClick={() => update(latest.id, 'Failed', 'Cancelled. Nothing was approved.')}>Cancel</button>
+        </div>}
+        {receipts.length > 0 && <details className="mt-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer">Execution receipts</summary>
+          <ol className="mt-2 max-h-40 space-y-2 overflow-y-auto">
+            {receipts.map(row => <li key={row.id}><strong className="text-foreground">{row.text}</strong><br />
+              {row.stages.join(' → ')}{row.message && ` · ${row.message}`}
+              {!!row.evidence?.length && <p>Evidence: {row.evidence.join(', ')}</p>}
+            </li>)}
+          </ol>
+        </details>}
+      </div>
+    </section>
+  );
+}

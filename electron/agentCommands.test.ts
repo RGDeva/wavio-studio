@@ -21,6 +21,23 @@ function setup(links?: Parameters<typeof createAgentCommandExecutor>[0]['links']
 }
 
 describe('Studio agent commands', () => {
+  it('returns observed lists and a selected version pair, but does not invent resolution or identities', async () => {
+    const execute = createAgentCommandExecutor({
+      session: () => 'session', project: () => ({ name: 'Glass Harbor', source: 'Glass Harbor.als' }),
+      versions: () => [latest, old], versionPair: (_id, first, second) => first === latest.id && second === 'another' ? [latest, { ...old, id: second }] : [],
+      files: () => [indexedFile('lead', '/P/Stems/Vocal Lead.wav'), indexedFile('double', '/P/Stems/Vocals Double.wav')],
+      recentProjects: () => [{ id: projectId, project_name: 'Glass Harbor' }], package: async () => null,
+      links: { preview: async () => ({ status: 'unavailable', reason: 'Not connected' }), create: async () => ({ status: 'unavailable', reason: 'Not connected' }),
+        analytics: async () => ({ summary: '3 downloads', evidence: ['link'], downloads: 3 }) },
+    });
+    expect(await execute('list_stems', { projectId, role: 'vocal' })).toMatchObject({ status: 'verified', receipt: { evidence: ['lead', 'double'] } });
+    expect(await execute('diff_versions', { projectId, firstVersionId: latest.id, secondVersionId: 'another' })).toMatchObject({ status: 'verified', receipt: { evidence: ['another', latest.id] } });
+    expect(await execute('diff_versions', { projectId, firstVersionId: latest.id, secondVersionId: 'foreign' })).toMatchObject({ status: 'not_found' });
+    expect(await execute('list_recent_projects', {})).toMatchObject({ status: 'verified', receipt: { evidence: [projectId] } });
+    expect(await execute('list_unresolved_comments', { projectId })).toMatchObject({ status: 'unsupported' });
+    expect(await execute('download_activity', { projectId })).toMatchObject({ status: 'unsupported', reason: expect.stringContaining('3 recorded downloads'), evidence: ['link'] });
+    expect(await execute('open_in_ableton', { projectId })).toMatchObject({ status: 'unsupported' });
+  });
   it('finds the latest project version and compares recorded metadata for the last two', async () => {
     const { execute, versions } = setup();
     expect(await execute('find_latest_version')).toMatchObject({ status: 'verified', receipt: { evidence: ['latest'] } });

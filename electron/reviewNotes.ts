@@ -221,7 +221,7 @@ export function createReviewNotesService(deps: {
         return current() ? { status: 'unavailable', reason: 'Could not open the version player.' } : { status: 'denied' };
       }
     },
-    async execute(input: unknown): Promise<NavigateToCommentResult> {
+    async execute(input: unknown, requireUniqueAuthor = false): Promise<NavigateToCommentResult> {
       const proposal = parseActionProposal(input);
       if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
         return { status: 'denied', reason: 'Unsupported action.' };
@@ -231,7 +231,8 @@ export function createReviewNotesService(deps: {
         return { status: 'denied', reason: 'Select the Studio project first.' };
       }
       const byId = author === undefined && query === undefined && isText(commentId) && commentId.length <= 128;
-      const byAuthor = query === undefined && commentId === undefined && isText(author) && author.length <= 128;
+      const preferred = requireUniqueAuthor && isText(commentId) && commentId.length <= 128 ? commentId : undefined;
+      const byAuthor = query === undefined && (commentId === undefined || preferred !== undefined) && isText(author) && author.length <= 128;
       const selector = author === undefined && commentId === undefined && isText(query) && query.length <= 500
         ? parseNoteSelector(query) : null;
       if (Object.keys(extra).length || (!byId && !byAuthor && !selector)) {
@@ -244,15 +245,19 @@ export function createReviewNotesService(deps: {
       const normalizedName = (name: string) => name.trim().toLowerCase();
       let matches = candidates.filter(({ note }) => byId ? note.commentId === commentId
         : byAuthor ? normalizedName(note.author) === normalizedName(author) : matchesNote(note, selector!));
-      if (byAuthor && matches.length === 0) {
+      if (byAuthor && (matches.length === 0 || (requireUniqueAuthor && !/\s/u.test(author.trim())))) {
         const name = normalizedName(author);
-        matches = candidates.filter(({ note }) => normalizedName(note.author).startsWith(`${name} `));
+        matches = candidates.filter(({ note }) => {
+          const candidate = normalizedName(note.author);
+          return candidate === name || candidate.startsWith(`${name} `);
+        });
         if (new Set(matches.map(({ note }) => normalizedName(note.author))).size > 1) {
           return { status: 'ambiguous', reason: 'More than one author matches. Provide the full display name.' };
         }
       }
+      if (byAuthor && preferred) matches = matches.filter(({ note }) => note.commentId === preferred);
       if (matches.length === 0) return { status: 'not_found' };
-      if (byAuthor && matches.length > 1) {
+      if (byAuthor && matches.length > 1 && !requireUniqueAuthor) {
         const dates = matches.map(({ note }) => Date.parse(note.createdAt ?? ''));
         if (!dates.every(Number.isFinite)) {
           return { status: 'unavailable', reason: 'Review notes do not include enough posting timestamps to identify the latest one.' };
@@ -260,7 +265,9 @@ export function createReviewNotesService(deps: {
         const latest = Math.max(...dates);
         matches = matches.filter((_entry, index) => dates[index] === latest);
       }
-      if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
+      if (matches.length > 1) return { status: 'ambiguous', reason: requireUniqueAuthor
+        ? 'More than one note matched. Open the intended note first, then say “Play this section.”'
+        : 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };
       if (deps.seekAbleton) {

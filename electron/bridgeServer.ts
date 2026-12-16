@@ -216,7 +216,7 @@ function findLatestBounce(activeProject: any | null): any | null {
 
 type ActionProjects = () => Parameters<typeof studioCapabilities>[0];
 
-async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects, abletonConnected: () => Promise<boolean>) {
+async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects, abletonConnected: () => Promise<boolean>, selectedProject: () => string | null) {
   const start = Date.now();
   console.log(`[bridge] → ${req.method} ${req.url}`);
   const origEnd = res.end.bind(res);
@@ -244,7 +244,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
   if (req.method === 'GET' && route === '/v1/capabilities') {
     const connected = await abletonConnected();
-    send(res, 200, studioCapabilities(actionProjects(), connected));
+    send(res, 200, studioCapabilities(actionProjects(), connected, selectedProject()));
     return;
   }
 
@@ -816,7 +816,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export function startBridgeServer(executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects, abletonConnected = async () => false): void {
+export function startBridgeServer(executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects, abletonConnected = async () => false, selectedProject: () => string | null = () => null): void {
   _bridgeToken = ensureToken();
 
   _server = http.createServer(async (req, res) => {
@@ -829,7 +829,7 @@ export function startBridgeServer(executeStudioAction: ExecuteStudioAction, acti
     }, 20000);
 
     try {
-      await handleRequest(req, res, executeStudioAction, actionProjects, abletonConnected);
+      await handleRequest(req, res, executeStudioAction, actionProjects, abletonConnected, selectedProject);
     } catch (err) {
       console.error('[bridge] Unhandled error:', err);
       try { send(res, 500, { error: 'Internal server error' }); } catch {}

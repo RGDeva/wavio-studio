@@ -1243,6 +1243,12 @@ export function getVersionsByProject(projectId: string, scope: 'history' | 'conf
   ).all(projectId);
 }
 
+export function getConfirmedProjectVersionPair(projectId: string, first: string, second: string) {
+  return db.prepare(
+    "SELECT * FROM versions WHERE project_id = ? AND version_type = 'project' AND confirmed = 1 AND id IN (?, ?) ORDER BY created_at DESC, rowid DESC"
+  ).all(projectId, first, second);
+}
+
 export function recordSyncedBounce(version: {
   id: string;
   project_id: string;
