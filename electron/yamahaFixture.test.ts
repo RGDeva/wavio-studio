@@ -7,12 +7,18 @@ import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { detectBpm } from './bpmDetector';
 import { scanAbletonFolder } from './adapters/ableton';
 
-it.each([80, 106, 120, 160])('detects a steady %i BPM kick at its played tempo', async bpm => {
+it.each([
+  { bpm: 80, offbeat: 0 },
+  { bpm: 80, offbeat: 0.75 },
+  { bpm: 106, offbeat: 0 },
+  { bpm: 120, offbeat: 0 },
+  { bpm: 160, offbeat: 0 },
+])('detects $bpm BPM with offbeat kick gain $offbeat', async ({ bpm, offbeat }) => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-kick-tempo-'));
   try {
     const rate = 48_000;
     const frames = 12 * rate;
-    const beatFrames = rate * 60 / bpm;
+    const stepFrames = rate * 30 / bpm;
     const wav = Buffer.alloc(44 + frames * 2);
     wav.write('RIFF', 0);
     wav.writeUInt32LE(wav.length - 8, 4);
@@ -27,8 +33,10 @@ it.each([80, 106, 120, 160])('detects a steady %i BPM kick at its played tempo',
     wav.write('data', 36);
     wav.writeUInt32LE(frames * 2, 40);
     for (let frame = 0; frame < frames; frame++) {
-      const phase = (frame - Math.floor(frame / beatFrames) * beatFrames) / rate;
-      const kick = Math.exp(-60 * phase) * Math.sin(2 * Math.PI * 60 * phase);
+      const step = Math.floor(frame / stepFrames);
+      const phase = (frame - step * stepFrames) / rate;
+      const gain = step % 2 === 0 ? 1 : offbeat;
+      const kick = gain * Math.exp(-60 * phase) * Math.sin(2 * Math.PI * 60 * phase);
       wav.writeInt16LE(Math.round(kick * 32767), 44 + frame * 2);
     }
     const file = join(root, 'kick.wav');

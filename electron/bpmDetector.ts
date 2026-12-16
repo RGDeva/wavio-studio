@@ -132,6 +132,23 @@ function extractSamples(buf: Buffer, info: WavInfo, maxSamples = 44100 * 30): Fl
 const WINDOW_MS = 5;      // onset envelope window
 const MAX_REPORTED_BPM = 180;
 
+function hasComparableHalfBeat(env: number[], length: number, period: number, halfLag: number) {
+  const profile = new Array<number>(period).fill(0);
+  const completeLength = length - length % period;
+  for (let i = 0; i < completeLength; i++) profile[i % period] += env[i];
+  let peak = 0;
+  for (let phase = 1; phase < period; phase++) {
+    if (profile[phase] > profile[peak]) peak = phase;
+  }
+  const offbeat = (peak + halfLag) % period;
+  const offbeatStrength = Math.max(
+    profile[(offbeat + period - 1) % period],
+    profile[offbeat],
+    profile[(offbeat + 1) % period],
+  );
+  return offbeatStrength >= profile[peak] * 0.9;
+}
+
 function estimateBpm(samples: Float32Array, originalRate: number): number | null {
   // 1. Track increases in short-window RMS rather than individual waveform cycles.
   const windowSize = Math.max(1, Math.round(originalRate * WINDOW_MS / 1000));
@@ -177,11 +194,12 @@ function estimateBpm(samples: Float32Array, originalRate: number): number | null
 
   // Prefer the beat over every other beat when both have nearly equal support.
   if (bestCorr > 0) {
-    const halfLag = bestLag / 2;
+    const period = bestLag;
+    const halfLag = period / 2;
     const minOctaveLag = Math.ceil(envelopeRate * 60 / MAX_REPORTED_BPM);
     let threshold = bestCorr * 0.97;
     for (let lag = Math.max(minOctaveLag, Math.floor(halfLag)); lag <= Math.ceil(halfLag); lag++) {
-      if (correlations[lag] >= threshold) {
+      if (correlations[lag] >= threshold && hasComparableHalfBeat(env, useLen, period, lag)) {
         bestLag = lag;
         threshold = correlations[lag];
       }
