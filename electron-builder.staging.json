@@ -44,6 +44,9 @@
     "gatekeeperAssess": true,
     "entitlements": "build/entitlements.mac.plist",
     "entitlementsInherit": "build/entitlements.mac.plist",
+    "extendInfo": {
+      "NSMicrophoneUsageDescription": "Wavi Studio uses the microphone for on-device commands when you choose to record."
+    },
     "target": [
       {
         "target": "dir",

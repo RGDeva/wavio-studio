@@ -19,6 +19,7 @@ const API_BASE_PRELOAD = (readMainProcessArg('wavi-api-base') ?? 'https://wavi.s
 
 const ALLOWED_CHANNELS = new Set(['watcher:event', 'sync:progress', 'auth:token-received', 'auth:account', 'update:ready', 'tray:sync-now', 'context:updated', 'copilot:tool:done', 'bounce:detected', 'version:created', 'musehub:session', 'musehub:error', 'main:ready', 'discovery:progress', 'project:open-link', 'restore:progress']);
 const ALLOWED_SETTINGS_KEYS = new Set(['theme', 'autoSync', 'syncInterval', 'serverUrl', 'autoStart', 'syncOnSave', 'chunkSizeMB', 'maxConcurrent', 'dawPaths', 'folderScanMeta']);
+ALLOWED_CHANNELS.add('agent:focus');
 
 contextBridge.exposeInMainWorld('waviAPI', {
   readMediaBuffer: (mediaUrl: string) => ipcRenderer.invoke('media:readBuffer', mediaUrl),
@@ -253,6 +254,9 @@ contextBridge.exposeInMainWorld('waviAPI', {
   },
   actions: {
     execute: (input: unknown) => ipcRenderer.invoke('actions:execute', input),
+  },
+  agent: {
+    transcribe: (pcm: Uint8Array) => ipcRenderer.invoke('agent:transcribe', pcm),
   },
 
   // Copilot

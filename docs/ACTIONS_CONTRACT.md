@@ -36,11 +36,7 @@ requested project is open. With Live disconnected, the response is:
   "tools": [
     {
       "tool": "navigate_to_comment",
-      "argumentSchema": {"oneOf":[
-        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"query":{"type":"string","maxLength":500,"pattern":"\\S"}},"required":["projectId","query"],"additionalProperties":false},
-        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false},
-        {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","author"],"additionalProperties":false}
-      ]},
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"query":{"type":"string","maxLength":500,"pattern":"\\S"}},"required":["projectId","query"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","author"],"additionalProperties":false}]},
       "permissions": ["read_project","read_review_notes","open_player"],
       "resultStatuses": ["opened_player","ambiguous","not_found","denied","unavailable"]
     },
@@ -52,11 +48,7 @@ requested project is open. With Live disconnected, the response is:
     },
     {
       "tool": "run_saved_skill",
-      "argumentSchema": {"oneOf":[
-        {"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"skillId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["inputs","skillId"],"additionalProperties":false},
-        {"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"skillName":{"type":"string","maxLength":80,"pattern":"\\S"}},"required":["inputs","skillName"],"additionalProperties":false},
-        {"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"previewId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["inputs","previewId"],"additionalProperties":false}
-      ]},
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"skillId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["inputs","skillId"],"additionalProperties":false},{"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"skillName":{"type":"string","maxLength":80,"pattern":"\\S"}},"required":["inputs","skillName"],"additionalProperties":false},{"type":"object","properties":{"inputs":{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},"previewId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["inputs","previewId"],"additionalProperties":false}]},
       "permissions": ["read_project"],
       "resultStatuses": ["preview","executed","not_found","denied","expired"]
     },
@@ -71,49 +63,84 @@ requested project is open. With Live disconnected, the response is:
       "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
       "available": true,
       "permissions": ["read_project"],
-      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
     },
     {
       "tool": "find_stem",
       "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"role":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","role"],"additionalProperties":false},
       "available": true,
       "permissions": ["read_project"],
-      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
     },
     {
       "tool": "create_private_link",
       "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"allowDownload":{"type":"string","maxLength":5,"pattern":"\\S"},"allowStream":{"type":"string","maxLength":5,"pattern":"\\S"},"allowComment":{"type":"string","maxLength":5,"pattern":"\\S"},"expiresAt":{"type":"string","maxLength":40,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","approvalToken"],"additionalProperties":false}]},
       "available": true,
       "permissions": ["read_project","publish_scoped_version","create_project_link"],
-      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous","preview","expired"]
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified","preview","expired"]
     },
     {
       "tool": "play_section",
-      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"position":{"type":"string","maxLength":32,"pattern":"\\S"},"versionId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","position"],"additionalProperties":false}]},
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"commentId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","commentId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","author"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"position":{"type":"string","maxLength":32,"pattern":"\\S"},"versionId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","position"],"additionalProperties":false}]},
       "available": true,
       "permissions": ["read_project","open_player"],
-      "resultStatuses": ["denied","not_found","unavailable","opened_player","ambiguous"]
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","opened_player"]
     },
     {
       "tool": "diff_versions",
-      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"firstVersionId":{"type":"string","maxLength":128,"pattern":"\\S"},"secondVersionId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","firstVersionId","secondVersionId"],"additionalProperties":false}]},
       "available": true,
       "permissions": ["read_project"],
-      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
     },
     {
       "tool": "prepare_fl_studio_package",
       "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
       "available": true,
       "permissions": ["read_project","write_package"],
-      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous","preview","expired"]
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified","preview","expired"]
     },
     {
       "tool": "link_listener_analytics",
       "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"linkId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
       "available": true,
       "permissions": ["read_project","read_link_analytics"],
-      "resultStatuses": ["denied","not_found","unavailable","verified","ambiguous"]
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
+      "tool": "list_stems",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"role":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","role"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
+      "tool": "open_in_ableton",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","open_daw"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified","failed","unsupported"]
+    },
+    {
+      "tool": "list_unresolved_comments",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","unsupported"]
+    },
+    {
+      "tool": "list_recent_projects",
+      "argumentSchema": {"type":"object","properties":{},"required":[],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
+      "tool": "download_activity",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"linkId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_link_analytics"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","unsupported"]
     }
   ],
   "host": {
@@ -191,11 +218,22 @@ from the observed state. An error or preview is not a receipt.
 | --- | --- | --- |
 | `find_latest_version` | — | Reads the latest confirmed project revision from Studio's local library. |
 | `find_stem` | `role` | Matches whole words in indexed stem filenames; multiple matches require clarification. |
-| `diff_versions` | — | Compares the two latest confirmed local revisions' recorded sizes and checksums, not tracks or plugins. |
+| `list_stems` | `role` | Lists matching indexed audio stems by whole words in their filenames. |
+| `diff_versions` | optional pair of `firstVersionId` and `secondVersionId` | Compares the two chosen or latest confirmed local revisions' recorded sizes and checksums, not tracks or plugins. Both explicit IDs must belong to the project. |
 | `prepare_fl_studio_package` | optional `approvalToken` | Previews local package creation without writing. Present the preview to the user; only after explicit approval replay with the token (same project and session, single-use, two-minute expiry). Verifies the derived folder and copied assets; does not create a converted FL Studio project or share files. |
 | `create_private_link` | Preview: optional `allowDownload`, `allowStream`, `allowComment` (strings `"true"`/`"false"`), `expiresAt` (future timestamp). Confirm: only `approvalToken`. | Previews a scoped version with the dedicated mix and synced stems, honoring saved share exclusions. Explicit approval binds the files and permissions to the session for two minutes and is single-use. Private review requires streaming and comments; disabling either is explicitly rejected. Downloads default off and there is no default expiry. Studio lists the new link and reads its version files before reporting success. No invitations are sent. |
-| `play_section` | `commentId`, or `position` (`minutes:seconds`) with optional `versionId` | With a comment ID, uses the same routing as `navigate_to_comment`. With a timestamp, opens the authorized version player, using the latest published version unless a version is specified. Without context, returns `unavailable`. |
+| `play_section` | `commentId`, `author`, or `position` (`minutes:seconds`) with optional `versionId` | Note-based requests use the same routing as `navigate_to_comment`. With a timestamp, opens the authorized version player. `opened_player` does not verify playback. Without context, returns `unavailable`. |
 | `link_listener_analytics` | optional `linkId` (tracking ID) | Reads recorded views, play starts, and downloads from the owner's Link Insights for one Project Link; multiple active links require clarification if no ID is given. Listener identities are unavailable. Partial or missing data does not produce a receipt. |
+| `download_activity` | optional `linkId` (tracking ID) | Reports an authoritative count for that link or across the project's active links when available, but returns `unsupported` for downloader identities. |
+| `open_in_ableton` | — | Opens only an authorized indexed `.als` and verifies the active set through the Wavi control surface. |
+| `list_unresolved_comments` | — | Returns `unsupported`: the desktop review note response has no authoritative resolution field. |
+| `list_recent_projects` | no arguments, including no `projectId` | Lists local projects modified since Monday in the Studio machine's time zone. It does not attribute edits to a particular person. |
+
+### Studio Agent composer
+
+The authenticated desktop shell has a persistent Agent input. Use **Command+Shift+W** on macOS or **Control+Shift+W** elsewhere to focus it. Select a project or open its detail view for context. For “these two versions,” select both versions and submit again. Recent project and review-note references are session-local and are cleared on account changes. Canonical project facts remain in Studio's existing Project Brain store.
+
+The microphone button uses local Whisper only. Configure absolute paths with `WAVI_WHISPER_BINARY` and `WAVI_WHISPER_MODEL`, or use the existing `~/.wavi/whisper.cpp` layout (`build/bin/whisper-cli` and `models/ggml-base.en.bin`). The transcript is editable before sending a typed action. Voice does not fall back to cloud recognition; if the local setup is unavailable, type the command.
 
 ## Assumed web endpoint
 

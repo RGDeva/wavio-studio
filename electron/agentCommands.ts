@@ -1,21 +1,22 @@
 import { randomUUID } from 'node:crypto';
 
 export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private_link'
-  | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics';
+  | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics'
+  | 'list_stems' | 'open_in_ableton' | 'list_unresolved_comments' | 'list_recent_projects' | 'download_activity';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[] } }
   | { status: 'preview'; approval: { token: string; summary: string } }
-  | { status: 'denied' | 'unavailable' | 'not_found' | 'ambiguous' | 'expired'; reason: string };
+  | { status: 'denied' | 'unavailable' | 'not_found' | 'ambiguous' | 'expired' | 'failed' | 'unsupported'; reason: string; evidence?: string[] };
 
 export type LinkOptions = { allowDownload: boolean; expiresAt: string | null };
 type Failure = Extract<AgentCommandResult, { reason: string }>;
 type LinkPlan = { fingerprint: string; summary: string };
-type Observed = { summary: string; evidence: string[] };
+type Observed = { summary: string; evidence: string[]; downloads?: number; linkCount?: number };
 type LinkCommands = {
   preview: (id: string) => Promise<LinkPlan | Failure>;
   create: (id: string, options: LinkOptions, fingerprint: string) => Promise<Observed | Failure>;
-  analytics: (id: string, linkId?: string) => Promise<Observed | Failure>;
+  analytics: (id: string, linkId?: string, projectDownloads?: boolean) => Promise<Observed | Failure>;
 };
 
 function linkOptions(args: Record<string, unknown>, now: number): LinkOptions | Failure {
@@ -45,7 +46,7 @@ interface Version {
   confirmed: number;
 }
 
-type IndexedFile = { id: string; file_name: string; file_path: string };
+type IndexedFile = { id: string; file_name: string; file_path: string; local_status?: string };
 
 const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const basenameWords = (fileName: string) => words(fileName.replace(/\.[^.]+$/, ''));
@@ -61,6 +62,9 @@ interface CommandDependencies {
   session: () => string | null;
   project: (id: string) => { name: string; source: string } | null;
   versions: (id: string) => Version[];
+  versionPair?: (projectId: string, first: string, second: string) => Version[];
+  recentProjects?: (since: string) => { id: string; project_name: string }[];
+  openAbleton?: (source: string, current: () => boolean) => Promise<Observed | Failure>;
   files: (id: string) => IndexedFile[];
   package: (id: string) => Promise<{ root: string; assets: number } | null>;
   links?: LinkCommands;
@@ -74,28 +78,62 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
   return async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
     const session = deps.session();
     if (!session) return { status: 'denied', reason: 'Sign in to Wavi Studio first.' };
+    if (tool === 'list_recent_projects') {
+      if (!deps.recentProjects) return { status: 'unsupported', reason: 'The local project index is unavailable.' };
+      const since = new Date(now());
+      since.setDate(since.getDate() - (since.getDay() + 6) % 7);
+      since.setHours(0, 0, 0, 0);
+      const rows = deps.recentProjects(since.toISOString());
+      return { status: 'verified', receipt: { tool, projectId: '', summary: rows.length
+        ? `Indexed projects modified this week: ${rows.map(row => row.project_name).join(', ')}.`
+        : 'No indexed projects were modified this week.', evidence: rows.map(row => row.id) } };
+    }
     const projectId = args.projectId as string;
     const project = deps.project(projectId);
     if (!project) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
     const receipt = (summary: string, evidence: string[]): AgentCommandResult =>
       ({ status: 'verified', receipt: { tool, projectId, summary, evidence } });
-    if (tool === 'link_listener_analytics') {
-      if (!deps.links) return { status: 'unavailable', reason: 'Link Insights is not connected.' };
-      const result = await deps.links.analytics(projectId, args.linkId as string | undefined);
+    if (tool === 'list_unresolved_comments') {
+      return { status: 'unsupported', reason: 'The desktop review-note contract does not expose whether comments are resolved. Open the project’s review notes instead.' };
+    }
+    if (tool === 'open_in_ableton') {
+      if (!deps.openAbleton) return { status: 'unsupported', reason: 'Open the indexed .als file in Ableton Live and enable the Wavi control surface.' };
+      const result = await deps.openAbleton(project.source, () => deps.session() === session);
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result : receipt(result.summary, result.evidence);
     }
-    if (tool === 'find_stem') {
+    if (tool === 'link_listener_analytics' || tool === 'download_activity') {
+      if (!deps.links) return { status: 'unavailable', reason: 'Link Insights is not connected.' };
+      const result = await deps.links.analytics(projectId, args.linkId as string | undefined, tool === 'download_activity');
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      if (tool === 'download_activity') {
+        if ('status' in result && result.status === 'denied') return result;
+        return { status: 'unsupported',
+          reason: 'Downloader identities are not exposed by Link Insights. ' + ('status' in result ? result.reason
+            : result.downloads === undefined ? 'No verified download count is available.'
+              : `Verified: ${result.downloads} recorded downloads across ${result.linkCount ?? 1} Project Link(s).`),
+          evidence: !('status' in result) && result.downloads !== undefined ? result.evidence : undefined };
+      }
+      return 'status' in result ? result : receipt(result.summary, result.evidence);
+    }
+    if (tool === 'find_stem' || tool === 'list_stems') {
       const role = words(args.role as string).join(' ');
       const files = role ? deps.files(projectId).filter(file =>
-        isIndexedAudioStem(file) &&
-        ` ${basenameWords(file.file_name).join(' ')} `.includes(` ${role} `)) : [];
-      if (files.length > 1) return { status: 'ambiguous', reason: `Which stem? ${files.map(file => file.file_name).join(', ')}.` };
+        file.local_status !== 'missing' && isIndexedAudioStem(file) &&
+        (role === 'vocal' || role === 'vocals'
+          ? basenameWords(file.file_name).some(word => word === 'vocal' || word === 'vocals')
+          : ` ${basenameWords(file.file_name).join(' ')} `.includes(` ${role} `))) : [];
       if (!files.length) return { status: 'not_found', reason: 'No indexed stem matches that role.' };
+      if (tool === 'list_stems') return receipt(`Indexed ${role} stems in ${project.name}: ${files.map(file => file.file_name).join(', ')}.`, files.map(file => file.id));
+      if (files.length > 1) return { status: 'ambiguous', reason: `Which stem? ${files.map(file => file.file_name).join(', ')}.` };
       return receipt(`Found ${files[0].file_name} in ${project.name} (indexed stem).`, [files[0].id]);
     }
     if (tool === 'find_latest_version' || tool === 'diff_versions') {
-      const versions = deps.versions(projectId).filter(version => version.confirmed && version.version_type === 'project');
+      const first = args.firstVersionId as string | undefined;
+      const second = args.secondVersionId as string | undefined;
+      if (first && first === second) return { status: 'denied', reason: 'Choose two different versions.' };
+      const versions = (first && second ? deps.versionPair?.(projectId, first, second) ?? [] : deps.versions(projectId))
+        .filter(version => version.confirmed && version.version_type === 'project');
       const [latest, previous] = versions;
       if (!latest || (tool === 'diff_versions' && !previous)) {
         return { status: 'not_found', reason: tool === 'diff_versions' ? 'Two confirmed project versions are required.' : 'No confirmed project version is indexed.' };

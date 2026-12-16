@@ -86,12 +86,17 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
     object({ projectId, approvalToken: text(128) }),
   ] },
   play_section: { oneOf: [
-    object({ projectId }), object({ projectId, commentId: text(128) }),
+    object({ projectId }), object({ projectId, commentId: text(128) }), object({ projectId, author: text(128) }),
     object({ projectId, position: text(32), versionId: text(128) }, ['projectId', 'position']),
   ] },
-  diff_versions: object({ projectId }),
+  diff_versions: { oneOf: [object({ projectId }), object({ projectId, firstVersionId: text(128), secondVersionId: text(128) })] },
   prepare_fl_studio_package: object({ projectId, approvalToken: text(128) }, ['projectId']),
   link_listener_analytics: object({ projectId, linkId: text(128) }, ['projectId']),
+  list_stems: object({ projectId, role: text(128) }),
+  open_in_ableton: object({ projectId }),
+  list_unresolved_comments: object({ projectId }),
+  list_recent_projects: object({}),
+  download_activity: object({ projectId, linkId: text(128) }, ['projectId']),
 };
 
 export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false) {
@@ -105,11 +110,15 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
       ...Object.entries(agentCommandSchemas).map(([tool, argumentSchema]) => {
         const permissions = tool === 'prepare_fl_studio_package' ? ['write_package']
           : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
-          : tool === 'link_listener_analytics' ? ['read_link_analytics'] : ['open_player'];
+          : tool === 'link_listener_analytics' || tool === 'download_activity' ? ['read_link_analytics']
+          : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
         return { tool, argumentSchema, available: true,
           permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
             ...(tool === 'play_section' && abletonConnected ? ['seek_daw'] : [])],
-          resultStatuses: ['denied', 'not_found', 'unavailable', tool === 'play_section' ? 'opened_player' : 'verified', 'ambiguous',
+          resultStatuses: ['denied', 'not_found', 'unavailable', 'ambiguous',
+            ...(tool === 'play_section' ? ['opened_player']
+              : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
+            ...(tool === 'open_in_ableton' ? ['failed', 'unsupported'] : []),
             ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
             ...(['prepare_fl_studio_package', 'create_private_link'].includes(tool) ? ['preview', 'expired'] : [])] };
       }),
@@ -166,6 +175,9 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
       if (command === 'play_section') {
         if (typeof args.commentId === 'string') {
           return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, commentId: args.commentId } });
+        }
+        if (typeof args.author === 'string') {
+          return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, author: args.author } });
         }
         if (typeof args.position === 'string' && deps.playSection) {
           return deps.playSection(args.projectId as string, args.position, args.versionId as string | undefined);
