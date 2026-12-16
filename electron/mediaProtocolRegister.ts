@@ -16,6 +16,7 @@ import {
   authorizeAsset,
   parseRange,
   parseMediaUrl,
+  readAuthorizedMediaBuffer,
   type AssetRow,
   type FsLike,
 } from './mediaProtocol';
@@ -56,7 +57,7 @@ export interface MediaProtocolDeps {
   log?: MediaLog;
 }
 
-export function registerWaviMediaProtocol(deps: MediaProtocolDeps): void {
+export function registerWaviMediaProtocol(deps: MediaProtocolDeps) {
   const { db, getApprovedRoots } = deps;
   const log = deps.log ?? (() => {});
 
@@ -123,4 +124,6 @@ export function registerWaviMediaProtocol(deps: MediaProtocolDeps): void {
       headers: { ...commonHeaders, 'Content-Length': String(authz.size) },
     });
   });
+
+  return (mediaUrl: unknown) => readAuthorizedMediaBuffer(mediaUrl, lookup, getApprovedRoots(), realFs);
 }

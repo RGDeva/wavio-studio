@@ -18,6 +18,7 @@ import {
   parseMediaUrl,
   buildMediaUrl,
   isWithinApprovedRoots,
+  readAuthorizedMediaBuffer,
   type AssetRow,
   type FsLike,
 } from './mediaProtocol';
@@ -77,6 +78,30 @@ beforeAll(() => {
 afterAll(() => {
   try { fs.rmSync(path.dirname(root), { recursive: true, force: true }); } catch { /* best effort */ }
   try { fs.rmSync(outside, { recursive: true, force: true }); } catch { /* best effort */ }
+});
+
+describe('local media buffer', () => {
+  const read = (url: unknown, fsLike = realFs) => readAuthorizedMediaBuffer(url, lookup, approvedRoots, fsLike);
+
+  it('returns the exact bytes for an authorized indexed bounce', async () => {
+    const bytes = await read(buildMediaUrl(PROJECT, 'asset-bounce'));
+    expect(bytes).toBeInstanceOf(ArrayBuffer);
+    expect(Buffer.from(bytes!)).toEqual(Buffer.alloc(4096, 7));
+  });
+
+  it('refuses arbitrary URLs, foreign projects, and paths escaping approved roots', async () => {
+    for (const url of [
+      null, 'file:///bounce.wav', buildMediaUrl(OTHER_PROJECT, 'asset-bounce'),
+      buildMediaUrl(PROJECT, 'asset-symlink'), buildMediaUrl(PROJECT, 'asset-deleted'),
+    ]) {
+      expect(await read(url)).toBeNull();
+    }
+  });
+
+  it('refuses oversized bounces', async () => {
+    const fsLike = { ...realFs, statSync: () => ({ size: 200 * 1024 * 1024 + 1, isFile: () => true }) };
+    expect(await read(buildMediaUrl(PROJECT, 'asset-bounce'), fsLike)).toBeNull();
+  });
 });
 
 describe('wavi-media authorization', () => {

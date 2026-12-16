@@ -405,7 +405,7 @@ function createWindow() {
         responseHeaders: {
           ...details.responseHeaders,
           // http://127.0.0.1:47821 = local bridge server (health checks from renderer)
-          'Content-Security-Policy': ["default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://wavi.stream https://*.supabase.co wss://*.supabase.co http://127.0.0.1:47821; img-src 'self' data: https:; media-src 'self' https: blob:; font-src 'self' data:;"]
+          'Content-Security-Policy': ["default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://wavi.stream https://*.supabase.co wss://*.supabase.co http://127.0.0.1:47821; img-src 'self' data: https:; media-src 'self' https: blob: wavi-media:; font-src 'self' data:;"]
         }
       });
     });
@@ -551,10 +551,15 @@ app.whenReady().then(async () => {
   // Secure local bounce playback (wavi-media://asset/{projectId}/{assetId}).
   // Authorization source is the local files table; approved roots are the
   // user's watched folders. Works in dev and packaged builds.
-  registerWaviMediaProtocol({
+  const readMediaBuffer = registerWaviMediaProtocol({
     db,
     getApprovedRoots: () => (store.get('watchedFolders', []) as string[]),
     log: (event, data) => authLog(event, data),
+  });
+  ipcMain.handle('media:readBuffer', (event, mediaUrl: unknown) => {
+    const contents = mainWindow?.webContents;
+    if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) return null;
+    return readMediaBuffer(mediaUrl);
   });
 
   // Step 4: Initialize watcher manager with safe IPC sender

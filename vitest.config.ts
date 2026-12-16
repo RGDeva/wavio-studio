@@ -36,6 +36,8 @@ export default defineConfig({
       'src/lib/folderAddFlow.test.ts',
       'src/lib/linksView.test.ts',
       'src/lib/projectDetailView.test.ts',
+      'src/lib/loudnessAB.test.ts',
+      'src/components/LoudnessABPlayer.test.tsx',
       'electron/links.test.ts',
       'electron/projectLinkService.test.ts',
       'electron/projectLinkHardening.test.ts',

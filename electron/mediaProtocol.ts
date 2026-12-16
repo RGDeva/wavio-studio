@@ -15,8 +15,41 @@
  * tested under plain-Node vitest without Electron.
  */
 import * as path from 'path';
+import { open } from 'fs/promises';
 
 export const WAVI_MEDIA_SCHEME = 'wavi-media';
+const MAX_MEDIA_BUFFER_BYTES = 200 * 1024 * 1024;
+
+export async function readAuthorizedMediaBuffer(
+  mediaUrl: unknown, lookup: AssetLookup, approvedRoots: string[], fsLike: FsLike,
+): Promise<ArrayBuffer | null> {
+  if (typeof mediaUrl !== 'string') return null;
+  const parsed = parseMediaUrl(mediaUrl);
+  if (!parsed) return null;
+  const asset = authorizeAsset(parsed.projectId, parsed.assetId, lookup, approvedRoots, fsLike);
+  if (!asset.ok || asset.size === 0 || asset.size > MAX_MEDIA_BUFFER_BYTES) return null;
+
+  try {
+    const file = await open(asset.filePath, 'r');
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || info.size !== asset.size) return null;
+      const buffer = new ArrayBuffer(info.size);
+      const bytes = new Uint8Array(buffer);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+        if (!bytesRead) return null;
+        offset += bytesRead;
+      }
+      return buffer;
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return null;
+  }
+}
 
 /** Approved audio extensions → MIME. Anything not listed is refused (403). */
 export const AUDIO_MIME: Record<string, string> = {

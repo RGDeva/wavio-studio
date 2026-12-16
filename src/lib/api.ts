@@ -122,6 +122,7 @@ export type PrioritizeResult =
   | { needsConfirmation: false; bumped: number; requeued: number; blockedPermanent: number; skippedMissing: number };
 
 export interface WaviAPI {
+  readMediaBuffer?: (mediaUrl: string) => Promise<ArrayBuffer | null>;
   auth: {
     getToken: () => Promise<string | null>;
     setToken: (token: string) => Promise<void>;
