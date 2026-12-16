@@ -164,7 +164,6 @@ export function AgentComposer() {
       const previousAuthor = note.author.trim().toLowerCase();
       if (previousAuthor === author || previousAuthor.startsWith(`${author} `)) {
         fields.commentId = note.commentId;
-        delete fields.author;
       }
     }
     if (intent.context === 'note') {

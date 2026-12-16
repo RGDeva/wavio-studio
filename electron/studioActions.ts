@@ -86,7 +86,8 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
     object({ projectId, approvalToken: text(128) }),
   ] },
   play_section: { oneOf: [
-    object({ projectId }), object({ projectId, commentId: text(128) }), object({ projectId, author: text(128) }),
+    object({ projectId }), object({ projectId, commentId: text(128) }),
+    object({ projectId, author: text(128), commentId: text(128) }, ['projectId', 'author']),
     object({ projectId, position: text(32), versionId: text(128) }, ['projectId', 'position']),
   ] },
   diff_versions: { oneOf: [object({ projectId }), object({ projectId, firstVersionId: text(128), secondVersionId: text(128) })] },
@@ -173,11 +174,14 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
       const command = tool as AgentCommand;
       if (!matchesArguments(agentCommandSchemas[command], args)) return { status: 'denied', reason: 'Invalid action arguments.' };
       if (command === 'play_section') {
+        if (typeof args.author === 'string') {
+          return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: {
+            projectId: args.projectId, author: args.author,
+            ...(typeof args.commentId === 'string' ? { commentId: args.commentId } : {}),
+          } }, true);
+        }
         if (typeof args.commentId === 'string') {
           return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, commentId: args.commentId } });
-        }
-        if (typeof args.author === 'string') {
-          return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, author: args.author } }, true);
         }
         if (typeof args.position === 'string' && deps.playSection) {
           return deps.playSection(args.projectId as string, args.position, args.versionId as string | undefined);

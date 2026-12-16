@@ -63,6 +63,19 @@ function setup(
 }
 
 describe('section playback by author', () => {
+  it.each([['Maya', 'ambiguous'], ['Maya Chen', 'opened_player']])(
+    'validates the spoken author %s before using a preferred note', async (author, status) => {
+      const { service, openExternal } = setup(async () => Response.json({ versions: [{ ...v1, notes: [
+        note, { ...note, commentId: 'patel-note', author: 'Maya Patel' },
+      ] }] }));
+      const execute = createStudioActionExecutor({
+        navigateToComment: service.execute, playLatestMix: service.playLatestMix, runSavedSkill: vi.fn(),
+      });
+      expect(await execute({ version: 1, tool: 'play_section', arguments: { projectId, author, commentId: note.commentId } }))
+        .toMatchObject({ status });
+      expect(openExternal).toHaveBeenCalledTimes(status === 'opened_player' ? 1 : 0);
+    },
+  );
   it.each([1, 2])('plays only when there is one matching note (%s notes)', async count => {
     const { service, openExternal } = setup(async () => Response.json({ versions: [{ ...v1, notes: [
       { ...note, createdAt: '2026-12-01' },
