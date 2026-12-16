@@ -37,7 +37,7 @@ function parseWavHeader(buf: Buffer): AudioInfo | null {
         dataLength = size;
         break;
       }
-      offset += 8 + size;
+      offset += 8 + size + (size % 2);
     }
     if (!sampleRate || !dataOffset) return null;
     return { sampleRate, channels, bitsPerSample, dataOffset, dataLength };

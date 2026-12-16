@@ -4,6 +4,7 @@ import path from 'path';
 import { createHash } from 'crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildRecipientHandoff, checkRecipientArchive, reserveRestoreDirectory } from './recipientHandoff';
+import { sampleRateFromAudioHeader } from './audioAnalyzer';
 
 let testDir: string;
 beforeEach(() => { testDir = fs.mkdtempSync(path.join(os.tmpdir(), 'recipient-handoff-')); });
@@ -11,6 +12,17 @@ afterEach(() => { fs.rmSync(testDir, { recursive: true, force: true }); });
 
 describe('recipient handoff', () => {
   const files = [{ relative_path: 'Exports/Mix.wav', file_name: 'Mix.wav', role: 'audio' }];
+
+  it('reads a WAV sample rate after an odd-length RIFF chunk and its pad byte', () => {
+    const wav = Buffer.from(
+      '524946463000000057415645' +                // RIFF/WAVE
+      '4a554e4b010000006100' +                    // JUNK, one byte, then pad
+      '666d7420100000000100010080bb00000077010002001000' + // fmt, mono 48 kHz PCM
+      '64617461020000000000',                     // data
+      'hex',
+    );
+    expect(sampleRateFromAudioHeader(wav)).toBe(48000);
+  });
 
   it('rejects ZIP entries that are not in the authorized manifest', () => {
     expect(() => checkRecipientArchive(files, ['Exports/', 'Exports/Mix.wav'])).not.toThrow();
