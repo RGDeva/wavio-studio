@@ -24,7 +24,11 @@ The bridge has no explicit project selection, so `selectedProjectId` is
 `null`. Pick a project explicitly from `projects` (local IDs and names only).
 The array is empty when signed out or when no projects are indexed. This
 metadata does not authorize projects or indicate that an individual
-version's player link exists. DAW seek must not be proposed.
+version's player link exists. When the Ableton Remote Script answers a live
+probe, `host.dawSeek` is `{"available":true,"target":"ableton"}` and
+`navigate_to_comment` advertises the additional `seek_daw` permission and
+`seek_verified` result. This is a host capability, not confirmation that the
+requested project is open. With Live disconnected, the response is:
 
 ```json
 {
@@ -113,7 +117,7 @@ version's player link exists. DAW seek must not be proposed.
     }
   ],
   "host": {
-    "dawSeek": {"available":false,"reason":"DAW seek is unavailable until verified on a licensed host."},
+    "dawSeek": {"available":false,"reason":"The Ableton Live Remote Script is not connected."},
     "player": "wavi_project_link",
     "selectedProjectId": null,
     "projects": [{"id":"glass-harbor","name":"Glass Harbor"}]
@@ -158,12 +162,23 @@ matches do not execute. Valid JSON action requests get HTTP 200 and a result:
 ```
 
 Statuses: `opened_player`, `seek_verified`, `ambiguous`, `not_found`,
-`denied`, `unavailable`. `target`, `note`, and human-readable `reason` are
+`denied`, `unavailable`. `target`, `note`, `warning`, and human-readable `reason` are
 optional. The bridge may return HTTP 400 for invalid bodies or 401/403 for
-failed bridge auth. Studio opens only a Project Link on its configured
-`WEB_BASE`, adding `?t=<timestampSeconds>`. `opened_player` means the OS
-accepted the open request, not that browser playback or seeking was verified.
-FL seek is not implemented; `seek_verified` is reserved and never emitted.
+failed bridge auth. `seek_verified` with `target: "ableton"` means the matching
+local Live Set reported playback at the requested position. The note source
+currently provides seconds, which Studio converts using Live's current tempo.
+If the saved Set's modification time is later than the resolved mix's
+`publishedAt`, Studio still seeks and includes
+`"warning": "Set changed since this mix"` in the result and Copilot reply.
+When the source omits `publishedAt`, a save after the note's `createdAt` also
+proves the Set was saved after publication. If neither timestamp is known,
+or the file modification time is unavailable, Studio does not infer a
+change. Unsaved edits cannot be detected from the file timestamp.
+If Live is unavailable, the matching set isn't open, or the seek cannot be
+confirmed, Studio opens only the resolved version's Project Link on its
+configured `WEB_BASE`, adding `?t=<timestampSeconds>`. `opened_player` means
+the OS accepted the open request, not that playback or seeking was verified.
+See [Ableton note seek setup](ABLETON_NOTE_SEEK.md). FL seek is not implemented.
 
 ## Agent commands
 
@@ -179,7 +194,7 @@ from the observed state. An error or preview is not a receipt.
 | `diff_versions` | — | Compares the two latest confirmed local revisions' recorded sizes and checksums, not tracks or plugins. |
 | `prepare_fl_studio_package` | optional `approvalToken` | Previews local package creation without writing. Present the preview to the user; only after explicit approval replay with the token (same project and session, single-use, two-minute expiry). Verifies the derived folder and copied assets; does not create a converted FL Studio project or share files. |
 | `create_private_link` | Preview: optional `allowDownload`, `allowStream`, `allowComment` (strings `"true"`/`"false"`), `expiresAt` (future timestamp). Confirm: only `approvalToken`. | Previews a scoped version with the dedicated mix and synced stems, honoring saved share exclusions. Explicit approval binds the files and permissions to the session for two minutes and is single-use. Private review requires streaming and comments; disabling either is explicitly rejected. Downloads default off and there is no default expiry. Studio lists the new link and reads its version files before reporting success. No invitations are sent. |
-| `play_section` | `commentId`, or `position` (`minutes:seconds`) with optional `versionId` | Opens the authorized version player at the comment or requested position, using the latest published version when only a timestamp is given. Without context, returns `unavailable`. `opened_player` does not verify playback or DAW seek. |
+| `play_section` | `commentId`, or `position` (`minutes:seconds`) with optional `versionId` | With a comment ID, uses the same routing as `navigate_to_comment`. With a timestamp, opens the authorized version player, using the latest published version unless a version is specified. Without context, returns `unavailable`. |
 | `link_listener_analytics` | optional `linkId` (tracking ID) | Reads recorded views, play starts, and downloads from the owner's Link Insights for one Project Link; multiple active links require clarification if no ID is given. Listener identities are unavailable. Partial or missing data does not produce a receipt. |
 
 ## Assumed web endpoint
@@ -196,6 +211,7 @@ HTTP 200 response:
     {
       "versionId": "published-v1-id",
       "versionNumber": 1,
+      "publishedAt": "2026-12-01T15:00:00Z",
       "playerUrl": "/project-link/authorized-v1-token",
       "notes": [
         { "commentId": "comment-id", "author": "Maya", "text": "Bring the vocal up at 0:12", "timestampSeconds": 12 }
@@ -207,7 +223,9 @@ HTTP 200 response:
 ```
 
 `playerUrl` is the authorized pinned Project Link (same-origin absolute URL,
-root-relative path, or `null` if none). An empty `versions` array is valid.
+root-relative path, or `null` if none). `publishedAt` is optional and refers
+to when that immutable mix was published, not when its link was created. An
+empty `versions` array is valid.
 401/403 become `denied`; 404, other failures and malformed responses become
 `unavailable`. Studio does not read `asset_comments` directly. The web
 endpoint and player support for `?t=` are separate integration work.

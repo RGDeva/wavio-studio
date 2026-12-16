@@ -14,7 +14,7 @@ export interface ReviewVersion {
   notes: ReviewNote[];
 }
 
-type SourceVersion = ReviewVersion & { playerUrl: string | null };
+type SourceVersion = ReviewVersion & { playerUrl: string | null; publishedAt?: string };
 export type ReviewNotesResult<V = ReviewVersion> =
   | { status: 'ok'; versions: V[] }
   | { status: 'unavailable' | 'denied' | 'not_found' };
@@ -25,8 +25,9 @@ export interface ReviewNotesSource {
 
 export type NavigateToCommentResult = {
   status: 'opened_player' | 'seek_verified' | 'ambiguous' | 'not_found' | 'denied' | 'unavailable';
-  target?: 'player' | 'fl_studio';
+  target?: 'player' | 'fl_studio' | 'ableton';
   note?: ReviewNote & { projectId: string; versionId: string };
+  warning?: 'Set changed since this mix';
   reason?: string;
 };
 
@@ -37,6 +38,7 @@ export type PlayLatestMixResult =
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const isText = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
+const isDate = (v: unknown): v is string => isText(v) && Number.isFinite(Date.parse(v));
 
 function parseVersions(payload: unknown): SourceVersion[] | null {
   if (!isRecord(payload) || !Array.isArray(payload.versions)) return null;
@@ -55,10 +57,11 @@ function parseVersions(payload: unknown): SourceVersion[] | null {
           !Number.isFinite(note.timestampSeconds) || note.timestampSeconds < 0) return null;
       commentIds.add(note.commentId);
       notes.push({ commentId: note.commentId, author: note.author, text: note.text, timestampSeconds: note.timestampSeconds,
-        ...(isText(note.createdAt) && Number.isFinite(Date.parse(note.createdAt)) ? { createdAt: note.createdAt } : {}) });
+        ...(isDate(note.createdAt) ? { createdAt: note.createdAt } : {}) });
     }
     versionIds.add(version.versionId);
-    versions.push({ versionId: version.versionId, versionNumber: version.versionNumber, playerUrl: version.playerUrl, notes });
+    versions.push({ versionId: version.versionId, versionNumber: version.versionNumber, playerUrl: version.playerUrl, notes,
+      ...(isDate(version.publishedAt) ? { publishedAt: version.publishedAt } : {}) });
   }
   return versions;
 }
@@ -142,6 +145,7 @@ export function createReviewNotesService(deps: {
   getToken(): string | null;
   generation(): number;
   openExternal(url: string): Promise<void>;
+  seekAbleton?(projectId: string, seconds: number, current: () => boolean): Promise<{ modifiedAtMs: number | null } | null>;
 }) {
   async function list(projectId: unknown) {
     const token = deps.getToken();
@@ -259,6 +263,18 @@ export function createReviewNotesService(deps: {
       if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };
+      if (deps.seekAbleton) {
+        const verified = await deps.seekAbleton(projectId, note.timestampSeconds, current);
+        if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+        if (verified) {
+          const mixTimestamp = Date.parse(version.publishedAt ?? note.createdAt ?? '');
+          return {
+            status: 'seek_verified', target: 'ableton', note: resolved,
+            ...(verified.modifiedAtMs !== null && verified.modifiedAtMs > mixTimestamp
+              ? { warning: 'Set changed since this mix' as const } : {}),
+          };
+        }
+      }
       const opened = await openPlayer(version.playerUrl, current, note.timestampSeconds);
       return opened.status === 'denied' ? opened : { ...opened, note: resolved };
     },
@@ -275,6 +291,10 @@ export function formatPlayLatestMix(result: PlayLatestMixResult): string {
 
 export function formatNavigateToComment(result: NavigateToCommentResult): string {
   const { note } = result;
+  if (result.status === 'seek_verified' && result.target === 'ableton' && note) {
+    const playback = `Started playback in Ableton Live at ${note.timestampSeconds}s for ${note.author}'s note: “${note.text}”`;
+    return result.warning ? `${result.warning}. ${playback}` : playback;
+  }
   if (result.status === 'opened_player' && note) {
     return `Opened the versioned Wavi player with a ${note.timestampSeconds}s timestamp for ${note.author}'s note: “${note.text}”`;
   }

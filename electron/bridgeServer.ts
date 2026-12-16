@@ -216,7 +216,7 @@ function findLatestBounce(activeProject: any | null): any | null {
 
 type ActionProjects = () => Parameters<typeof studioCapabilities>[0];
 
-async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects) {
+async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects, abletonConnected: () => Promise<boolean>) {
   const start = Date.now();
   console.log(`[bridge] → ${req.method} ${req.url}`);
   const origEnd = res.end.bind(res);
@@ -243,7 +243,8 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   if (!guard(req, res, route)) return;
 
   if (req.method === 'GET' && route === '/v1/capabilities') {
-    send(res, 200, studioCapabilities(actionProjects()));
+    const connected = await abletonConnected();
+    send(res, 200, studioCapabilities(actionProjects(), connected));
     return;
   }
 
@@ -815,7 +816,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export function startBridgeServer(executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects): void {
+export function startBridgeServer(executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects, abletonConnected = async () => false): void {
   _bridgeToken = ensureToken();
 
   _server = http.createServer(async (req, res) => {
@@ -828,7 +829,7 @@ export function startBridgeServer(executeStudioAction: ExecuteStudioAction, acti
     }, 20000);
 
     try {
-      await handleRequest(req, res, executeStudioAction, actionProjects);
+      await handleRequest(req, res, executeStudioAction, actionProjects, abletonConnected);
     } catch (err) {
       console.error('[bridge] Unhandled error:', err);
       try { send(res, 500, { error: 'Internal server error' }); } catch {}

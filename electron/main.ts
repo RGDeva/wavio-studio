@@ -14,6 +14,7 @@ import { WatcherManager, fileChecksum } from './watcher';
 import { SyncAgent } from './syncAgent';
 import { initCopilot, unregisterCopilot, toggleOverlay } from './copilot';
 import { registerAbletonHandlers } from './ableton';
+import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import Store from 'electron-store';
@@ -907,7 +908,7 @@ app.whenReady().then(async () => {
   startBridgeServer(executeStudioAction, () => getDecryptedToken()
     ? (getProjects() as Array<{ id: string; project_name: string }>)
       .map(project => ({ id: project.id, name: project.project_name }))
-    : []);
+    : [], abletonNoteSeek.isConnected);
 
   // Steps 6-7: Create window after DB + services are ready — eliminates IPC race
   // where renderer fires projects:getAll before initDatabase() completed.
@@ -2049,6 +2050,7 @@ ipcMain.handle('links:revoke', async (_e, opts: { trackingId: string }) => {
 // non-reversible account handle (toRendererAccountHandle) for scoping/epoch.
 const DESKTOP_ENDPOINT = buildDesktopEndpoint(API_BASE);
 const plCoordinator = createLinkOpsCoordinator();
+const abletonNoteSeek = createAbletonNoteSeek();
 const reviewNotes = createReviewNotesService({
   source: createDesktopReviewNotesSource(API_BASE),
   webBase: WEB_BASE,
@@ -2056,6 +2058,12 @@ const reviewNotes = createReviewNotesService({
   getToken: getDecryptedToken,
   generation: plCoordinator.generation,
   openExternal: url => shell.openExternal(url),
+  seekAbleton: async (projectId, seconds, current) => {
+    const project = getProjectById(projectId) as { file_path: string } | undefined;
+    if (!project || !await abletonNoteSeek.seekAndPlay(project.file_path, seconds, current)) return null;
+    const modifiedAtMs = await fs.promises.stat(project.file_path).then(stat => stat.mtimeMs, () => null);
+    return { modifiedAtMs };
+  },
 });
 ipcMain.handle('review:listNotes', (_e, projectId: unknown) => reviewNotes.listNotes(projectId));
 
