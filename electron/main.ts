@@ -58,7 +58,7 @@ import { resolveApplication } from './adapters/index';
 import { planCrossDawHandoff, buildFidelityReport } from './crossDaw';
 import {
   planPortableHandoff, PACKAGE_DIR, SESSION_FILE, FIDELITY_FILE, README_FILE,
-  type HandoffInput, type VerifiedCopy,
+  type HandoffInput, type HandoffSourceMetadata, type VerifiedCopy,
 } from './portablePackage';
 import { materializeHandoff } from './portableMaterialize';
 import { validateLaunchApplication } from './appLaunchGuard';
@@ -2791,8 +2791,8 @@ ipcMain.handle('restore:start', async (_e, opts: {
     shareId: string; projectId: string; versionId: string; ownerUserId?: string;
     collaboratorMode?: string; parentVersionId?: string; fileCount: number; totalSize: number;
     project?: { name?: string; bpm?: number };
-    version?: { daw?: string; bpm?: number; version_number?: number };
-    compatibility?: { daw?: string; sampleRate?: number; key?: string; plugins?: Array<{ name: string }> };
+    version?: { daw?: string; bpm?: number; version_number?: number; synced_at?: string };
+    compatibility?: { daw?: string } & HandoffSourceMetadata;
     files: RecipientFile[];
   };
   const { shareId, projectId, versionId, ownerUserId, collaboratorMode,
@@ -2958,7 +2958,7 @@ ipcMain.handle('restore:start', async (_e, opts: {
         projectName,
         sourceDawId: dawType ? getAdapterForProject(dawType, null).id : null,
         targetDawId: isFlHandoff ? 'fl-studio' : undefined,
-        sourceMetadata: isFlHandoff ? manifest.compatibility : undefined,
+        sourceMetadata: isFlHandoff ? { ...manifest.compatibility, syncedAt: manifest.version?.synced_at } : undefined,
         bpm: manifest.version?.bpm ?? manifest.project?.bpm,
         sourceVersionLabel: manifest.version?.version_number != null ? `v${manifest.version.version_number}` : null,
         lineage: { sourceProjectRef: projectId, sourceVersionRef: versionId },

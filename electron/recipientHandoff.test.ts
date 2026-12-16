@@ -37,11 +37,12 @@ describe('recipient handoff', () => {
     const checksum = createHash('sha256').update(wav).digest('hex');
     fs.writeFileSync(path.join(sourceProjectDir, 'Bass.wav'), wav);
 
-    const result = buildRecipientHandoff({
+    const input = {
       sourceProjectDir, handoffRoot, projectName: 'Project', sourceDawId: 'ableton', targetDawId: 'fl-studio',
       bpm: 120, sourceVersionLabel: 'v2', generatedAt: '2026-12-17T00:00:00Z',
-      sourceMetadata: { key: 'C minor', plugins: [{ name: 'Example' }] },
-    }, [{ file_name: 'Bass.wav', role: 'stem', sha256: checksum }]);
+    } as const;
+    const files = [{ file_name: 'Bass.wav', role: 'stem', sha256: checksum }];
+    const result = buildRecipientHandoff({ ...input, sourceMetadata: { key: 'C minor', plugins: [{ name: 'Example' }] } }, files);
 
     expect(result.ok).toBe(true);
     expect(fs.readFileSync(path.join(handoffRoot, 'stems/Bass.wav'))).toEqual(wav);
@@ -52,6 +53,23 @@ describe('recipient handoff', () => {
     });
     expect(JSON.parse(fs.readFileSync(path.join(handoffRoot, 'wavi/fidelity.json'), 'utf8')).dependencies.known).toEqual(['Example']);
     expect(fs.readFileSync(path.join(handoffRoot, 'wavi/PORTABLE.md'), 'utf8')).toContain('Import in FL Studio');
+    expect(JSON.parse(fs.readFileSync(path.join(handoffRoot, 'wavi/session.json'), 'utf8'))).toMatchObject({
+      trackNamesInOrder: null, sourceVersionMetadata: { contributors: null, syncedAt: null },
+    });
+
+    const documentedRoot = reserveRestoreDirectory(testDir, 'documented handoff');
+    const sourceMetadata = {
+      sampleRate: 48000, arrangementStart: { seconds: 0 },
+      trackNamesInOrder: ['Bass', 'Drums'], contributors: ['A. Artist'],
+      syncedAt: '2026-12-16T00:00:00Z',
+      plugins: [{ name: 'Example', vendor: 'Maker', version: '1.0', format: 'VST3' }],
+    };
+    expect(buildRecipientHandoff({ ...input, handoffRoot: documentedRoot, sourceMetadata }, files).ok).toBe(true);
+    expect(JSON.parse(fs.readFileSync(path.join(documentedRoot, 'wavi/session.json'), 'utf8'))).toMatchObject({
+      projectSampleRate: 48000, arrangementStart: { seconds: 0 }, trackNamesInOrder: ['Bass', 'Drums'],
+      sourceVersionMetadata: { contributors: ['A. Artist'], syncedAt: sourceMetadata.syncedAt },
+    });
+    expect(JSON.parse(fs.readFileSync(path.join(documentedRoot, 'wavi/fidelity.json'), 'utf8')).dependencies.publisherPlugins).toEqual(sourceMetadata.plugins);
   });
 
   it('materializes only authorized files and preserves an edited prior checkout', () => {
