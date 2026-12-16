@@ -914,6 +914,13 @@ export function getFileByPath(filePath: string): { id: string } | undefined {
   return db.prepare('SELECT id FROM files WHERE file_path = ?').get(filePath) as { id: string } | undefined;
 }
 
+export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null, key: string | null, duration: number | null): boolean {
+  return db.prepare(`
+    UPDATE files SET bpm = COALESCE(?, bpm), key_note = COALESCE(?, key_note), duration = COALESCE(?, duration)
+    WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
+  `).run(bpm, key, duration, id, checksum).changes > 0;
+}
+
 export function getAllFiles(limit = 500, offset = 0) {
   return db.prepare(`
     SELECT f.*, p.project_name, p.daw_type
@@ -955,8 +962,16 @@ export function updateFileSyncStatus(id: string, status: string, cloudUrl?: stri
   checksum: string; size: number; modifiedAt: string; bpm: number | null; keyNote: string | null; duration: number | null;
 }) {
   if (uploaded) {
-    db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?, bpm = ?, key_note = ?, duration = ? WHERE id = ?')
-      .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, uploaded.bpm, uploaded.keyNote, uploaded.duration, id);
+    db.prepare(`
+      UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?,
+        bpm = CASE WHEN checksum = @checksum THEN COALESCE(@bpm, bpm) ELSE @bpm END,
+        key_note = CASE WHEN checksum = @checksum THEN COALESCE(@key, key_note) ELSE @key END,
+        duration = CASE WHEN checksum = @checksum THEN COALESCE(@duration, duration) ELSE @duration END
+      WHERE id = @id
+    `)
+      .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, {
+        checksum: uploaded.checksum, bpm: uploaded.bpm, key: uploaded.keyNote, duration: uploaded.duration, id,
+      });
   } else {
     db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
       .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);

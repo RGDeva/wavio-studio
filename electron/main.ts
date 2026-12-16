@@ -6,8 +6,8 @@ import os from 'os';
 import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
-import { detectBpm } from './bpmDetector';
-import { analyzeAudio } from './audioAnalyzer';
+import { analyzeImportedAudio } from './audioMetadata';
+import { updateImportedAudioMetadata } from './db';
 import { classifyFile } from './classifier';
 import crypto from 'crypto';
 import { WatcherManager, fileChecksum } from './watcher';
@@ -33,7 +33,7 @@ import { recordedSharePreview } from './brain/shareHistory';
 import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion } from './db';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
-import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, describeWatchedFolders, FolderClassification } from './discovery';
+import { discoverAudioFiles, importDiscoveredFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, describeWatchedFolders, FolderClassification } from './discovery';
 import { registerWaviMediaPrivileges, registerWaviMediaProtocol } from './mediaProtocolRegister';
 import { AssistantLinkRefRegistry, toAssistantSafeLink } from './assistantLinkRefs';
 import {
@@ -1263,7 +1263,7 @@ async function importAudioFile(filePath: string): Promise<string | null> {
   if (!AUDIO_EXTENSIONS.has(ext)) return null;
 
   let stats: fs.Stats;
-  try { stats = fs.statSync(filePath); } catch { return null; }
+  try { stats = await fs.promises.stat(filePath); } catch { return null; }
 
   const now = new Date().toISOString();
   const fileId = crypto.randomUUID();
@@ -1298,36 +1298,20 @@ async function importAudioFile(filePath: string): Promise<string | null> {
   });
 
   // Async: analyze BPM + key
-  Promise.all([
-    detectBpm(filePath).catch(() => null),
-    analyzeAudio(filePath).catch(() => null),
-  ]).then(([bpm, analysis]) => {
-    if (bpm || analysis?.key || analysis?.duration) {
-      upsertStandaloneFile({
-        id: fileId,
-        file_path: filePath,
-        file_name: fileName,
-        file_type: ext.slice(1),
-        file_size: stats.size,
-        bpm,
-        key_note: analysis?.key ?? null,
-        duration: analysis?.duration ?? null,
-        role,
-        created_at: now,
-        modified_at: stats.mtime.toISOString(),
-      });
+  void analyzeImportedAudio(filePath).then(({ bpm, key_note: key, duration }) => {
+    if ((bpm || key || duration) && updateImportedAudioMetadata(id, checksum, bpm, key, duration)) {
       const parts: string[] = [];
       if (bpm) parts.push(`${bpm} BPM`);
-      if (analysis?.key) parts.push(analysis.key);
+      if (key) parts.push(key);
       if (role !== 'unknown') parts.push(role);
       logActivity({
         id: crypto.randomUUID(),
         type: 'file_analyzed',
         message: `${fileName}: ${parts.join(' · ')}`,
-        metadata: { filePath, bpm, key: analysis?.key, duration: analysis?.duration, role },
+        metadata: { filePath, bpm, key, duration, role },
       });
     }
-  });
+  }).catch(() => {});
 
   logActivity({
     id: crypto.randomUUID(),
@@ -3239,21 +3223,25 @@ ipcMain.handle('folders:rescan', async (_e, folderPath: string) => {
 
   const excluded = store.get('excludedPaths', []) as string[];
   const startMs = Date.now();
-  let imported = 0;
-  let duplicates = 0;
 
   const { paths, result } = await discoverAudioFiles(
     { roots: [folderPath], extraRoots: [], excludePaths: excluded, maxFiles: 50_000, maxDurationMs: 120_000, signal },
-    (progress) => { mainWindow?.webContents.send('discovery:progress', progress); },
+    (progress) => {
+      if (discoveryAbortSignal === signal) mainWindow?.webContents.send('discovery:progress', progress);
+    },
   );
 
-  for (const p of paths) {
-    if (signal.aborted) break;
-    if (await checkFileExists(p)) { duplicates++; } else { if (await importAudioFile(p)) imported++; }
+  if (discoveryAbortSignal === signal && !signal.aborted) {
+    mainWindow?.webContents.send('discovery:progress', { phase: 'importing', found: result.found, imported: 0 });
   }
+  const { imported, duplicates } = await importDiscoveredFiles(paths, signal, checkFileExists, importAudioFile);
 
-  discoveryAbortSignal = null;
   const durationMs = Date.now() - startMs;
+  if (discoveryAbortSignal === signal) {
+    discoveryAbortSignal = null;
+    mainWindow?.webContents.send('discovery:progress', { phase: signal.aborted ? 'cancelled' : 'done', found: result.found, imported, duplicates, scanned: result.scanned, permissionErrors: result.permissionErrors });
+  }
+  if (signal.aborted) return { ...result, imported, duplicates, durationMs, cancelled: true, memoryRefreshed: 0 };
 
   // Persist last-scanned timestamp and file count for this folder
   const scanMeta = store.get('folderScanMeta', {}) as Record<string, { lastScanned: string; fileCount: number }>;
@@ -3278,7 +3266,6 @@ ipcMain.handle('folders:rescan', async (_e, folderPath: string) => {
     mainLog(`[brain] rescan refresh failed (scan itself succeeded): ${e?.message}`);
   }
 
-  mainWindow?.webContents.send('discovery:progress', { phase: 'done', found: result.found, imported, duplicates, scanned: result.scanned, permissionErrors: result.permissionErrors });
   return { found: result.found, imported, duplicates, scanned: result.scanned, permissionErrors: result.permissionErrors, durationMs, cancelled: signal.aborted, memoryRefreshed };
 });
 
@@ -4154,8 +4141,6 @@ ipcMain.handle('files:discoverAll', async (_e, opts?: {
   discoveryAbortSignal = signal;
 
   const startMs = Date.now();
-  let imported = 0;
-  let duplicates = 0;
 
   const { paths, result } = await discoverAudioFiles(
     {
@@ -4168,37 +4153,27 @@ ipcMain.handle('files:discoverAll', async (_e, opts?: {
     },
     (progress) => {
       // Send progress to renderer (non-blocking)
-      mainWindow?.webContents.send('discovery:progress', progress);
+      if (discoveryAbortSignal === signal) mainWindow?.webContents.send('discovery:progress', progress);
     },
   );
 
-  if (signal.aborted) {
-    mainWindow?.webContents.send('discovery:progress', { phase: 'cancelled', found: result.found, scanned: result.scanned });
-    return { found: result.found, imported: 0, duplicates: 0, scanned: result.scanned, durationMs: Date.now() - startMs, cancelled: true };
+  if (discoveryAbortSignal === signal && !signal.aborted) {
+    mainWindow?.webContents.send('discovery:progress', { phase: 'importing', found: result.found, imported: 0 });
   }
 
   // Import phase — idempotent per file_path
-  mainWindow?.webContents.send('discovery:progress', { phase: 'importing', found: result.found, imported: 0 });
-  for (const p of paths) {
-    if (signal.aborted) break;
-    // Check for existing record first (count as duplicate, don't re-import)
-    const existingId = await checkFileExists(p);
-    if (existingId) {
-      duplicates++;
-    } else {
-      const id = await importAudioFile(p);
-      if (id) imported++;
-    }
-  }
+  const { imported, duplicates } = await importDiscoveredFiles(paths, signal, checkFileExists, importAudioFile);
 
-  discoveryAbortSignal = null;
   const durationMs = Date.now() - startMs;
 
-  mainWindow?.webContents.send('discovery:progress', {
-    phase: 'done', found: result.found, imported, duplicates,
-    permissionErrors: result.permissionErrors, scanned: result.scanned,
-  });
-  mainWindow?.webContents.send('watcher:event', { type: 'files_imported', count: imported });
+  if (discoveryAbortSignal === signal) {
+    discoveryAbortSignal = null;
+    mainWindow?.webContents.send('discovery:progress', {
+      phase: signal.aborted ? 'cancelled' : 'done', found: result.found, imported, duplicates,
+      permissionErrors: result.permissionErrors, scanned: result.scanned,
+    });
+  }
+  if (imported || !signal.aborted) mainWindow?.webContents.send('watcher:event', { type: 'files_imported', count: imported });
 
   return {
     found: result.found,
@@ -4207,7 +4182,7 @@ ipcMain.handle('files:discoverAll', async (_e, opts?: {
     scanned: result.scanned,
     permissionErrors: result.permissionErrors,
     durationMs,
-    cancelled: false,
+    cancelled: signal.aborted,
     limitReached: result.found >= (opts?.maxFiles ?? 50_000),
   };
 });
@@ -4215,7 +4190,6 @@ ipcMain.handle('files:discoverAll', async (_e, opts?: {
 ipcMain.handle('files:discoverCancel', () => {
   if (discoveryAbortSignal) {
     discoveryAbortSignal.aborted = true;
-    discoveryAbortSignal = null;
   }
 });
 

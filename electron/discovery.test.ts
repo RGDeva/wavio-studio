@@ -22,7 +22,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, writeFileSync, mkdtempSync, rmSync } from 'fs';
+import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'fs';
+import { createRequire } from 'node:module';
+import ts from 'typescript';
 import { join, sep } from 'path';
 import { tmpdir } from 'os';
 import { shouldSkipDirTest, AUDIO_EXTS } from './discovery.test.helpers';
@@ -395,5 +397,66 @@ describe("DAW package projects (.logicx / .band) are one project, not a folder t
   it("treats a GarageBand .band package the same way", () => {
     expect(PACKAGE_PROJECT_EXTS.has(".band")).toBe(true);
     expect(PACKAGE_PROJECT_EXTS.has(".logicx")).toBe(true);
+  });
+});
+
+describe('responsive library discovery', () => {
+  let root: string;
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'wavi-discovery-')); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it('allows cancellation while walking the current root', async () => {
+    for (let i = 0; i < 600; i++) writeFileSync(join(root, `${i}.wav`), '');
+    const { discoverAudioFiles } = await import('./discovery');
+    const signal = { aborted: false };
+    const { paths } = await discoverAudioFiles({ roots: [root], signal }, () => {
+      setImmediate(() => { signal.aborted = true; });
+    });
+    expect(paths.length).toBeLessThan(600);
+    expect(signal.aborted).toBe(true);
+  });
+
+  it('allows cancellation even when every lookup is a synchronous duplicate', async () => {
+    const { importDiscoveredFiles } = await import('./discovery');
+    const signal = { aborted: false };
+    const paths = Array.from({ length: 500 }, (_, index) => String(index));
+    setImmediate(() => { signal.aborted = true; });
+    const result = await importDiscoveredFiles(paths, signal, () => true, async () => true);
+    expect(result).toEqual({ imported: 0, duplicates: 100 });
+  });
+
+  it('processes the compiled metadata worker and serves a main-thread callback before analysis completes', async () => {
+    for (const name of ['audioMetadata', 'audioMetadataWorker', 'audioAnalyzer', 'bpmDetector']) {
+      const source = readFileSync(join(__dirname, `${name}.ts`), 'utf8');
+      const compiled = ts.transpileModule(source, {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+      });
+      writeFileSync(join(root, `${name}.js`), compiled.outputText);
+    }
+    const wav = Buffer.alloc(44 + 8000 * 2);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(8000, 24);
+    wav.writeUInt32LE(16000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(wav.length - 44, 40);
+    const file = join(root, 'one-second.wav');
+    writeFileSync(file, wav);
+    const metadata = createRequire(import.meta.url)(join(root, 'audioMetadata.js')) as typeof import('./audioMetadata');
+    const results = Promise.all([
+      metadata.analyzeImportedAudio(file),
+      metadata.analyzeImportedAudio(join(root, 'missing.wav')),
+    ]);
+    expect(await Promise.race([results, new Promise(resolve => setImmediate(() => resolve('IPC turn')))])).toBe('IPC turn');
+    expect(await results).toEqual([
+      { bpm: null, key_note: null, duration: 1 },
+      { bpm: null, key_note: null, duration: null },
+    ]);
   });
 });

@@ -27,6 +27,7 @@ import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native
 import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject, upsertStandaloneFile } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
+import { updateImportedAudioMetadata } from './db';
 
 vi.mock('better-sqlite3', async () => {
   const { NATIVE_SQLITE_PATH } = await import('./test-helpers/native-sqlite');
@@ -36,6 +37,25 @@ vi.mock('./audioMetadata', async (importOriginal) => ({
   ...await importOriginal<typeof import('./audioMetadata')>(),
   readAudioMetadata: vi.fn(async () => ({ bpm: null, key_note: null, duration: null })),
 }));
+
+it('only applies asynchronous analysis to the matching imported revision', () => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const imported = { id: 'take', file_path: '/recordings/Take.wav', file_name: 'Take.wav', file_size: 10,
+      file_type: 'wav', checksum: 'original', created_at: '2026-10-01', modified_at: '2026-10-01' };
+    upsertStandaloneFile(imported);
+    expect(updateImportedAudioMetadata(imported.id, 'original', 120, 'C major', 10)).toBe(true);
+    updateFileSyncStatus(imported.id, 'synced', 'url', 'asset', {
+      checksum: 'original', size: 10, modifiedAt: '2026-10-01', bpm: null, keyNote: null, duration: null,
+    });
+    expect(getFileById(imported.id)).toMatchObject({ checksum: 'original', bpm: 120, duration: 10 });
+    upsertStandaloneFile({ ...imported, checksum: 'replacement', file_size: 20, modified_at: '2026-10-02' });
+    expect(updateImportedAudioMetadata(imported.id, 'original', 140, 'D major', 12)).toBe(false);
+    expect(getFileById(imported.id)).toMatchObject({ checksum: 'replacement', bpm: 120, duration: 10 });
+  } finally {
+    db.close();
+  }
+});
 
 it('keeps a deleted mix missing until the same path is observed on disk again', () => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-reexport-db-'));
