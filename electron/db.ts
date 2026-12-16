@@ -1216,7 +1216,12 @@ export function createVersion(version: {
     .run(version.project_id);
 }
 
-export function getVersionsByProject(projectId: string) {
+export function getVersionsByProject(projectId: string, scope: 'history' | 'confirmed-project' = 'history') {
+  if (scope === 'confirmed-project') {
+    return db.prepare(
+      "SELECT * FROM versions WHERE project_id = ? AND version_type = 'project' AND confirmed = 1 ORDER BY created_at DESC, rowid DESC LIMIT 2"
+    ).all(projectId);
+  }
   return db.prepare(
     'SELECT * FROM versions WHERE project_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50'
   ).all(projectId);

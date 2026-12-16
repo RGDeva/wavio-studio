@@ -64,7 +64,7 @@ export function SavedSkillsPanel({ projectId }: { projectId: string }) {
       version: 1, tool: 'run_saved_skill', arguments: { ...selector, inputs: { projectId } },
     }).catch(() => ({ status: 'unavailable', reason: 'Could not run this skill.' } as const));
     if (current !== epoch.current) return;
-    if (result.status === 'preview') setPreview(result);
+    if (result.status === 'preview' && 'previewId' in result) setPreview(result);
     else if (result.status === 'executed') setOutput(result);
     else setMessage(('reason' in result ? result.reason : undefined) ?? 'Saved skill unavailable.');
     setBusy(false);

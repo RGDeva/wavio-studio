@@ -1,0 +1,158 @@
+import { randomUUID } from 'node:crypto';
+
+export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private_link'
+  | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics';
+
+export type AgentCommandResult =
+  | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[] } }
+  | { status: 'preview'; approval: { token: string; summary: string } }
+  | { status: 'denied' | 'unavailable' | 'not_found' | 'ambiguous' | 'expired'; reason: string };
+
+export type LinkOptions = { allowDownload: boolean; expiresAt: string | null };
+type Failure = Extract<AgentCommandResult, { reason: string }>;
+type LinkPlan = { fingerprint: string; summary: string };
+type Observed = { summary: string; evidence: string[] };
+type LinkCommands = {
+  preview: (id: string) => Promise<LinkPlan | Failure>;
+  create: (id: string, options: LinkOptions, fingerprint: string) => Promise<Observed | Failure>;
+  analytics: (id: string, linkId?: string) => Promise<Observed | Failure>;
+};
+
+function linkOptions(args: Record<string, unknown>, now: number): LinkOptions | Failure {
+  if (args.allowDownload !== undefined && args.allowDownload !== 'true' && args.allowDownload !== 'false') {
+    return { status: 'denied', reason: 'Download permission must be true or false.' };
+  }
+  if (args.allowStream !== undefined && args.allowStream !== 'true') {
+    return { status: 'denied', reason: 'Private review links require an enabled streaming preview.' };
+  }
+  if (args.allowComment !== undefined && args.allowComment !== 'true') {
+    return { status: 'denied', reason: 'The private Project Link contract requires comment mode.' };
+  }
+  const expires = args.expiresAt === undefined ? null : Date.parse(args.expiresAt as string);
+  if (expires !== null && (!Number.isFinite(expires) || expires <= now)) {
+    return { status: 'denied', reason: 'Provide a future expiry timestamp.' };
+  }
+  return { allowDownload: args.allowDownload === 'true', expiresAt: expires === null ? null : new Date(expires).toISOString() };
+}
+
+interface Version {
+  id: string;
+  label: string;
+  created_at: string;
+  file_size: number;
+  checksum: string | null;
+  version_type: string;
+  confirmed: number;
+}
+
+type IndexedFile = { id: string; file_name: string; file_path: string };
+
+const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const basenameWords = (fileName: string) => words(fileName.replace(/\.[^.]+$/, ''));
+
+export function isIndexedAudioStem(file: IndexedFile): boolean {
+  if (!/\.(wav|aiff?|flac|mp3|m4a|aac|ogg|opus)$/i.test(file.file_name)) return false;
+  const underStemsFolder = file.file_path.toLowerCase().split(/[/\\]/).slice(0, -1).includes('stems');
+  const name = basenameWords(file.file_name);
+  return underStemsFolder || (name.includes('stem') && !name.some(word => ['take', 'reference', 'ref'].includes(word)));
+}
+
+interface CommandDependencies {
+  session: () => string | null;
+  project: (id: string) => { name: string; source: string } | null;
+  versions: (id: string) => Version[];
+  files: (id: string) => IndexedFile[];
+  package: (id: string) => Promise<{ root: string; assets: number } | null>;
+  links?: LinkCommands;
+  now?: () => number;
+}
+
+export function createAgentCommandExecutor(deps: CommandDependencies) {
+  const approvals = new Map<string, { tool: AgentCommand; session: string; projectId: string; source: string; expires: number;
+    link?: { fingerprint: string; options: LinkOptions } }>();
+  const now = deps.now ?? Date.now;
+  return async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
+    const session = deps.session();
+    if (!session) return { status: 'denied', reason: 'Sign in to Wavi Studio first.' };
+    const projectId = args.projectId as string;
+    const project = deps.project(projectId);
+    if (!project) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
+    const receipt = (summary: string, evidence: string[]): AgentCommandResult =>
+      ({ status: 'verified', receipt: { tool, projectId, summary, evidence } });
+    if (tool === 'link_listener_analytics') {
+      if (!deps.links) return { status: 'unavailable', reason: 'Link Insights is not connected.' };
+      const result = await deps.links.analytics(projectId, args.linkId as string | undefined);
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result : receipt(result.summary, result.evidence);
+    }
+    if (tool === 'find_stem') {
+      const role = words(args.role as string).join(' ');
+      const files = role ? deps.files(projectId).filter(file =>
+        isIndexedAudioStem(file) &&
+        ` ${basenameWords(file.file_name).join(' ')} `.includes(` ${role} `)) : [];
+      if (files.length > 1) return { status: 'ambiguous', reason: `Which stem? ${files.map(file => file.file_name).join(', ')}.` };
+      if (!files.length) return { status: 'not_found', reason: 'No indexed stem matches that role.' };
+      return receipt(`Found ${files[0].file_name} in ${project.name} (indexed stem).`, [files[0].id]);
+    }
+    if (tool === 'find_latest_version' || tool === 'diff_versions') {
+      const versions = deps.versions(projectId).filter(version => version.confirmed && version.version_type === 'project');
+      const [latest, previous] = versions;
+      if (!latest || (tool === 'diff_versions' && !previous)) {
+        return { status: 'not_found', reason: tool === 'diff_versions' ? 'Two confirmed project versions are required.' : 'No confirmed project version is indexed.' };
+      }
+      if (tool === 'find_latest_version') {
+        return receipt(`Latest indexed version of ${project.name}: ${latest.label}, ${latest.created_at}.`, [latest.id]);
+      }
+      const content = previous.checksum && latest.checksum
+        ? (previous.checksum === latest.checksum ? 'The project-file checksums match.' : 'The project-file checksums differ.')
+        : 'One or both checksums are unavailable.';
+      return receipt(`Indexed version comparison for ${project.name}: ${previous.label} (${previous.created_at}, ${previous.file_size} bytes) → ${latest.label} (${latest.created_at}, ${latest.file_size} bytes). ${content} Track/plugin edits are not available.`,
+        [previous.id, latest.id]);
+    }
+    if (tool !== 'prepare_fl_studio_package' && tool !== 'create_private_link') {
+      return { status: 'unavailable', reason: 'This command requires the versioned Wavi player.' };
+    }
+    if (args.approvalToken === undefined) {
+      let summary = `Prepare a local portable package for ${project.name} for an FL Studio collaborator? Studio writes a separate folder; it does not share files or convert a project to .flp.`;
+      let link: { fingerprint: string; options: LinkOptions } | undefined;
+      if (tool === 'create_private_link') {
+        if (!deps.links) return { status: 'unavailable', reason: 'Private Project Links are not connected.' };
+        const options = linkOptions(args, now());
+        if ('status' in options) return options;
+        const plan = await deps.links.preview(projectId);
+        if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+        if ('status' in plan) return plan;
+        link = { fingerprint: plan.fingerprint, options };
+        summary = `Create an invite-only Project Link for ${project.name}? ${plan.summary} Streaming and comments enabled; downloads ${options.allowDownload ? 'allowed' : 'disabled'}; ${options.expiresAt ? `expires ${options.expiresAt}` : 'no expiry'}. No invitations will be sent.`;
+      }
+      for (const [token, approval] of approvals) {
+        if (approval.expires <= now() || approval.session !== session) approvals.delete(token);
+      }
+      if (approvals.size >= 32) return { status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' };
+      const token = randomUUID();
+      approvals.set(token, { tool, session, projectId, source: project.source, expires: now() + 120_000, link });
+      return { status: 'preview', approval: { token, summary } };
+    }
+    const token = args.approvalToken as string;
+    const approval = approvals.get(token);
+    if (!approval || approval.expires <= now()) return { status: 'expired', reason: 'Approval expired or was already used. Request a new preview.' };
+    if (approval.tool !== tool || approval.session !== session || approval.projectId !== projectId || approval.source !== project.source) {
+      return { status: 'denied', reason: 'The approval does not match this session and project.' };
+    }
+    approvals.delete(token);
+    if (tool === 'create_private_link') {
+      if (!deps.links || !approval.link) return { status: 'unavailable', reason: 'Private Project Links are not connected.' };
+      if (approval.link.options.expiresAt && Date.parse(approval.link.options.expiresAt) <= now()) {
+        return { status: 'expired', reason: 'The requested expiry passed. Request a new preview.' };
+      }
+      const result = await deps.links.create(projectId, approval.link.options, approval.link.fingerprint);
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result : receipt(result.summary, result.evidence);
+    }
+    const result = await deps.package(projectId);
+    if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+    return result && result.assets > 0
+      ? receipt(`Verified local FL Studio handoff: ${result.assets} assets in ${result.root}. Nothing was shared.`, [result.root])
+      : { status: 'unavailable', reason: 'Studio could not verify a handoff with assets. A partial folder may exist.' };
+  };
+}

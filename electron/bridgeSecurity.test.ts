@@ -306,23 +306,34 @@ describe('GET /v1/capabilities', () => {
   it('validates and dispatches every advertised tool and argument variant', async () => {
     const handlers = {
       navigateToComment: vi.fn(async () => ({ status: 'not_found' as const })),
+      playSection: vi.fn(async () => ({ status: 'not_found' as const })),
       playLatestMix: vi.fn(async () => ({ status: 'not_found' as const })),
       runSavedSkill: vi.fn(() => ({ status: 'not_found' as const, reason: 'Not found' })),
+      agentCommand: vi.fn(async () => ({ status: 'not_found' as const, reason: 'Not found' })),
     };
     const execute = createStudioActionExecutor(handlers);
     const projectId = project.id;
     const inputs = { projectId };
     const cases = {
-      navigate_to_comment: [{ projectId, query: "Take me to Maya's note" }, { projectId, commentId: 'note-1' }],
+      navigate_to_comment: [{ projectId, query: "Take me to Maya's note" }, { projectId, commentId: 'note-1' }, { projectId, author: 'Maya' }],
       play_latest_mix: [{ projectId }],
       run_saved_skill: [{ inputs, skillId: 'skill-1' }, { inputs, skillName: 'Export preset' }, { inputs, previewId: 'preview-1' }],
       show_export_checklist: [{ projectId }, { projectId, previewId: 'preview-1' }],
+      find_latest_version: [{ projectId }],
+      find_stem: [{ projectId, role: 'bass' }],
+      create_private_link: [{ projectId }, { projectId, allowDownload: 'true', allowStream: 'true', allowComment: 'true', expiresAt: '2030-01-01T00:00:00Z' }, { projectId, approvalToken: 'approval-1' }],
+      play_section: [{ projectId }, { projectId, commentId: 'note-1' }, { projectId, position: '1:02' }, { projectId, position: '1:02', versionId: 'v1' }],
+      diff_versions: [{ projectId }],
+      prepare_fl_studio_package: [{ projectId }, { projectId, approvalToken: 'approval-1' }],
+      link_listener_analytics: [{ projectId }, { projectId, linkId: 'example' }],
     };
     const { tools } = studioCapabilities([project]);
     expect(tools.map(tool => tool.tool)).toEqual(Object.keys(cases));
     for (const [tool, variants] of Object.entries(cases)) {
       for (const args of variants) {
-        expect(await execute({ version: 1, tool, arguments: args })).toMatchObject({ status: 'not_found' });
+        expect(await execute({ version: 1, tool, arguments: args })).toMatchObject({
+          status: tool === 'play_section' && Object.keys(args).length === 1 ? 'unavailable' : 'not_found',
+        });
         expect(await execute({ version: 1, tool, arguments: { ...args, extra: true } })).toMatchObject({ status: 'denied' });
       }
     }
@@ -331,9 +342,11 @@ describe('GET /v1/capabilities', () => {
     } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'play_latest_mix', arguments: { projectId: ' ' } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'not_a_tool', arguments: { projectId } })).toMatchObject({ status: 'denied' });
-    expect(handlers.navigateToComment).toHaveBeenCalledTimes(2);
+    expect(handlers.navigateToComment).toHaveBeenCalledTimes(4);
+    expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(10);
   });
 });
 
