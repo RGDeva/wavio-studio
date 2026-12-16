@@ -118,17 +118,17 @@ export function RemotePage() {
     <div className="h-full overflow-y-auto p-6 space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-lg font-semibold text-white flex items-center gap-2">
-            <Radio className="w-5 h-5 text-cyan-400" />
+          <h1 className="text-lg font-semibold text-fg flex items-center gap-2">
+            <Radio className="w-5 h-5 text-primary" />
             Studio Remote & Pending References
           </h1>
-          <p className="text-xs text-white/40 mt-0.5">
+          <p className="text-xs text-fg-tertiary mt-0.5">
             Paired owner-only mobile remote control and collaborator reference-take review before DAW import.
           </p>
         </div>
         <button
           onClick={loadAll}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-white/70 transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-layer-2 hover:bg-layer-3 text-xs text-fg-secondary transition-colors"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           Refresh
@@ -136,29 +136,29 @@ export function RemotePage() {
       </div>
 
       {statusMsg && (
-        <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+        <div className="rounded-lg border border-success/20 bg-success/10 px-3 py-2 text-xs text-success">
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+        <div className="rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2 text-xs text-destructive">
           {errorMsg}
         </div>
       )}
 
       {/* Studio Remote Pairing */}
-      <section className="rounded-xl border border-white/10 bg-[#111] p-4 space-y-4">
+      <section className="rounded-xl border border-hairline-strong bg-surface p-4 space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="text-sm font-medium text-white">Mobile Device Pairing</h2>
-            <p className="text-xs text-white/40">
+            <h2 className="text-sm font-medium text-fg">Mobile Device Pairing</h2>
+            <p className="text-xs text-fg-tertiary">
               Scoped, expiring sessions over authenticated HTTPS. No raw DAW ports are exposed.
             </p>
           </div>
           <button
             onClick={handleGenerateCode}
             disabled={busy}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black text-xs font-semibold disabled:opacity-50 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold disabled:opacity-50 transition-colors"
           >
             <KeyRound className="w-3.5 h-3.5" />
             Generate Pairing Code
@@ -166,15 +166,15 @@ export function RemotePage() {
         </div>
 
         {pairingCode && (
-          <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-3 flex items-center justify-between">
+          <div className="rounded-lg border border-primary/30 bg-primary/10 p-3 flex items-center justify-between">
             <div>
-              <div className="text-[11px] uppercase tracking-wider text-cyan-300">Pairing Code (5 min TTL)</div>
-              <div className="font-mono text-2xl font-bold tracking-[0.25em] text-white mt-0.5">
+              <div className="text-meta uppercase tracking-wider text-primary">Pairing Code (5 min TTL)</div>
+              <div className="font-mono text-2xl font-bold tracking-[0.25em] text-fg mt-0.5">
                 {pairingCode}
               </div>
             </div>
             {pairingExpiresAt && (
-              <div className="text-xs text-cyan-200/70">
+              <div className="text-xs text-fg-secondary">
                 Expires {new Date(pairingExpiresAt).toLocaleTimeString()}
               </div>
             )}
@@ -183,26 +183,26 @@ export function RemotePage() {
 
         <div className="space-y-2">
           {sessions.length === 0 ? (
-            <p className="text-xs text-white/30">No paired mobile sessions yet.</p>
+            <p className="text-xs text-fg-quaternary">No paired mobile sessions yet.</p>
           ) : (
             sessions.map((s) => (
               <div
                 key={s.id}
-                className="flex items-center justify-between rounded-lg border border-white/5 bg-black/50 px-3 py-2.5 text-xs"
+                className="flex items-center justify-between rounded-lg border border-hairline bg-background/50 px-3 py-2.5 text-xs"
               >
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
-                    <span className="font-medium text-white">
+                    <ShieldCheck className="w-3.5 h-3.5 text-primary" />
+                    <span className="font-medium text-fg">
                       {s.mobile_device_name || 'Awaiting mobile claim'}
                     </span>
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-white/60">
+                    <span className="rounded bg-layer-3 px-1.5 py-0.5 text-meta text-fg-secondary">
                       {s.status}
                     </span>
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {s.scopes.map((sc) => (
-                      <span key={sc} className="rounded bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+                      <span key={sc} className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-meta text-primary">
                         {sc}
                       </span>
                     ))}
@@ -212,7 +212,7 @@ export function RemotePage() {
                   <button
                     onClick={() => handleRevoke(s.id)}
                     disabled={busy}
-                    className="flex items-center gap-1 text-red-400 hover:text-red-300"
+                    className="flex items-center gap-1 text-destructive hover:text-destructive/80"
                   >
                     <ShieldOff className="w-3.5 h-3.5" />
                     Revoke
@@ -225,19 +225,19 @@ export function RemotePage() {
       </section>
 
       {/* Pending Mobile Reference Takes */}
-      <section className="rounded-xl border border-white/10 bg-[#111] p-4 space-y-3">
+      <section className="rounded-xl border border-hairline-strong bg-surface p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Mic className="w-4 h-4 text-cyan-400" />
-            <h2 className="text-sm font-medium text-white">
+            <Mic className="w-4 h-4 text-primary" />
+            <h2 className="text-sm font-medium text-fg">
               Pending Reference Takes ({pendingTakes.length})
             </h2>
           </div>
-          <span className="text-[11px] text-white/40">Preview & approve before DAW import</span>
+          <span className="text-meta text-fg-tertiary">Preview & approve before DAW import</span>
         </div>
 
         {takes.length === 0 ? (
-          <p className="text-xs text-white/30">
+          <p className="text-xs text-fg-quaternary">
             No mobile reference takes uploaded yet. Collaborators can record reference takes from the mobile review page.
           </p>
         ) : (
@@ -245,28 +245,28 @@ export function RemotePage() {
             {takes.map((take) => (
               <div
                 key={take.id}
-                className="rounded-lg border border-white/10 bg-black/60 p-3 space-y-2 text-xs"
+                className="rounded-lg border border-hairline-strong bg-background/60 p-3 space-y-2 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <span className="font-medium text-white">{take.recorded_by_name}</span>
-                    <span className="text-white/40">
+                    <span className="font-medium text-fg">{take.recorded_by_name}</span>
+                    <span className="text-fg-tertiary">
                       {' '}· Project {take.project_id} ({take.version_id || 'latest'})
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
                     {take.input_source === 'controlled_test_input' && (
-                      <span className="rounded bg-purple-500/15 px-1.5 py-0.5 text-[10px] text-purple-300">
+                      <span className="rounded bg-info/15 px-1.5 py-0.5 text-meta text-info">
                         Controlled Test Input
                       </span>
                     )}
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      className={`rounded px-1.5 py-0.5 text-meta font-medium ${
                         take.review_status === 'approved'
-                          ? 'bg-emerald-500/15 text-emerald-300'
+                          ? 'bg-success/15 text-success'
                           : take.review_status === 'rejected'
-                            ? 'bg-red-500/15 text-red-300'
-                            : 'bg-amber-500/15 text-amber-300'
+                            ? 'bg-destructive/15 text-destructive'
+                            : 'bg-warning/15 text-warning'
                       }`}
                     >
                       {take.review_status}
@@ -274,16 +274,16 @@ export function RemotePage() {
                   </div>
                 </div>
 
-                <div className="text-white/50 font-mono text-[11px]">
+                <div className="text-fg-tertiary font-mono text-meta">
                   Anchor {take.playback_position_sec.toFixed(2)}s · {take.duration_sec.toFixed(2)}s @ {take.sample_rate} Hz
                   {take.latency_ms !== null ? ` · Latency ${take.latency_ms} ms` : ' · Latency unknown'}
                 </div>
 
                 <div
-                  className={`flex items-center gap-1.5 rounded px-2 py-1 text-[11px] ${
+                  className={`flex items-center gap-1.5 rounded px-2 py-1 text-meta ${
                     take.alignment_status === 'aligned'
-                      ? 'bg-emerald-500/10 text-emerald-300'
-                      : 'bg-amber-500/10 text-amber-300'
+                      ? 'bg-success/10 text-success'
+                      : 'bg-warning/10 text-warning'
                   }`}
                 >
                   {take.alignment_status === 'aligned' ? (
@@ -298,7 +298,7 @@ export function RemotePage() {
                   </span>
                 </div>
 
-                {take.notes && <p className="text-white/70">{take.notes}</p>}
+                {take.notes && <p className="text-fg-secondary">{take.notes}</p>}
 
                 {take.audio_url && (
                   <audio controls src={take.audio_url} className="w-full h-8" />
@@ -309,7 +309,7 @@ export function RemotePage() {
                     <button
                       onClick={() => handleReviewTake(take.id, 'approved')}
                       disabled={busy}
-                      className="flex items-center gap-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/30 px-2.5 py-1 text-emerald-300 font-medium"
+                      className="flex items-center gap-1 rounded-md bg-success/20 hover:bg-success/30 border border-success/30 px-2.5 py-1 text-success font-medium"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Approve for DAW Import
@@ -317,7 +317,7 @@ export function RemotePage() {
                     <button
                       onClick={() => handleReviewTake(take.id, 'rejected')}
                       disabled={busy}
-                      className="flex items-center gap-1 rounded-md bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 px-2.5 py-1 text-red-300"
+                      className="flex items-center gap-1 rounded-md bg-destructive/10 hover:bg-destructive/20 border border-destructive/20 px-2.5 py-1 text-destructive"
                     >
                       <XCircle className="w-3.5 h-3.5" />
                       Reject
