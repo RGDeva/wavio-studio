@@ -310,7 +310,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                   className="flex items-center justify-center gap-1.5 py-2.5 bg-layer-2 hover:bg-layer-3 text-fg-quaternary text-xs font-medium rounded-lg transition-colors"
                 >
                   <Package className="w-3.5 h-3.5" />
-                  Prepare for FL Studio
+                  Prepare WAV Stems for FL Studio
                 </button>
               </div>
             </div>
@@ -369,7 +369,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 className="w-full flex items-center justify-center gap-2 py-2.5 bg-layer-3 hover:bg-layer-4 text-fg-secondary text-sm font-medium rounded-xl transition-colors"
               >
                 <Package className="w-4 h-4" />
-                Prepare for FL Studio
+                Prepare WAV Stems for FL Studio
               </button>
             </div>
           )}
@@ -409,7 +409,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                   <p className="text-sm font-semibold text-white">{lastMode.current ? 'Portable Handoff Ready' : 'Project Restored'}</p>
                   <p className="text-xs text-fg-quaternary mt-0.5 font-mono break-all">{result.projectDir}</p>
                   {portableTarget.current === 'fl-studio' && (
-                    <p className="text-xs text-fg-secondary mt-2">Read wavi/PORTABLE.md, then import the WAV stems into the FL Studio Playlist. No FL Studio project was created.</p>
+                    <p className="text-xs text-fg-secondary mt-2">Read wavi/PORTABLE.md, then manually import the WAV stems into the FL Studio Playlist. A mixdown is not a stem. No FL Studio project was created.</p>
                   )}
                 </div>
               </div>

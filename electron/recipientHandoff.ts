@@ -5,6 +5,8 @@ import { isSafeRestorePath } from './restoreArchive';
 import { planPortableHandoff, type HandoffInput } from './portablePackage';
 import { materializeHandoff } from './portableMaterialize';
 
+const FL_STEM_REQUIRED = 'Preparing for FL Studio requires at least one importable WAV stem. A mixdown or project file alone is not enough.';
+
 export interface RecipientFile {
   file_name: string;
   relative_path?: string;
@@ -77,12 +79,21 @@ export function buildRecipientHandoff(
       };
     }),
   });
-  if (!plan.refusal && !plan.copies.length) throw new Error('This link has no files usable in a portable handoff.');
-  return materializeHandoff(plan, {
+  const isFlHandoff = input.targetDawId === 'fl-studio';
+  const isWavStem = (copy: { bucket: string; to: string }) => copy.bucket === 'stems' && path.extname(copy.to).toLowerCase() === '.wav';
+  if (!plan.refusal) {
+    if (isFlHandoff && !plan.copies.some(isWavStem)) throw new Error(FL_STEM_REQUIRED);
+    if (!plan.copies.length) throw new Error('This link has no files usable in a portable handoff.');
+  }
+  const result = materializeHandoff(plan, {
     mkdirSync: fs.mkdirSync,
     readFileSync: fs.readFileSync,
     writeFileSync: (p, data, encoding) => fs.writeFileSync(p, data, { encoding, flag: 'wx' }),
     statSync: fs.statSync,
     sha256: data => createHash('sha256').update(data).digest('hex'),
   });
+  if (isFlHandoff && result.ok && !result.verified.some(file => isWavStem(file) && file.sampleRate)) {
+    return { ...result, ok: false, error: FL_STEM_REQUIRED };
+  }
+  return result;
 }

@@ -30,6 +30,30 @@ describe('recipient handoff', () => {
     expect(() => checkRecipientArchive(files, ['Exports/Mix.wav', 'Exports/Mix.wav'])).toThrow('duplicate');
   });
 
+  it.each([
+    { file_name: 'Project.als', role: 'project' },
+    { file_name: 'Mix.wav', role: 'audio' },
+    { file_name: 'Bass.txt', role: 'stem' },
+  ])('refuses an FL Studio handoff with only $file_name', (file) => {
+    const sourceProjectDir = reserveRestoreDirectory(testDir, 'source');
+    fs.writeFileSync(path.join(sourceProjectDir, file.file_name), 'fixture');
+    expect(() => buildRecipientHandoff({
+      sourceProjectDir, handoffRoot: path.join(testDir, 'handoff'), projectName: 'Project',
+      sourceDawId: 'ableton', targetDawId: 'fl-studio', generatedAt: '2026-12-17T00:00:00Z',
+    }, [file])).toThrow('at least one importable WAV stem');
+  });
+
+  it('does not report a malformed WAV stem as importable', () => {
+    const sourceProjectDir = reserveRestoreDirectory(testDir, 'source');
+    fs.writeFileSync(path.join(sourceProjectDir, 'Bass.wav'), 'not WAV audio');
+    expect(buildRecipientHandoff({
+      sourceProjectDir, handoffRoot: path.join(testDir, 'handoff'), projectName: 'Project',
+      sourceDawId: 'ableton', targetDawId: 'fl-studio', generatedAt: '2026-12-17T00:00:00Z',
+    }, [{ file_name: 'Bass.wav', role: 'stem' }])).toMatchObject({
+      ok: false, error: expect.stringContaining('at least one importable WAV stem'),
+    });
+  });
+
   it('produces an FL Studio handoff with verified WAV metadata and no invented arrangement', () => {
     const sourceProjectDir = reserveRestoreDirectory(testDir, 'source');
     const handoffRoot = reserveRestoreDirectory(testDir, 'FL Studio');
