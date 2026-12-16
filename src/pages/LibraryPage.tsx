@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, AudioLines, Cloud, File as FileIcon, Folder, HardDrive, Music2, Pause, Play, Plus, RefreshCw, Search, Star } from 'lucide-react';
 import { api, type WatchedFolder } from '../lib/api';
 import { cn, formatBytes, formatRelativeTime, truncatePath } from '../lib/utils';
-import { fileAvailability, isInWatchedFolder, LIBRARY_FILTERS, localAudioUrl, matchesLibraryFilter, type IndexedFile, type LibraryFilter } from '../lib/studioLibrary';
+import { fileAvailability, isInWatchedFolder, LIBRARY_FILTERS, libraryFilterRows, localAudioUrl, matchesLibraryFilter, type IndexedFile, type LibraryFilter } from '../lib/studioLibrary';
 import { Button } from '../components/ui/Button';
 import { IconButton } from '../components/ui/IconButton';
 import { Input } from '../components/ui/Input';
@@ -136,7 +136,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
 
   const displayed = useMemo(() => {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const matching = files.filter(file => {
+    const matching = libraryFilterRows(files, projects, filter).filter(file => {
       if (folder && !isInWatchedFolder(file.file_path, folder)) return false;
       if (!matchesLibraryFilter(file, filter, favorites)) return false;
       const metadata = [file.file_name, file.project_name, file.role, file.daw_type, file.bpm, file.key_note, file.file_type].join(' ').toLowerCase();
@@ -146,7 +146,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
     if (sort === 'duration') return matching.sort((a, b) => (b.duration ?? -1) - (a.duration ?? -1));
     if (sort === 'size') return matching.sort((a, b) => b.file_size - a.file_size);
     return matching;
-  }, [favorites, files, filter, folder, query, sort]);
+  }, [favorites, files, projects, filter, folder, query, sort]);
 
   const recents = useMemo(() => [...projects].sort((a, b) => b.modified_at.localeCompare(a.modified_at)).slice(0, 3), [projects]);
   const dependencyWarnings = useMemo(() => {
@@ -233,8 +233,8 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
           {failure ? <ErrorState title="Couldn’t read the library" description="The local index did not respond." onRetry={refresh} /> : loading ? (
             <p role="status" className="px-4 py-8 text-sm text-fg-tertiary">Loading indexed files…</p>
           ) : !rows.length ? (
-            <EmptyState icon={AudioLines} title={files.length ? 'No matching files' : 'Your library is empty'}
-              description={files.length ? 'Try another filter, folder or search term.' : 'Add files or watch a folder to start indexing your work.'} />
+            <EmptyState icon={AudioLines} title={files.length || projects.length ? 'No matching files' : 'Your library is empty'}
+              description={files.length || projects.length ? 'Try another filter, folder or search term.' : 'Add files or watch a folder to start indexing your work.'} />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[660px] table-fixed text-left">

@@ -1,4 +1,4 @@
-import type { LibraryFile } from '../types';
+import type { LibraryFile, Project } from '../types';
 
 export type IndexedFile = Omit<LibraryFile, 'project_id'> & {
   project_id: string | null;
@@ -49,6 +49,24 @@ export function matchesLibraryFilter(file: IndexedFile, filter: LibraryFilter, f
     case 'versions': return ['mix', 'master'].includes(file.role) || /\b(?:v(?:ersion)?\s*\d+)\b/i.test(file.file_name);
     case 'favorites': return favorites.has(file.id);
   }
+}
+
+export function libraryFilterRows(files: IndexedFile[], projects: Project[], filter: LibraryFilter) {
+  if (filter !== 'ableton' && filter !== 'fl') return files;
+  const type = filter === 'ableton' ? 'als' : 'flp';
+  const indexedPaths = new Set(files.map(file => file.file_path));
+  const sessions = projects.flatMap((project): IndexedFile[] => {
+    const fileName = project.file_path.split(/[/\\]/).pop();
+    if (!fileName?.toLowerCase().endsWith(`.${type}`) || indexedPaths.has(project.file_path)) return [];
+    return [{
+      id: project.id, project_id: project.id, file_path: project.file_path, file_name: fileName,
+      file_type: type, file_size: project.file_size, sync_status: project.sync_status, cloud_url: null,
+      cloud_asset_id: project.cloud_id, checksum: null, bpm: null, key_note: null, duration: null,
+      role: 'project', created_at: project.created_at, modified_at: project.modified_at,
+      project_name: project.project_name, daw_type: project.daw_type,
+    }];
+  });
+  return [...files, ...sessions].sort((a, b) => b.modified_at.localeCompare(a.modified_at));
 }
 
 export function measurePeaks(channels: readonly Float32Array[], bins = 64) {

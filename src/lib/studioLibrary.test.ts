@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fileAvailability, isInWatchedFolder, localAudioUrl, matchesLibraryFilter, measurePeaks, type IndexedFile } from './studioLibrary';
+import { fileAvailability, isInWatchedFolder, libraryFilterRows, localAudioUrl, matchesLibraryFilter, measurePeaks, type IndexedFile } from './studioLibrary';
+import type { Project } from '../types';
 
 const audio: IndexedFile = {
   id: 'audio-1', project_id: null, file_path: '/Studio/Recordings/Take 02.wav', file_name: 'Take 02.wav',
@@ -9,6 +10,16 @@ const audio: IndexedFile = {
 };
 
 describe('indexed Library presentation', () => {
+  it('finds native DAW sessions indexed only as projects, even with no indexed files', () => {
+    const project: Project = {
+      id: 'live', project_name: 'Live', file_path: '/Studio/Live.als', file_size: 100, daw_type: 'Ableton Live',
+      version_count: 0, sync_status: 'pending', cloud_id: null, last_synced_at: null, created_at: '', modified_at: '',
+    };
+    const fl = { ...project, id: 'fl', project_name: 'Piano', file_path: 'C:\\Studio\\Piano.FLP', daw_type: 'FL Studio' };
+    expect(libraryFilterRows([], [project, fl], 'ableton')).toMatchObject([{ file_name: 'Live.als', project_id: 'live' }]);
+    expect(libraryFilterRows([], [project, fl], 'fl')).toMatchObject([{ file_name: 'Piano.FLP', project_id: 'fl' }]);
+  });
+
   it('uses indexed roles, paths, and saved ids for filters', () => {
     expect(matchesLibraryFilter(audio, 'recordings', new Set())).toBe(true);
     expect(matchesLibraryFilter(audio, 'references', new Set())).toBe(false);
