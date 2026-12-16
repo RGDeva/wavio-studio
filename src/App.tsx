@@ -23,6 +23,7 @@ import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { api } from './lib/api';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BounceConfirmModal } from './components/BounceConfirmModal';
+import { AgentComposer } from './components/AgentComposer';
 import RestoreWindow from './components/RestoreWindow';
 import type { Page, SyncProgress } from './types';
 
@@ -181,6 +182,7 @@ export default function App() {
           <div className={page === 'diagnostics' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Diagnostics error"><DiagnosticsPage visible={page === 'diagnostics'} /></ErrorBoundary></div>
         </main>
       </div>
+      <AgentComposer />
     </div>
   );
 }

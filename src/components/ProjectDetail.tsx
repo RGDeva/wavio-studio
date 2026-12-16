@@ -75,6 +75,10 @@ interface ProjectDetailProps {
 }
 
 export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailProps) {
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('wavi:active-project', { detail: project.id }));
+    return () => { window.dispatchEvent(new CustomEvent('wavi:active-project', { detail: '' })); };
+  }, [project.id]);
   const [tab, setTab] = useState<Tab>('overview');
   const [files, setFiles] = useState<DetailFile[]>([]);
   const [versions, setVersions] = useState<any[]>([]);

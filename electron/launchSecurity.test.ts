@@ -187,6 +187,19 @@ function handlerBody(channel: string): string {
 }
 
 describe('main-process handlers actually call the guards', () => {
+  it('opens a project-indexed Ableton set without requiring a duplicate dependency row', () => {
+    const body = MAIN.slice(MAIN.indexOf('openAbleton: async'), MAIN.indexOf('files: id => getFilesByProject'));
+    expect(MAIN).toMatch(/project: id => \{\s+const row = getProjectById\(id\)/);
+    expect(body).toContain('requireFile: true');
+    expect(body).not.toContain('requireIndexed: true');
+    expect(body).toContain('abletonNoteSeek.matchesSet');
+  });
+
+  it('does not attempt Ableton set verification on unsupported platforms', () => {
+    const body = MAIN.slice(MAIN.indexOf('openAbleton: async'), MAIN.indexOf('files: id => getFilesByProject'));
+    expect(body).toMatch(/process\.platform !== 'darwin'\) return \{ status: 'unsupported'/);
+  });
+
   it('shell:openWithApp decides by resolved-DAW identity', () => {
     const body = handlerBody('shell:openWithApp');
     expect(body).toContain('validateLaunchApplication');

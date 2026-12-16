@@ -223,7 +223,7 @@ export function createReviewNotesService(deps: {
         return current() ? { status: 'unavailable', reason: 'Could not open the version player.' } : { status: 'denied' };
       }
     },
-    async execute(input: unknown): Promise<NavigateToCommentResult> {
+    async execute(input: unknown, requireUniqueAuthor = false): Promise<NavigateToCommentResult> {
       const proposal = parseActionProposal(input);
       if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
         return { status: 'denied', reason: 'Unsupported action.' };
@@ -259,7 +259,7 @@ export function createReviewNotesService(deps: {
         if (!exact.length) return { status: 'ambiguous', reason: 'More than one author matches. Provide the full display name.' };
         matches = exact;
       }
-      if ((byAuthor || selector?.latest) && matches.length > 1) {
+      if ((byAuthor || selector?.latest) && matches.length > 1 && !requireUniqueAuthor) {
         const dates = matches.map(({ note }) => Date.parse(note.createdAt ?? ''));
         if (!dates.every(Number.isFinite)) {
           return { status: 'unavailable', reason: 'Review notes do not include enough posting timestamps to identify the latest one.' };
@@ -267,7 +267,9 @@ export function createReviewNotesService(deps: {
         const latest = Math.max(...dates);
         matches = matches.filter((_entry, index) => dates[index] === latest);
       }
-      if (matches.length > 1) return { status: 'ambiguous', reason: 'More than one review note matched.' };
+      if (matches.length > 1) return { status: 'ambiguous', reason: requireUniqueAuthor
+        ? 'More than one note matched. Open the intended note first, then say “Play this section.”'
+        : 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };
       if (deps.seekAbleton) {
