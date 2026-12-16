@@ -45,7 +45,8 @@ export function AgentComposer() {
       setActive(id);
       if (id) { setProject(''); recentProject.current = id; }
     };
-    function clear() {
+    function clear(event?: unknown) {
+      if ((event as { initial?: boolean } | undefined)?.initial) return;
       epoch.current++;
       recorder.current?.();
       recorder.current = null;

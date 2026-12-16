@@ -18,6 +18,15 @@ import {
 
 const DID = 'did:privy:owner1abc';
 
+it('does not clear an Agent link receipt when the existing session first learns its account', () => {
+  const source = readFileSync(join(__dirname, 'main.ts'), 'utf8');
+  const capture = source.slice(source.indexOf('function captureAccountId'), source.indexOf('function toRendererRows'));
+  const composer = readFileSync(join(__dirname, '../src/components/AgentComposer.tsx'), 'utf8');
+  expect(capture).toMatch(/const initial = currentAccountId === null/);
+  expect(capture).toMatch(/send\('auth:account', \{ accountId: toRendererAccountHandle\(did\), initial \}\)/);
+  expect(composer).toMatch(/function clear\([^\n]+\) \{\s+if \([^\n]+\?\.initial\) return;\s+epoch\.current\+\+/);
+});
+
 describe('endpoint resolution — one authoritative builder', () => {
   it('production default resolves to exactly /api/desktop', () => {
     expect(buildDesktopEndpoint('https://wavi.stream/api')).toBe('https://wavi.stream/api/desktop');

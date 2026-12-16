@@ -2205,11 +2205,12 @@ function captureAccountId(did: string, token: string) {
   if (did && did !== currentAccountId) {
     const account = toRendererAccountHandle(did);
     if (!rememberVerifiedProfileOwner(profileSession, { token, owner: account })) return;
+    const initial = currentAccountId === null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
     if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }
     currentAccountId = did;
-    mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did) });
+    mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }
 }
 
