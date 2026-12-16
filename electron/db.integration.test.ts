@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject } from './db';
+import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject, upsertStandaloneFile } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
 
@@ -281,6 +281,32 @@ it('keeps the DAW asset and its pinned checksum together on resync', () => {
     expect(getProjectById('song')).toMatchObject({ project_asset_id: 'asset-1', project_asset_checksum: 'a'.repeat(64) });
     updateProjectAsset('song', 'asset-2', 'b'.repeat(64));
     expect(getProjectById('song')).toMatchObject({ project_asset_id: 'asset-2', project_asset_checksum: 'b'.repeat(64) });
+  } finally { db.close(); }
+});
+
+it.each([
+  ['Song_1', 'SongX1'],
+  ['Song%1', 'SongX1'],
+  ['Song\\Mix', 'SongMix'],
+])('claims only files under the literal directory %s', (folder, sibling) => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const dir = join(tmpdir(), folder);
+    const now = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: 'song', project_name: folder, file_path: join(dir, 'song.rpp'), daw_type: 'reaper', file_size: 100, created_at: now, modified_at: now });
+    for (const [id, fileDir] of [
+      ['nested', join(dir, 'Exports')],
+      ['sibling', join(tmpdir(), sibling)],
+      ['similar-prefix', dir + '2'],
+    ]) {
+      upsertStandaloneFile({ id, file_path: join(fileDir, 'Mix.wav'), file_name: 'Mix.wav', file_type: 'wav', file_size: 5, checksum: id, created_at: now, modified_at: now });
+      updateFileSyncStatus(id, 'synced', undefined, id + '-asset');
+    }
+
+    expect(associateUnclaimedFilesInDirectory('song', dir)).toBe(1);
+    expect(getFileById('nested')).toMatchObject({ project_id: 'song' });
+    expect(getFileById('sibling')).toMatchObject({ project_id: null, sync_status: 'synced', cloud_asset_id: 'sibling-asset' });
+    expect(getFileById('similar-prefix')).toMatchObject({ project_id: null });
   } finally { db.close(); }
 });
 
