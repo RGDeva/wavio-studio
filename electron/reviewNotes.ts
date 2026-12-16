@@ -233,7 +233,8 @@ export function createReviewNotesService(deps: {
         return { status: 'denied', reason: 'Select the Studio project first.' };
       }
       const byId = author === undefined && query === undefined && isText(commentId) && commentId.length <= 128;
-      const byAuthor = query === undefined && commentId === undefined && isText(author) && author.length <= 128;
+      const preferred = requireUniqueAuthor && isText(commentId) && commentId.length <= 128 ? commentId : undefined;
+      const byAuthor = query === undefined && (commentId === undefined || preferred !== undefined) && isText(author) && author.length <= 128;
       const selector = author === undefined && commentId === undefined && isText(query) && query.length <= 500
         ? parseNoteSelector(query) : null;
       if (Object.keys(extra).length || (!byId && !byAuthor && !selector)) {
@@ -248,12 +249,15 @@ export function createReviewNotesService(deps: {
       if (name) {
         const displayName = (note: ReviewNote) => normalizedName(note.author);
         const exact = matches.filter(({ note }) => displayName(note) === name);
-        matches = exact.length ? exact : matches.filter(({ note }) => displayName(note).startsWith(`${name} `));
+        matches = exact.length && !(byAuthor && requireUniqueAuthor && !/\s/u.test(name))
+          ? exact
+          : matches.filter(({ note }) => displayName(note) === name || displayName(note).startsWith(`${name} `));
         if (new Set(matches.map(({ note }) => displayName(note))).size > 1) {
           return { status: 'ambiguous', reason: 'More than one author matches. Provide the full display name.' };
         }
       }
       if (selector?.topic.length) matches = matches.filter(({ note }) => matchesNoteTopic(note, selector.topic));
+      if (byAuthor && preferred) matches = matches.filter(({ note }) => note.commentId === preferred);
       if (matches.length === 0) return { status: 'not_found' };
       if ((byAuthor || selector?.latest) && matches.length > 1 && !requireUniqueAuthor) {
         const dates = matches.map(({ note }) => Date.parse(note.createdAt ?? ''));

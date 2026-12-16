@@ -282,6 +282,11 @@ describe('GET /v1/capabilities', () => {
     expect(studioCapabilities(projects, false, 'second').host.selectedProjectId).toBe('second');
     expect(studioCapabilities(projects, false, 'removed').host.selectedProjectId).toBeNull();
   });
+
+  it('clears the advertised Agent project when the Studio window closes', () => {
+    const main = readFileSync(join(__dirname, 'main.ts'), 'utf8');
+    expect(main).toMatch(/mainWindow\.on\('closed', \(\) => \{\s+mainWindow = null;\s+agentSelectedProjectId = null;/);
+  });
   const route = '/v1/capabilities';
   const project = { id: 'glass-harbor', name: 'Glass Harbor' };
 
@@ -327,7 +332,7 @@ describe('GET /v1/capabilities', () => {
       find_latest_version: [{ projectId }],
       find_stem: [{ projectId, role: 'bass' }],
       create_private_link: [{ projectId }, { projectId, allowDownload: 'true', allowStream: 'true', allowComment: 'true', expiresAt: '2030-01-01T00:00:00Z' }, { projectId, approvalToken: 'approval-1' }],
-      play_section: [{ projectId }, { projectId, commentId: 'note-1' }, { projectId, author: 'Maya' }, { projectId, position: '1:02' }, { projectId, position: '1:02', versionId: 'v1' }],
+      play_section: [{ projectId }, { projectId, commentId: 'note-1' }, { projectId, author: 'Maya' }, { projectId, author: 'Maya', commentId: 'note-1' }, { projectId, position: '1:02' }, { projectId, position: '1:02', versionId: 'v1' }],
       diff_versions: [{ projectId }, { projectId, firstVersionId: 'v1', secondVersionId: 'v2' }],
       prepare_fl_studio_package: [{ projectId }, { projectId, approvalToken: 'approval-1' }],
       link_listener_analytics: [{ projectId }, { projectId, linkId: 'example' }],
@@ -352,7 +357,7 @@ describe('GET /v1/capabilities', () => {
     } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'play_latest_mix', arguments: { projectId: ' ' } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'not_a_tool', arguments: { projectId } })).toMatchObject({ status: 'denied' });
-    expect(handlers.navigateToComment).toHaveBeenCalledTimes(5);
+    expect(handlers.navigateToComment).toHaveBeenCalledTimes(6);
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);

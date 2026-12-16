@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Mic, Square } from 'lucide-react';
 import { api } from '../lib/api';
-import { matchAgentIntent, resolveAgentProject } from '../lib/agentIntent';
+import { matchAgentIntent, resolveAgentProjectId } from '../lib/agentIntent';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
@@ -151,11 +151,11 @@ export function AgentComposer() {
       return;
     }
     const note = lastNote.current;
-    const candidate = intent.project ? resolveAgentProject(intent.project, projects)?.id
-      : target || (intent.context === 'note' ? note?.projectId : '') || recentProject.current || (projects.length === 1 ? projects[0].id : '');
-    const projectId = projects.some(row => row.id === candidate) ? candidate : undefined;
+    const projectId = resolveAgentProjectId(intent, projects, target, note?.projectId, recentProject.current);
     if (intent.tool !== 'list_recent_projects' && !projectId) {
-      update(id, 'Failed', intent.project ? 'That project name did not match a unique indexed project. Choose a project and make the request without a name.' : 'Which project? Choose one below and retry.');
+      update(id, 'Failed', intent.context === 'note' ? 'Open an accessible review note first, then retry.'
+        : intent.project ? 'That project name did not match a unique indexed project. Choose a project and make the request without a name.'
+          : 'Which project? Choose one below and retry.');
       return;
     }
     const fields = { ...intent.fields };
@@ -164,7 +164,6 @@ export function AgentComposer() {
       const previousAuthor = note.author.trim().toLowerCase();
       if (previousAuthor === author || previousAuthor.startsWith(`${author} `)) {
         fields.commentId = note.commentId;
-        delete fields.author;
       }
     }
     if (intent.context === 'note') {
