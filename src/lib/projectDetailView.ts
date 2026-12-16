@@ -61,7 +61,7 @@ export function deriveRole(file: DetailFile): string {
   if (file.local_status === 'missing') return 'missing';
   if (PROJECT_EXTS.includes(ext)) return 'project';
   const cr = file.classifier_role ?? file.role ?? 'misc';
-  if (cr === 'stem') return 'stem';
+  if (cr === 'stem' || (AUDIO_EXTS.includes(ext) && /(?:^|[/\\])stems?[/\\]/i.test(file.file_path))) return 'stem';
   if (cr === 'sample') return 'sample';
   if (AUDIO_EXTS.includes(ext)) return 'audio';
   if (ext === '.mid' || ext === '.midi') return 'midi';
@@ -92,8 +92,8 @@ export function pickLatestBounce(files: DetailFile[]): DetailFile | null {
   if (present.length === 0) return null;
   const tier = (f: DetailFile) => {
     const r = f.classifier_role ?? f.role ?? '';
+    if (deriveRole(f) === 'stem') return 2; // stems are the least representative single file
     if (r === 'master' || r === 'mix' || r === 'bounce') return 0;
-    if (r === 'stem') return 2; // stems are the least representative single file
     return 1;
   };
   return [...present].sort((a, b) => {

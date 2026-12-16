@@ -141,6 +141,19 @@ describe('listComparisonBounces', () => {
 });
 
 describe('deriveRole', () => {
+  it('groups the three Glass Harbor audio stems together without reclassifying the MIDI', () => {
+    const lead = f({ file_name: '01 Lead.wav', file_path: '/p/Stems/01 Lead.wav', role: 'stem', classifier_role: 'stem' });
+    const harmony = f({ file_name: '02 Harmony.wav', file_path: 'C:\\p\\Stems\\02 Harmony.wav', role: 'stem', classifier_role: 'vocal_take' });
+    const pulse = f({ file_name: '03 Pulse.wav', file_path: '/p/Stems/03 Pulse.wav', role: 'unknown', classifier_role: 'stem' });
+    const midi = f({ file_name: 'Glass Harbor Lead.mid', file_path: '/p/MIDI/Glass Harbor Lead.mid', role: 'stem', classifier_role: 'midi' });
+    expect(groupFilesByRole([lead, harmony, pulse, midi])).toEqual([
+      { role: 'stem', files: [lead, harmony, pulse] },
+      { role: 'midi', files: [midi] },
+    ]);
+    expect(deriveRole({ ...lead, local_status: 'missing' })).toBe('missing');
+    expect(deriveRole({ ...harmony, file_path: '/p/Takes/02 Harmony.wav' })).toBe('audio');
+  });
+
   it('missing beats everything', () => {
     expect(deriveRole(f({ file_name: 'x.als', local_status: 'missing' }))).toBe('missing');
   });
