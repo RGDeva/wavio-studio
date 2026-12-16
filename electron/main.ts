@@ -10,6 +10,7 @@ import { analyzeImportedAudio, needsAudioMetadata } from './audioMetadata';
 import { updateImportedAudioMetadata } from './db';
 import { classifyFile } from './classifier';
 import crypto from 'crypto';
+import { roomRequest } from './roomRequest';
 import { WatcherManager, fileChecksum } from './watcher';
 import { SyncAgent } from './syncAgent';
 import { initCopilot, unregisterCopilot, toggleOverlay } from './copilot';
@@ -377,6 +378,7 @@ if (argvDeepLink) {
 }
 
 function createWindow() {
+  studioBounds = null;
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
@@ -2096,6 +2098,63 @@ const reviewNotes = createReviewNotesService({
   },
 });
 ipcMain.handle('review:listNotes', (_e, projectId: unknown) => reviewNotes.listNotes(projectId));
+
+let studioBounds: { bounds: Electron.Rectangle; maximized: boolean } | null = null;
+ipcMain.handle('room:size', (event, mode) => {
+  const win = mainWindow;
+  if (!win || event.sender !== win.webContents || !['compact', 'expanded', 'studio'].includes(mode)) return;
+  if (mode === 'studio') {
+    if (!studioBounds) return;
+    win.setAlwaysOnTop(false);
+    win.setResizable(true);
+    win.setMinimumSize(900, 600);
+    win.setBounds(studioBounds.bounds);
+    if (studioBounds.maximized) win.maximize();
+    studioBounds = null;
+    return;
+  }
+  if (win.isFullScreen()) throw new Error('Leave full screen first.');
+  studioBounds ??= { bounds: win.getNormalBounds(), maximized: win.isMaximized() };
+  if (win.isMaximized()) win.unmaximize();
+  const { screen } = require('electron') as typeof import('electron');
+  const area = screen.getDisplayMatching(win.getBounds()).workArea;
+  const width = 380;
+  const height = mode === 'compact' ? 84 : Math.min(604, area.height);
+  const [x,y] = win.getPosition();
+  win.setResizable(true);
+  win.setMinimumSize(width, 64);
+  win.setBounds({ width, height, x: Math.max(area.x, Math.min(x, area.x + area.width - width)),
+    y: Math.max(area.y, Math.min(y, area.y + area.height - height)) });
+  win.setResizable(false);
+  win.setAlwaysOnTop(true, 'floating');
+});
+
+ipcMain.handle('room:request', async (event, body) => {
+  const token = getDecryptedToken();
+  if (!token || event.sender !== mainWindow?.webContents) return { status: 403 };
+  const epoch = plCoordinator.generation();
+  const result = await roomRequest(API_BASE, token, body);
+  if (epoch !== plCoordinator.generation() || token !== getDecryptedToken()) return { status: 403 };
+  return result;
+});
+
+ipcMain.handle('room:seek', async (event, projectId, versionId, commentId, confirmed) => {
+  if (event.sender !== mainWindow?.webContents || ![projectId,versionId,commentId].every(v => typeof v === 'string' && v)) return { status: 'denied' };
+  const epoch = plCoordinator.generation();
+  const project = getProjectById(projectId) as { file_path: string; cloud_id?: string } | undefined;
+  const token = getDecryptedToken();
+  if (!project?.cloud_id || !token || !/\.als$/i.test(project.file_path)) return { status: 'unavailable' };
+  const current = () => epoch === plCoordinator.generation() && getDecryptedToken() === token;
+  const result = await createDesktopReviewNotesSource(API_BASE).list(project.cloud_id, token);
+  if (result.status !== 'ok' || !current()) return { status: result.status === 'ok' ? 'denied' : result.status };
+  const version = result.versions.find(v => v.versionId === versionId);
+  if (!version?.notes.some(n => n.commentId === commentId)) return { status: 'not_found' };
+  const modified = await fs.promises.stat(project.file_path).then(s => s.mtimeMs, () => null);
+  if (modified === null || !current()) return { status: 'unavailable' };
+  const published = Date.parse(version.publishedAt ?? '');
+  if ((!Number.isFinite(published) || modified > published) && confirmed !== modified) return { status: 'changed', changed: modified };
+  return reviewNotes.execute({ version: 1, tool: 'navigate_to_comment', arguments: {projectId, commentId} });
+});
 
 let skillsStore: Store<Record<string, SavedSkill[]>> | undefined;
 const getSkillsStore = () => skillsStore ??= new Store<Record<string, SavedSkill[]>>({ name: 'saved-skills' });

@@ -1,8 +1,9 @@
+import { StudioRoom } from './StudioRoom';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { api, LinkListItem } from '../lib/api';
 import {
   X, FolderOpen, Music, FileText, Image, Archive, File, Play, Pause,
-  Package, AlertTriangle, CheckCircle2, Zap, Sparkles,
+  AlertTriangle, CheckCircle2, Sparkles,
   ExternalLink, RefreshCw, ChevronDown, ChevronRight, Copy, Link2, Puzzle, ArrowRight,
 } from 'lucide-react';
 import type { Project, Page } from '../types';
@@ -10,11 +11,11 @@ import { formatBytes } from '../lib/utils';
 import { DawLogo } from './DawLogo';
 import { SyncStatusBadge } from './SyncStatusBadge';
 import {
-  DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, ROLE_ORDER,
+  DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, ROLE_ORDER,
   buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
-import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION, type LinkResult } from '../lib/projectLinks';
+import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION } from '../lib/projectLinks';
 import { createProjectLinkClient } from '../lib/projectLinkClientFactory';
 import { StatusBadge } from './ui/StatusBadge';
 import { Button } from './ui/Button';
@@ -40,20 +41,6 @@ import {
   deriveHandoffRows, deriveAvailableLines, handoffHeadline, deriveHandoffProblems,
   dawDisplayName, type HandoffResult,
 } from '../lib/handoffView';
-
-/** Honest one-line explanation for a non-confirmed link mutation. */
-function describeLinkResult(r: LinkResult): string {
-  switch (r.kind) {
-    case 'confirmed': return 'Project Link created and copied.';
-    case 'offline': return "You appear to be offline — nothing was created on the server.";
-    case 'unauthorized': return 'Not authorized — sign in again and retry.';
-    case 'rejected': return `Server rejected the request: ${r.message}`;
-    case 'retryable': return `Temporary server problem: ${r.message}. Try again shortly.`;
-    case 'unsupported': return `Not supported yet: ${r.message}`;
-    case 'malformed': return 'The server response could not be confirmed, so nothing was created.';
-    case 'permanent': return r.message;
-  }
-}
 
 const ROLE_ICONS: Record<string, React.FC<any>> = {
   project: FolderOpen, audio: Music, stem: Music, sample: Music, midi: FileText,
@@ -101,17 +88,8 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
-  const [sharingProject, setSharingProject] = useState(false);
-  const [shareSelection, setShareSelection] = useState<{ projectId: string; excluded: string[] } | null>(null);
-  const [savingShareSelection, setSavingShareSelection] = useState(false);
-  const selectionReady = shareSelection?.projectId === project.id;
-  const excludedFileIds = selectionReady ? shareSelection.excluded : [];
   const [prioritizing, setPrioritizing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(ROLE_ORDER));
-  const [showListenPanel, setShowListenPanel] = useState(false);
-  const [listenBusy, setListenBusy] = useState(false);
-  const [allowDownload, setAllowDownload] = useState(true);
-  const [expiry, setExpiry] = useState<'never' | '24h' | '7d' | '30d'>('never');
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playError, setPlayError] = useState(false);
@@ -198,17 +176,6 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   }, [project.id, project.file_path, project.modified_at]);
 
   useEffect(() => {
-    let active = true;
-    setShareSelection(null);
-    api.project.getShareExclusions(project.id).then(excluded => {
-      if (active) setShareSelection({ projectId: project.id, excluded });
-    }).catch(() => {
-      if (active) setStatusMsg('Could not load the saved Project Link file selection.');
-    });
-    return () => { active = false; };
-  }, [project.id]);
-
-  useEffect(() => {
     if (tab !== 'versions') return;
     const projectId = project.id;
     let active = true;
@@ -237,20 +204,6 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   }, [project.id, tab]);
 
   const projectReview = reviewNotes?.projectId === project.id ? reviewNotes.result : null;
-
-  const updateShareSelection = async (fileId: string, excluded: boolean) => {
-    const forProject = project.id;
-    setSavingShareSelection(true);
-    setStatusMsg(null);
-    try {
-      const saved = await api.project.setShareExclusion(forProject, fileId, excluded);
-      if (loadedProjectRef.current === forProject) setShareSelection({ projectId: forProject, excluded: saved });
-    } catch {
-      if (loadedProjectRef.current === forProject) setStatusMsg('Could not save the Project Link file selection.');
-    } finally {
-      setSavingShareSelection(false);
-    }
-  };
 
   useEffect(() => {
     let active = true;
@@ -398,49 +351,6 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
     setPublishing(false);
   };
 
-  const handleShareProject = async () => {
-    setSharingProject(true);
-    setStatusMsg(null);
-    try {
-      // Typed result via the honest client: nothing is announced as created unless
-      // the server confirmed it. Offline → `offline`, never a false "created".
-      const result = await linkClientRef.current.create({
-        projectId: project.id,
-        cloudProjectId: project.cloud_id ?? undefined,
-        excludedFileIds,
-        allowDownload: true,
-      });
-      if (result.kind === 'confirmed') {
-        if (result.url) await navigator.clipboard.writeText(result.url);
-        setStatusMsg('Project Link created and copied.');
-        await load();
-      } else {
-        setStatusMsg(describeLinkResult(result));
-      }
-    } catch (e: any) { setStatusMsg(`Error: ${e?.message ?? 'unknown'}`); }
-    setSharingProject(false);
-  };
-
-  const handleCreateListenLink = async () => {
-    setListenBusy(true);
-    setStatusMsg(null);
-    try {
-      const best = pickShareAsset(files);
-      if (!best) { setStatusMsg('No synced audio yet — wait for the upload to complete.'); return; }
-      const assetId = (best.cloud_asset_id ?? null) as string | null;
-      if (!assetId) { setStatusMsg('Audio not yet registered with Wavi. Sync the project first.'); return; }
-      const result = await api.share.createLink({ assetId, projectId: project.id, allowDownload, expiresAt: expiryToIso(expiry) });
-      if (result.error) setStatusMsg(`Error: ${result.error}`);
-      else if (result.shareUrl) {
-        await navigator.clipboard.writeText(result.shareUrl);
-        setStatusMsg('Listen Link created and copied.');
-        setShowListenPanel(false);
-        await load();
-      }
-    } catch (e: any) { setStatusMsg(`Error: ${e?.message ?? 'unknown'}`); }
-    finally { setListenBusy(false); }
-  };
-
   const cloudReady = !!project.cloud_id && project.sync_status === 'synced';
   const facts = useMemo(() => projectStudioFacts(files, versions, sessionMetadata?.projectId === project.id ? sessionMetadata : null, projectRoot),
     [files, versions, sessionMetadata, project.id, projectRoot]);
@@ -525,11 +435,7 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
               title={project.file_path ? 'Open the project in its DAW' : 'No local project file on this device to open'}>
               <ExternalLink /> Open in DAW
             </Button>
-            <Button variant="secondary" onClick={handlePrioritize} loading={prioritizing}
-              disabled={!(project.sync_status === 'pending' || project.sync_status === 'failed')}
-              title="Move this project to the front of the sync queue">
-              {!prioritizing && <Zap />} Sync Changes
-            </Button>
+            <StudioRoom project={project} files={files} fallbackSync={handlePrioritize} syncing={prioritizing} />
             <Button variant="secondary" onClick={handlePublish} loading={publishing} disabled={!cloudReady}
               title={cloudReady ? 'Create an immutable version of this project' : 'Available once the project is synced'}>
               {!publishing && <RefreshCw />} Publish Version
@@ -545,10 +451,6 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                 {!publishingBack && <ArrowRight />} {returnAffordance.label}
               </Button>
             )}
-            <Button variant="secondary" onClick={handleShareProject} loading={sharingProject} disabled={!cloudReady || loading || !selectionReady || savingShareSelection}
-              title={cloudReady ? 'Share a version with the selected files' : 'Available once the project is synced'}>
-              {!sharingProject && <Package />} Share Project
-            </Button>
           </div>
           {onAskAgent ? (
             <form className="flex max-w-xl items-center gap-2" onSubmit={event => { event.preventDefault(); onAskAgent(project.id, agentInput.trim()); }}>
@@ -557,51 +459,12 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
               <Button type="submit" variant="outline"><Sparkles /> Open Agent</Button>
             </form>
           ) : onNavigate && <Button variant="ghost" size="compact" onClick={() => onNavigate('copilot')}><Sparkles /> Agent</Button>}
-          <details className="text-xs text-foreground/70">
-            <summary className="cursor-pointer">Project Link files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
-            <p className="my-2">Uncheck files to keep them out of the new Project Link. This does not change existing links.</p>
-            <div className="max-h-36 overflow-y-auto space-y-1">
-              {files.filter(file => file.role !== 'project').map(file => (
-                <label key={file.id} className="flex gap-2 items-center" title={file.file_path}>
-                  <input type="checkbox" checked={!excludedFileIds.includes(file.id)}
-                    disabled={sharingProject || !selectionReady || savingShareSelection}
-                    onChange={event => void updateShareSelection(file.id, !event.target.checked)} />
-                  {file.file_name}
-                </label>
-              ))}
-            </div>
-          </details>
           <div className="flex items-center gap-2 flex-wrap">
-            <Button variant="ghost" size="compact" onClick={() => setShowListenPanel((v) => !v)} disabled={!cloudReady}
-              title={cloudReady ? 'Share a playable Listen Link' : 'Available once the project is synced'}>
-              <Link2 /> Copy Listen Link
-            </Button>
             <Button variant="ghost" size="compact" onClick={handleRevealFolder} disabled={!project.file_path} title="Reveal the project folder in Finder">
               <FolderOpen /> Reveal Folder
             </Button>
           </div>
 
-          {showListenPanel && (
-            <div className="bg-surface-2 border border-border rounded-lg p-3 space-y-2">
-              <label className="flex items-center justify-between text-xs text-foreground/70">
-                Allow download
-                <input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
-              </label>
-              <label className="flex items-center justify-between text-xs text-foreground/70">
-                Expires
-                <select value={expiry} onChange={(e) => setExpiry(e.target.value as any)}
-                  className="bg-input border border-border rounded px-2 py-1 text-xs text-foreground/80">
-                  <option value="never">Never</option>
-                  <option value="24h">In 24 hours</option>
-                  <option value="7d">In 7 days</option>
-                  <option value="30d">In 30 days</option>
-                </select>
-              </label>
-              <div className="flex justify-end">
-                <Button variant="secondary" size="compact" onClick={handleCreateListenLink} loading={listenBusy}>Create &amp; Copy</Button>
-              </div>
-            </div>
-          )}
 
           {statusMsg && (
             <p role="status" className={`text-meta ${statusMsg.startsWith('Error') ? 'text-destructive' : 'text-primary'}`}>{statusMsg}</p>
