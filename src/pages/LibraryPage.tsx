@@ -63,7 +63,6 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
   const [playProgress, setPlayProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
   const request = useRef(0);
-  const watchedRoots = useMemo(() => folders.filter(folder => folder.available).map(folder => folder.path), [folders]);
 
   const refresh = useCallback(async () => {
     const sequence = ++request.current;
@@ -123,7 +122,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
     if (!audio) return;
     setActionError('');
     if (selected?.id === file.id && !audio.paused) { audio.pause(); return; }
-    const source = localAudioUrl(file, watchedRoots);
+    const source = localAudioUrl(file, folders);
     if (!source) return;
     if (selected?.id !== file.id || audio.getAttribute('src') !== source) {
       audio.src = source;
@@ -153,9 +152,9 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
   const recents = useMemo(() => [...projects].sort((a, b) => b.modified_at.localeCompare(a.modified_at)).slice(0, 3), [projects]);
   const dependencyWarnings = useMemo(() => {
     const warnings = new Set<string>();
-    for (const file of files) if (file.project_id && !fileAvailability(file).local) warnings.add(file.project_id);
+    for (const file of files) if (file.project_id && !fileAvailability(file, folders).local) warnings.add(file.project_id);
     return warnings;
-  }, [files]);
+  }, [files, folders]);
   const maxPage = Math.max(0, Math.ceil(displayed.length / PAGE_SIZE) - 1);
   const currentPage = Math.min(page, maxPage);
   const rows = displayed.slice(currentPage * PAGE_SIZE, (currentPage + 1) * PAGE_SIZE);
@@ -174,7 +173,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
           setPlayProgress(Number.isFinite(audio.duration) && audio.duration ? audio.currentTime / audio.duration : 0);
         }} />
       {selected && <LibraryTransport fileName={selected.file_name} playing={playing}
-        canPlay={Boolean(localAudioUrl(selected, watchedRoots))} onToggle={() => void play(selected)} />}
+        canPlay={Boolean(localAudioUrl(selected, folders))} onToggle={() => void play(selected)} />}
       <PageHeader title="Library" subtitle={loading ? 'Reading the local index…' : `${files.length} indexed files · ${folders.length} watched ${folders.length === 1 ? 'folder' : 'folders'}`}
         className="px-6 pb-4 pt-6"
         actions={<>
@@ -254,8 +253,9 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
                   {rows.map(file => {
-                    const media = localAudioUrl(file, watchedRoots);
-                    const availability = fileAvailability(file);
+                    const media = localAudioUrl(file, folders);
+                    const availability = fileAvailability(file, folders);
+                    const localLabel = availability.local ? 'Local file available' : 'Local file unavailable';
                     const isSelected = file.id === selected?.id;
                     const starred = favorites.has(file.id);
                     return (
@@ -281,7 +281,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
                         </td>
                         <td>
                           <div className="flex items-center gap-1.5">
-                            <span aria-label={availability.local ? 'Local file available' : 'Local file missing'} title={availability.local ? 'Local file available' : 'Local file missing'} className={availability.local ? 'text-fg-tertiary' : 'text-warning'}><HardDrive size={13} aria-hidden /></span>
+                            <span aria-label={localLabel} title={localLabel} className={availability.local ? 'text-fg-tertiary' : 'text-warning'}><HardDrive size={13} aria-hidden /></span>
                             <span aria-label={availability.cloud ? 'Cloud copy available' : 'No cloud copy'} title={availability.cloud ? 'Cloud copy available' : 'No cloud copy'} className={availability.cloud ? 'text-primary' : 'text-fg-quaternary'}><Cloud size={14} aria-hidden /></span>
                             <SyncStatusBadge status={availability.local ? file.sync_status : 'missing'} />
                           </div>

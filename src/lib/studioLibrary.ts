@@ -1,4 +1,5 @@
 import type { LibraryFile, Project } from '../types';
+import type { WatchedFolder } from './api';
 
 export type IndexedFile = Omit<LibraryFile, 'project_id'> & {
   project_id: string | null;
@@ -16,18 +17,25 @@ export type LibraryFilter = (typeof LIBRARY_FILTERS)[number][0];
 const audioTypes = new Set(['wav', 'mp3', 'aif', 'aiff', 'flac', 'm4a', 'aac', 'ogg']);
 const safeId = /^[A-Za-z0-9_-]+$/;
 
-export function fileAvailability(file: IndexedFile) {
+function localFileState(file: IndexedFile, folders: readonly WatchedFolder[]) {
+  const present = file.local_status ? file.local_status === 'present' : file.sync_status !== 'missing';
+  if (!present) return 'unavailable';
+  const roots = folders.filter(folder => isInWatchedFolder(file.file_path, folder.path));
+  if (roots.some(folder => folder.available)) return 'watched';
+  return roots.length ? 'unavailable' : 'unwatched';
+}
+
+export function fileAvailability(file: IndexedFile, folders: readonly WatchedFolder[]) {
   return {
-    local: file.local_status ? file.local_status === 'present' : file.sync_status !== 'missing',
+    local: localFileState(file, folders) !== 'unavailable',
     cloud: Boolean(file.cloud_asset_id || file.cloud_url || file.sync_status === 'synced'),
   };
 }
 
-export function localAudioUrl(file: IndexedFile, watchedRoots: readonly string[]) {
+export function localAudioUrl(file: IndexedFile, folders: readonly WatchedFolder[]) {
   const owner = file.project_id ?? 'standalone';
-  if (!audioTypes.has(file.file_type.toLowerCase()) || !fileAvailability(file).local ||
-      !safeId.test(owner) || !safeId.test(file.id) ||
-      !watchedRoots.some(root => isInWatchedFolder(file.file_path, root))) return null;
+  if (!audioTypes.has(file.file_type.toLowerCase()) || !safeId.test(owner) || !safeId.test(file.id) ||
+      localFileState(file, folders) !== 'watched') return null;
   return `wavi-media://asset/${owner}/${file.id}`;
 }
 

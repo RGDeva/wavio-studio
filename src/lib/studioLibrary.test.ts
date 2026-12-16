@@ -11,6 +11,7 @@ const audio: IndexedFile = {
   bpm: null, key_note: null, duration: null, role: 'unknown', created_at: '', modified_at: '',
   project_name: null, daw_type: null,
 };
+const watchedRoots = [{ path: '/Studio', available: true }];
 
 describe('indexed Library presentation', () => {
   it('offers pause and resume for a selected track even when no Library row matches', () => {
@@ -57,19 +58,27 @@ describe('indexed Library presentation', () => {
   });
 
   it('keeps local status independent of cloud status and only uses opaque URLs', () => {
-    const watchedRoots = ['/Studio'];
     expect(localAudioUrl(audio, watchedRoots)).toBe('wavi-media://asset/standalone/audio-1');
     const missing = { ...audio, local_status: 'missing', cloud_asset_id: 'cloud-1' };
-    expect(fileAvailability(missing)).toEqual({ local: false, cloud: true });
+    expect(fileAvailability(missing, watchedRoots)).toEqual({ local: false, cloud: true });
     expect(localAudioUrl(missing, watchedRoots)).toBeNull();
     expect(localAudioUrl({ ...audio, id: '../escape' }, watchedRoots)).toBeNull();
   });
 
   it('does not offer playback for an audio import outside approved watched folders', () => {
     const imported = { ...audio, file_path: '/Studio Archive/Take 02.wav' };
-    expect(fileAvailability(imported).local).toBe(true);
-    expect(localAudioUrl(imported, ['/Studio'])).toBeNull();
+    expect(fileAvailability(imported, watchedRoots).local).toBe(true);
+    expect(localAudioUrl(imported, watchedRoots)).toBeNull();
     expect(localAudioUrl(audio, [])).toBeNull();
+  });
+
+  it('reports unavailable watched files even when the index still marks them present', () => {
+    const file = { ...audio, local_status: 'present', cloud_asset_id: 'cloud-1' };
+    const offline = [{ path: '/Studio', available: false }, { path: '/Studio Archive', available: true }];
+    expect(fileAvailability(file, offline)).toEqual({ local: false, cloud: true });
+    expect(localAudioUrl(file, offline)).toBeNull();
+    expect(fileAvailability(file, watchedRoots)).toEqual({ local: true, cloud: true });
+    expect(localAudioUrl(file, watchedRoots)).toBe('wavi-media://asset/standalone/audio-1');
   });
 
   it('computes absolute peak bins from both decoded channels, including the final sample', () => {
