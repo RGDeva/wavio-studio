@@ -1,6 +1,34 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDesktopReviewNotesSource, createReviewNotesService, formatNavigateToComment, typedCommentAction } from './reviewNotes';
 import { createStudioActionExecutor, typedStudioAction } from './studioActions';
+import { appendReviewNotices, createReviewAccountChangeTracker, createReviewNotificationTracker } from '../src/lib/reviewNotifications';
+
+describe('review notifications', () => {
+  it('counts undismissed notes from earlier polls in the current notice', () => {
+    const pending = appendReviewNotices(null, ['First']);
+    expect(pending).toEqual({ count: 1, first: 'First' });
+    expect(appendReviewNotices(pending, ['Second', 'Third'])).toEqual({ count: 3, first: 'First' });
+  });
+
+  it('preserves the baseline when the active account is first identified or repeated', () => {
+    const changed = createReviewAccountChangeTracker();
+    expect(changed('owner')).toBe(false);
+    expect(changed('owner')).toBe(false);
+    expect(changed('different-owner')).toBe(true);
+    expect(changed(null)).toBe(true);
+    expect(changed('owner')).toBe(false);
+  });
+
+  it('treats first snapshots as history and reports each comment only once across projects', () => {
+    const track = createReviewNotificationTracker();
+    expect(track('a', ['old'])).toEqual(new Set());
+    expect(track('b', [])).toEqual(new Set());
+    expect(track('a', ['old', 'new', 'new'])).toEqual(new Set(['new']));
+    expect(track('a', ['new'])).toEqual(new Set());
+    expect(track('a', ['old', 'new'])).toEqual(new Set());
+    expect(track('b', ['new', 'different'])).toEqual(new Set(['different']));
+  });
+});
 
 const query = "Take me to Maya’s vocal note";
 const projectId = 'glass-harbor';
