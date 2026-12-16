@@ -99,7 +99,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   download_activity: object({ projectId, linkId: text(128) }, ['projectId']),
 };
 
-export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false) {
+export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false, selectedProjectId: string | null = null) {
   return {
     version: 1,
     tools: [
@@ -128,7 +128,7 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
         ? { available: true, target: 'ableton' }
         : { available: false, reason: 'The Ableton Live Remote Script is not connected.' },
       player: 'wavi_project_link',
-      selectedProjectId: null,
+      selectedProjectId: projects.some(project => project.id === selectedProjectId) ? selectedProjectId : null,
       projects: projects.map(({ id, name }) => ({ id, name })),
     },
   };

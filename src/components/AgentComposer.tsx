@@ -75,6 +75,10 @@ export function AgentComposer() {
   }, []);
 
   useEffect(() => {
+    void api.agent.selectProject(target || null).catch(() => {});
+  }, [target]);
+
+  useEffect(() => {
     let current = true;
     setPair(['', '']);
     setVersions([]);

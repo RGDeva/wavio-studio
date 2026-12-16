@@ -26,6 +26,13 @@ describe('Studio agent intent', () => {
     expect(matchAgentIntent('show me the stem')).toHaveProperty('clarify');
     expect(matchAgentIntent('turn up the lights')).toBeNull();
   });
+  it.each([
+    ['Open Glass Harbor! in Ableton.', 'open_in_ableton', 'Glass Harbor!'],
+    ['Show me who downloaded Glass Harbor.', 'download_activity', 'Glass Harbor.'],
+    ['Show unresolved comments in Glass Harbor.', 'list_unresolved_comments', 'Glass Harbor.'],
+  ])('resolves the explicit project in %s', (utterance, tool, project) => {
+    expect(matchAgentIntent(utterance)).toMatchObject({ tool, project });
+  });
   it('does not redirect a meaningful punctuation match to another project', () => {
     const projects = [{ id: '1', project_name: 'Help' }, { id: '2', project_name: 'Help!' }];
     expect(resolveAgentProject('Help!', projects)?.id).toBe('2');

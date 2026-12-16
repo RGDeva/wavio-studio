@@ -371,6 +371,7 @@ export interface WaviAPI {
     execute: (input: ActionProposalV1) => Promise<StudioActionResult>;
   };
   agent: {
+    selectProject: (projectId: string | null) => Promise<void>;
     transcribe: (pcm: Uint8Array) => Promise<{ transcript: string } | { reason: string }>;
   };
   settings: {
@@ -474,7 +475,7 @@ const _stub: WaviAPI = {
   review: { listNotes: () => Promise.resolve({ status: 'unavailable' }) },
   skills: { list: async () => [], create: async () => ({ ok: false, reason: 'Saved skills require Studio.' }) },
   actions: { execute: async () => ({ status: 'unavailable' }) },
-  agent: { transcribe: async () => ({ reason: 'Local voice requires Wavi Studio.' }) },
+  agent: { selectProject: async () => {}, transcribe: async () => ({ reason: 'Local voice requires Wavi Studio.' }) },
   settings: { get: _noop, set: _noop },
   bridge: { getStatus: () => Promise.resolve(null) },
   association: {

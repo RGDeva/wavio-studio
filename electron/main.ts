@@ -83,6 +83,7 @@ import { planLegacyMemoryMigration } from './brain/legacyMemoryMigration';
 // Server-authoritative account DID (Privy) for the active session; scopes the
 // Project Link cache. Set on any authenticated PL response, cleared on logout.
 let currentAccountId: string | null = null;
+let agentSelectedProjectId: string | null = null;
 
 // P3-3b: session-scoped assistant link references. The model receives `plink_…`
 // handles instead of canonical trackingIds/DIDs; cleared on logout/switch.
@@ -919,7 +920,7 @@ app.whenReady().then(async () => {
   startBridgeServer(executeStudioAction, () => getDecryptedToken()
     ? (getProjects() as Array<{ id: string; project_name: string }>)
       .map(project => ({ id: project.id, name: project.project_name }))
-    : [], abletonNoteSeek.isConnected);
+    : [], abletonNoteSeek.isConnected, () => agentSelectedProjectId);
 
   // Steps 6-7: Create window after DB + services are ready — eliminates IPC race
   // where renderer fires projects:getAll before initDatabase() completed.
@@ -1481,6 +1482,7 @@ function clearDesktopSession() {
   // and is discarded, never persisted), and tell the renderer to reset its
   // account-context resolver + epoch. Only the null handle crosses the IPC.
   currentAccountId = null;
+  agentSelectedProjectId = null;
   plCoordinator.bumpGeneration();
   savedSkills.invalidate();
   assistantLinkRefs.clear(); // every assistant link ref dies with the session
@@ -2158,6 +2160,13 @@ const executeStudioAction = createStudioActionExecutor({
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
 ipcMain.handle('actions:execute', (_e, input: unknown) => executeStudioAction(input));
+ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
+  const contents = mainWindow?.webContents;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
+  if (projectId === null || (typeof projectId === 'string' && projectId.length <= 128 && getProjectById(projectId))) {
+    agentSelectedProjectId = projectId;
+  }
+});
 let voiceInFlight = false;
 ipcMain.handle('agent:transcribe', async (event, input: unknown) => {
   const token = getDecryptedToken();
@@ -2206,6 +2215,7 @@ function captureAccountId(did: string, token: string) {
     const account = toRendererAccountHandle(did);
     if (!rememberVerifiedProfileOwner(profileSession, { token, owner: account })) return;
     const initial = currentAccountId === null;
+    if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
     if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }

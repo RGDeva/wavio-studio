@@ -277,6 +277,11 @@ describe('legitimate integrations are preserved', () => {
 });
 
 describe('GET /v1/capabilities', () => {
+  it('advertises the selected project only while it is accessible', () => {
+    const projects = [{ id: 'first', name: 'First' }, { id: 'second', name: 'Second' }];
+    expect(studioCapabilities(projects, false, 'second').host.selectedProjectId).toBe('second');
+    expect(studioCapabilities(projects, false, 'removed').host.selectedProjectId).toBeNull();
+  });
   const route = '/v1/capabilities';
   const project = { id: 'glass-harbor', name: 'Glass Harbor' };
 

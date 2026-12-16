@@ -26,7 +26,9 @@ export function matchAgentIntent(raw: string): AgentIntent | { clarify: string }
   if ((m = /^(?:(?:show me )?what changed between|compare|diff|tell me the difference between) (?:the )?(?:last|latest|most recent) two (?:versions|revisions)(?: (?:of|in|for) (.+))?$/i.exec(command))) {
     return { tool: 'diff_versions', project: project(m[1]) };
   }
-  if (/^open (?:this|the|my|current) project in ableton(?: live)?$/i.test(command)) return { tool: 'open_in_ableton' };
+  if ((m = /^open (?:(?:this|the|my|current) project|(.+?)) in ableton(?: live)?$/i.exec(command))) {
+    return { tool: 'open_in_ableton', project: m[1] };
+  }
   if ((m = /^(?:take me to|go to|jump to|open|show(?: me)?) (.+?)(?:['’]s|s) (?:(?:latest|newest|most recent) )?(?:comment|note)$/i.exec(command))) {
     return { tool: 'navigate_to_comment', fields: { author: m[1] } };
   }
@@ -44,14 +46,18 @@ export function matchAgentIntent(raw: string): AgentIntent | { clarify: string }
   if ((m = /^(?:play|start playback) (?:from|at) (\d{1,3}:[0-5]\d)(?: (?:in|on|of) (.+))?$/i.exec(command))) {
     return { tool: 'play_section', project: project(m[2]), fields: { position: m[1] } };
   }
-  if (/^(?:show(?: me)?|list|find) (?:the )?(?:unresolved|open) (?:comments|notes)$/i.test(command)) return { tool: 'list_unresolved_comments' };
+  if ((m = /^(?:show(?: me)?|list|find) (?:the )?(?:unresolved|open) (?:comments|notes)(?: (?:in|for|on) (.+))?$/i.exec(command))) {
+    return { tool: 'list_unresolved_comments', project: project(m[1]) };
+  }
   if ((m = /^(?:create|make|generate) (?:a )?private (?:share )?lin[kc] (?:with|for|including) (?:the )?(?:(?:latest|newest) mix and )?stems(?: (?:from|in|for) (.+))?$/i.exec(command))) {
     return { tool: 'create_private_link', project: project(m[1]) };
   }
   if ((m = /^(?:prepare|package) (?:(?:this|the|my) project|(.+?)) for (?:an? )?(?:FL|F L) Studio collaborator$/i.exec(command))) {
     return { tool: 'prepare_fl_studio_package', project: m[1] };
   }
-  if (/^(?:show me|tell me|see) who downloaded (?:this|the|my) project$/i.test(command)) return { tool: 'download_activity' };
+  if ((m = /^(?:show me|tell me|see) who downloaded (?:(?:this|the|my|current) project|(.+))$/i.exec(command))) {
+    return { tool: 'download_activity', project: project(m[1]) };
+  }
   if (/^(?:show me|tell me|see) who (?:listened to|played|opened) (?:this|the|my) (?:share )?link$/i.test(command)) return { tool: 'link_listener_analytics' };
   if (/^(?:find|show(?: me)?|list) (?:the )?projects (?:I worked on|I modified|I edited) this week$/i.test(command)) return { tool: 'list_recent_projects' };
   if (/\b(?:comment|note|section|version|stem|project)\b/i.test(command)) return { clarify: 'Give a specific command and target, or choose a project below.' };
