@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { LibraryTransport } from '../components/LibraryTransport';
 import { fileAvailability, isInWatchedFolder, libraryFilterRows, localAudioUrl, matchesLibraryFilter, measurePeaks, type IndexedFile } from './studioLibrary';
 import type { Project } from '../types';
 
@@ -10,6 +13,17 @@ const audio: IndexedFile = {
 };
 
 describe('indexed Library presentation', () => {
+  it('offers pause and resume for a selected track even when no Library row matches', () => {
+    const shown = libraryFilterRows([audio], [], 'ableton').filter(file => matchesLibraryFilter(file, 'ableton', new Set()));
+    expect(shown).toEqual([]);
+    const render = (playing: boolean) => renderToStaticMarkup(createElement(LibraryTransport, {
+      fileName: audio.file_name, playing, canPlay: true, onToggle: () => {},
+    }));
+    expect(render(true)).toContain('aria-label="Pause playback"');
+    expect(render(false)).toContain('aria-label="Resume playback"');
+    expect(render(false)).toContain(audio.file_name);
+  });
+
   it('finds native DAW sessions indexed only as projects, even with no indexed files', () => {
     const project: Project = {
       id: 'live', project_name: 'Live', file_path: '/Studio/Live.als', file_size: 100, daw_type: 'Ableton Live',

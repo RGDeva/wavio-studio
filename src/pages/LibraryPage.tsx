@@ -10,6 +10,7 @@ import { EmptyState } from '../components/ui/EmptyState';
 import { ErrorState } from '../components/ui/ErrorState';
 import { PageHeader } from '../components/ui/PageHeader';
 import { WaveformPreview } from '../components/ui/Waveform';
+import { LibraryTransport } from '../components/LibraryTransport';
 import { SyncStatusBadge } from '../components/SyncStatusBadge';
 import type { Page, Project } from '../types';
 
@@ -57,7 +58,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
   const [failure, setFailure] = useState(false);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState('');
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<IndexedFile | null>(null);
   const [playing, setPlaying] = useState(false);
   const [playProgress, setPlayProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -119,13 +120,14 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
 
   const play = async (file: IndexedFile) => {
     const audio = audioRef.current;
-    const source = localAudioUrl(file, watchedRoots);
-    if (!audio || !source) return;
+    if (!audio) return;
     setActionError('');
-    if (selected === file.id && !audio.paused) { audio.pause(); return; }
-    if (selected !== file.id || audio.getAttribute('src') !== source) {
+    if (selected?.id === file.id && !audio.paused) { audio.pause(); return; }
+    const source = localAudioUrl(file, watchedRoots);
+    if (!source) return;
+    if (selected?.id !== file.id || audio.getAttribute('src') !== source) {
       audio.src = source;
-      setSelected(file.id);
+      setSelected(file);
       setPlayProgress(0);
     }
     try { await audio.play(); }
@@ -171,6 +173,8 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
           const audio = event.currentTarget;
           setPlayProgress(Number.isFinite(audio.duration) && audio.duration ? audio.currentTime / audio.duration : 0);
         }} />
+      {selected && <LibraryTransport fileName={selected.file_name} playing={playing}
+        canPlay={Boolean(localAudioUrl(selected, watchedRoots))} onToggle={() => void play(selected)} />}
       <PageHeader title="Library" subtitle={loading ? 'Reading the local index…' : `${files.length} indexed files · ${folders.length} watched ${folders.length === 1 ? 'folder' : 'folders'}`}
         className="px-6 pb-4 pt-6"
         actions={<>
@@ -252,7 +256,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
                   {rows.map(file => {
                     const media = localAudioUrl(file, watchedRoots);
                     const availability = fileAvailability(file);
-                    const isSelected = file.id === selected;
+                    const isSelected = file.id === selected?.id;
                     const starred = favorites.has(file.id);
                     return (
                       <tr key={file.id} className={cn('h-12 hover:bg-layer-1', isSelected && 'bg-primary/5')}>
