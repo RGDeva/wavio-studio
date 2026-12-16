@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, statSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { createHash } from 'crypto';
+import { inflateSync } from 'node:zlib';
 // @ts-expect-error — plain ESM generator shared with `npm run icon:generate`
 import { renderIcon, encodePng } from '../scripts/make-icon.mjs';
 
@@ -26,6 +27,16 @@ function pngSize(buf: Buffer): { width: number; height: number } {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
+function pngScanlines(buf: Buffer): Buffer {
+  const data: Buffer[] = [];
+  for (let i = 8; i < buf.length;) {
+    const length = buf.readUInt32BE(i);
+    if (buf.toString('ascii', i + 4, i + 8) === 'IDAT') data.push(buf.subarray(i + 8, i + 8 + length));
+    i += 12 + length;
+  }
+  return inflateSync(Buffer.concat(data));
+}
+
 describe('the macOS icon master', () => {
   it('exists and is the 1024×1024 square macOS wants', () => {
     expect(existsSync(ICON)).toBe(true);
@@ -35,14 +46,13 @@ describe('the macOS icon master', () => {
     expect(height).toBe(1024);
   });
 
-  it('is exactly what the generator produces, byte for byte', () => {
-    // Provenance and drift in one assertion: the committed icon cannot be a
-    // stale export someone dropped in, and `npm run icon:generate` cannot
-    // quietly start producing something else.
+  it('has the exact RGBA scanlines the generator produces', () => {
+    // DEFLATE bytes vary across zlib versions even when the image is identical.
     const committed = readFileSync(ICON);
     const generated = encodePng(renderIcon(1024), 1024) as Buffer;
-    expect(createHash('sha256').update(committed).digest('hex'))
-      .toBe(createHash('sha256').update(generated).digest('hex'));
+    expect(committed.subarray(24, 29).equals(generated.subarray(24, 29))).toBe(true);
+    expect(createHash('sha256').update(pngScanlines(committed)).digest('hex'))
+      .toBe(createHash('sha256').update(pngScanlines(generated)).digest('hex'));
   });
 
   it('the generator is deterministic', () => {
