@@ -14,6 +14,23 @@ describe('latest author comment', () => {
   const older = { ...note, commentId: 'older', createdAt: '2026-12-01T00:00:00Z' };
   const newer = { ...note, commentId: 'newer', createdAt: '2026-12-02T00:00:00Z' };
 
+  it('opens the latest note across authors when no author or topic is specified', async () => {
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v2, notes: [older] }, { ...v1, notes: [{ ...newer, author: 'Rishi' }] },
+    ] }));
+    expect(await service.execute(typedCommentAction('Open the latest note', projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'newer', author: 'Rishi' } });
+  });
+
+  it.each(['latest', 'last', 'newest', 'most recent'])('filters the topic and then chooses the %s note', async ordinal => {
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v2, notes: [newer, { ...newer, commentId: 'bass', text: 'Bass is muddy', createdAt: '2026-12-03T00:00:00Z' }] },
+      { ...v1, notes: [older] },
+    ] }));
+    expect(await service.execute(typedCommentAction(`Take me to Maya’s ${ordinal} vocal note`, projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+  });
+
   it('uses the posting date rather than the version number or audio offset', async () => {
     const { service, openExternal } = setup(async () => Response.json({ versions: [
       { ...v2, notes: [older] }, { ...v1, notes: [newer] },
@@ -30,6 +47,17 @@ describe('latest author comment', () => {
     expect(openExternal).not.toHaveBeenCalled();
   });
 
+  it('takes a typed latest comment to the newest posting and compares its mix publication to the Set', async () => {
+    const seek = vi.fn(async () => ({ modifiedAtMs: Date.parse('2026-12-01T12:00:00Z') }));
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v2, notes: [older] },
+      { ...v1, publishedAt: '2026-11-30T00:00:00Z', notes: [newer] },
+    ] }), seek);
+    expect(await service.execute(typedCommentAction('Take me to Maya’s latest comment', projectId)))
+      .toMatchObject({ status: 'seek_verified', note: { commentId: 'newer' }, warning: 'Set changed since this mix' });
+    expect(seek).toHaveBeenCalledWith(projectId, newer.timestampSeconds, expect.any(Function));
+  });
+
   it('accepts an unambiguous first name and asks for a full name when needed', async () => {
     const firstName = { ...action, arguments: { projectId, author: 'Maya' } };
     const { service } = setup(async () => Response.json({ versions: [
@@ -41,6 +69,32 @@ describe('latest author comment', () => {
     ] }));
     expect(await ambiguous.service.execute(firstName)).toMatchObject({ status: 'ambiguous' });
     expect(ambiguous.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('matches the first name rather than a surname and ranks exact names before checking the topic', async () => {
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [
+        { ...older, author: 'Maya', text: 'Bass is too loud' },
+        newer,
+        { ...newer, commentId: 'surname', author: 'Alex Maya', createdAt: '2026-12-03T00:00:00Z' },
+      ] },
+    ] }));
+    expect(await service.execute(typedCommentAction('Take me to Maya’s latest comment', projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'older' } });
+    expect(await service.execute(typedCommentAction(query, projectId))).toMatchObject({ status: 'not_found' });
+    const withoutExact = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [newer, { ...older, author: 'Alex Maya' }] },
+    ] }));
+    expect(await withoutExact.service.execute(typedCommentAction('Take me to Maya’s latest comment', projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+  });
+
+  it('matches a multi-word display-name prefix at a word boundary', async () => {
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [{ ...older, author: 'Maya Anne Chen' }, { ...newer, author: 'Maya Annette Garcia' }] },
+    ] }));
+    expect(await service.execute(typedCommentAction('Take me to Maya Anne’s latest note', projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'older' } });
   });
 });
 
