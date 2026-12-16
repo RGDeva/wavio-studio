@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { matchAgentIntent, resolveAgentProject, resolveAgentProjectId } from './agentIntent';
+import { matchAgentIntent, playerHandoffReceipt, resolveAgentProject, resolveAgentProjectId } from './agentIntent';
+
+describe('browser handoff receipt', () => {
+  it('reports the pinned note without claiming verified playback when Live quits', () => {
+    const note = { projectId: 'p', versionId: 'v', commentId: 'c', author: 'Maya', text: 'vocals', timestampSeconds: 42 };
+    expect(playerHandoffReceipt({ status: 'opened_player', target: 'player', note })).toEqual({
+      stage: 'Sent to browser', message: 'Wavi requested Maya’s note at 42s. Press Play in the player. Playback isn’t verified.',
+      evidence: ['v', 'c'],
+    });
+  });
+
+  it('preserves explicit mix positions and leaves failures and Live receipts alone', () => {
+    const version = { projectId: 'p', versionId: 'v', versionNumber: 2 };
+    expect(playerHandoffReceipt({ status: 'opened_player', target: 'player', version }, '1:05')?.message).toContain('mix v2 at 1:05');
+    expect(playerHandoffReceipt({ status: 'unavailable' })).toBeNull();
+    expect(playerHandoffReceipt({ status: 'seek_verified', target: 'ableton' })).toBeNull();
+  });
+});
 
 describe('Studio agent intent', () => {
   it.each([

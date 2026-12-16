@@ -1,3 +1,18 @@
+import type { StudioActionResult } from '../../electron/studioActions';
+
+export function playerHandoffReceipt(result: StudioActionResult, position?: unknown) {
+  if (result.status !== 'opened_player') return null;
+  const note = 'note' in result ? result.note : undefined;
+  const version = 'version' in result ? result.version : undefined;
+  const target = note ? `${note.author}’s note at ${note.timestampSeconds}s`
+    : version ? `mix v${version.versionNumber}${typeof position === 'string' ? ` at ${position}` : ''}` : 'the Wavi player';
+  return {
+    stage: 'Sent to browser' as const,
+    message: `Wavi requested ${target}. Press Play in the player. Playback isn’t verified.`,
+    evidence: note ? [note.versionId, note.commentId] : version ? [version.versionId] : undefined,
+  };
+}
+
 export type AgentIntent = {
   tool: string;
   project?: string;

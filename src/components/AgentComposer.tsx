@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Mic, Square } from 'lucide-react';
 import { api } from '../lib/api';
-import { matchAgentIntent, resolveAgentProjectId } from '../lib/agentIntent';
+import { matchAgentIntent, playerHandoffReceipt, resolveAgentProjectId } from '../lib/agentIntent';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
-type Stage = 'Requested' | 'Awaiting approval' | 'Running' | 'Verified' | 'Failed' | 'Unsupported';
+type Stage = 'Requested' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Failed' | 'Unsupported';
 type Receipt = { id: number; text: string; stages: Stage[]; message?: string; evidence?: string[]; approval?: ActionProposalV1 };
 type Project = { id: string; project_name: string };
 type Version = { id: string; label: string; confirmed: number; version_type: string };
@@ -113,15 +113,16 @@ export function AgentComposer() {
       if ('note' in result && result.note && (result.status === 'opened_player' || result.status === 'seek_verified')) {
         lastNote.current = result.note;
       }
+      const handoff = playerHandoffReceipt(result, action.arguments.position);
       if (result.status === 'verified' && 'receipt' in result) {
         if (typeof projectId === 'string') recentProject.current = projectId;
         update(id, 'Verified', result.receipt.summary, result.receipt.evidence);
       } else if (result.status === 'seek_verified') {
         if (typeof projectId === 'string') recentProject.current = projectId;
         update(id, 'Verified', `Ableton Live confirmed playback at ${result.note?.timestampSeconds ?? 'the requested'} seconds.${result.warning ? ` ${result.warning}.` : ''}`, result.note ? [result.note.commentId] : undefined);
-      } else if (result.status === 'opened_player') {
+      } else if (handoff) {
         if (typeof projectId === 'string') recentProject.current = projectId;
-        update(id, 'Failed', 'Studio requested that the Wavi player open at the version or note. Playback was not verified. Check the player, or open the set in Live and enable the Wavi control surface.');
+        update(id, handoff.stage, handoff.message, handoff.evidence);
       } else {
         const reason = 'reason' in result ? result.reason : undefined;
         const evidence = 'evidence' in result ? result.evidence : undefined;
