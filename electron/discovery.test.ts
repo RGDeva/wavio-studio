@@ -449,14 +449,17 @@ describe('responsive library discovery', () => {
     const file = join(root, 'one-second.wav');
     writeFileSync(file, wav);
     const metadata = createRequire(import.meta.url)(join(root, 'audioMetadata.js')) as typeof import('./audioMetadata');
-    const results = Promise.all([
-      metadata.analyzeImportedAudio(file),
-      metadata.analyzeImportedAudio(join(root, 'missing.wav')),
-    ]);
+    const order: string[] = [];
+    const first = metadata.analyzeImportedAudio(file).then(result => { order.push('active'); return result; });
+    const backlog = metadata.analyzeImportedAudio(join(root, 'missing.wav')).then(result => { order.push('bulk'); return result; });
+    const exportAnalysis = metadata.readAudioMetadata(file).then(result => { order.push('export'); return result; });
+    const results = Promise.all([first, backlog, exportAnalysis]);
     expect(await Promise.race([results, new Promise(resolve => setImmediate(() => resolve('IPC turn')))])).toBe('IPC turn');
     expect(await results).toEqual([
       { bpm: null, key_note: null, duration: 1 },
       { bpm: null, key_note: null, duration: null },
+      { bpm: null, key_note: null, duration: 1 },
     ]);
+    expect(order).toEqual(['active', 'export', 'bulk']);
   });
 });
