@@ -215,6 +215,14 @@ export interface WaviAPI {
   activity: {
     getAll: () => Promise<any[]>;
   };
+  remote: {
+    createPairing: (ttlHours?: number) => Promise<{ session: any; pairingCode: string; pairingExpiresAt: string }>;
+    listSessions: () => Promise<any[]>;
+    revokeSession: (sessionId: string) => Promise<any>;
+    pollNow: () => Promise<{ processed: number }>;
+    listReferenceTakes: (reviewStatus?: 'pending' | 'approved' | 'rejected') => Promise<any[]>;
+    reviewReferenceTake: (takeId: string, decision: 'approved' | 'rejected', notes?: string) => Promise<any>;
+  };
   shell: {
     openPath: (p: string) => Promise<void>;
     openExternal: (url: string) => Promise<void>;

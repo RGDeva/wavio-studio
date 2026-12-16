@@ -17,6 +17,7 @@ import { registerAbletonHandlers } from './ableton';
 import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
+import { StudioRemoteReceiver } from './remoteReceiver';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
@@ -4256,6 +4257,25 @@ ipcMain.handle('sync:cancelItem', (_e, itemId: string) => syncAgent?.cancelItem(
 
 // Activity
 ipcMain.handle('activity:getAll', () => getActivityLog(100));
+
+// Studio Remote & Mobile Reference Takes (authenticated outbound HTTPS only; no raw DAW ports exposed)
+const remoteReceiver = new StudioRemoteReceiver({
+  getToken: getDecryptedToken,
+  getServerUrl: () => WEB_BASE,
+});
+
+ipcMain.handle('remote:createPairing', (_e, ttlHours?: number) => remoteReceiver.createPairing(ttlHours));
+ipcMain.handle('remote:listSessions', () => remoteReceiver.listSessions());
+ipcMain.handle('remote:revokeSession', (_e, sessionId: string) => remoteReceiver.revokeSession(sessionId));
+ipcMain.handle('remote:pollNow', () => remoteReceiver.pollAndExecute());
+ipcMain.handle('remote:listReferenceTakes', (_e, reviewStatus?: 'pending' | 'approved' | 'rejected') =>
+  remoteReceiver.listReferenceTakes(reviewStatus),
+);
+ipcMain.handle(
+  'remote:reviewReferenceTake',
+  (_e, takeId: string, decision: 'approved' | 'rejected', notes?: string) =>
+    remoteReceiver.reviewReferenceTake(takeId, decision, notes),
+);
 
 // Shell — open external URL (restricted to known hosts)
 ipcMain.handle('shell:openExternal', (_e, url: string) => {
