@@ -188,6 +188,10 @@ export interface AudioAnalysis {
   key: string | null;     // e.g. "A minor"
 }
 
+export function sampleRateFromAudioHeader(bytes: Buffer): number | null {
+  return parseHeader(bytes)?.sampleRate ?? null;
+}
+
 export async function analyzeAudio(filePath: string): Promise<AudioAnalysis | null> {
   try {
     const HEADER_SIZE = 10 * 1024 * 1024; // 10MB — enough for header + 30s of analysis data at 44.1kHz/24bit/stereo

@@ -2777,8 +2777,9 @@ ipcMain.handle('restore:start', async (_e, opts: {
   token: string;
   destinationFolder: string;
   portable?: boolean;
+  portableTarget?: 'fl-studio';
 }) => {
-  const { token, destinationFolder, portable } = opts;
+  const { token, destinationFolder, portable, portableTarget } = opts;
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+$/.test(token)) {
     return { error: 'permission_denied', detail: 'Invalid Project Link.' };
   }
@@ -2791,7 +2792,7 @@ ipcMain.handle('restore:start', async (_e, opts: {
     collaboratorMode?: string; parentVersionId?: string; fileCount: number; totalSize: number;
     project?: { name?: string; bpm?: number };
     version?: { daw?: string; bpm?: number; version_number?: number };
-    compatibility?: { daw?: string };
+    compatibility?: { daw?: string; sampleRate?: number; key?: string; plugins?: Array<{ name: string }> };
     files: RecipientFile[];
   };
   const { shareId, projectId, versionId, ownerUserId, collaboratorMode,
@@ -2919,6 +2920,8 @@ ipcMain.handle('restore:start', async (_e, opts: {
       } else {
         extractedFiles.push({ relativePath: relPath, sha256: hash });
       }
+    } else if (portable && portableTarget === 'fl-studio') {
+      mismatches.push(relPath);
     } else {
       extractedFiles.push({ relativePath: relPath, sha256: '' });
     }
@@ -2947,12 +2950,15 @@ ipcMain.handle('restore:start', async (_e, opts: {
 
   if (portable) {
     try {
-      const handoffRoot = reserveRestoreDirectory(destinationFolder, `${safeName} — portable`);
+      const isFlHandoff = portableTarget === 'fl-studio';
+      const handoffRoot = reserveRestoreDirectory(destinationFolder, `${safeName} — portable${isFlHandoff ? ' for FL Studio' : ''}`);
       const result = buildRecipientHandoff({
         handoffRoot,
         sourceProjectDir: finalDir,
         projectName,
         sourceDawId: dawType ? getAdapterForProject(dawType, null).id : null,
+        targetDawId: isFlHandoff ? 'fl-studio' : undefined,
+        sourceMetadata: isFlHandoff ? manifest.compatibility : undefined,
         bpm: manifest.version?.bpm ?? manifest.project?.bpm,
         sourceVersionLabel: manifest.version?.version_number != null ? `v${manifest.version.version_number}` : null,
         lineage: { sourceProjectRef: projectId, sourceVersionRef: versionId },

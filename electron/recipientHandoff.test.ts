@@ -1,6 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { createHash } from 'crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildRecipientHandoff, checkRecipientArchive, reserveRestoreDirectory } from './recipientHandoff';
 
@@ -15,6 +16,42 @@ describe('recipient handoff', () => {
     expect(() => checkRecipientArchive(files, ['Exports/', 'Exports/Mix.wav'])).not.toThrow();
     expect(() => checkRecipientArchive(files, ['Exports/Mix.wav', 'Exports/Private.wav'])).toThrow('outside the authorized manifest');
     expect(() => checkRecipientArchive(files, ['Exports/Mix.wav', 'Exports/Mix.wav'])).toThrow('duplicate');
+  });
+
+  it('produces an FL Studio handoff with verified WAV metadata and no invented arrangement', () => {
+    const sourceProjectDir = reserveRestoreDirectory(testDir, 'source');
+    const handoffRoot = reserveRestoreDirectory(testDir, 'FL Studio');
+    const wav = Buffer.alloc(46);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(38, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(48000, 24);
+    wav.writeUInt32LE(96000, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(2, 40);
+    const checksum = createHash('sha256').update(wav).digest('hex');
+    fs.writeFileSync(path.join(sourceProjectDir, 'Bass.wav'), wav);
+
+    const result = buildRecipientHandoff({
+      sourceProjectDir, handoffRoot, projectName: 'Project', sourceDawId: 'ableton', targetDawId: 'fl-studio',
+      bpm: 120, sourceVersionLabel: 'v2', generatedAt: '2026-12-17T00:00:00Z',
+      sourceMetadata: { key: 'C minor', plugins: [{ name: 'Example' }] },
+    }, [{ file_name: 'Bass.wav', role: 'stem', sha256: checksum }]);
+
+    expect(result.ok).toBe(true);
+    expect(fs.readFileSync(path.join(handoffRoot, 'stems/Bass.wav'))).toEqual(wav);
+    expect(JSON.parse(fs.readFileSync(path.join(handoffRoot, 'wavi/session.json'), 'utf8'))).toMatchObject({
+      targetDaw: 'fl-studio', key: 'C minor', arrangementStart: null,
+      tempo: { bpm: 120 }, lineage: { sourceVersion: 'v2' },
+      assets: [{ sha256: checksum, sampleRate: 48000, path: 'stems/Bass.wav' }],
+    });
+    expect(JSON.parse(fs.readFileSync(path.join(handoffRoot, 'wavi/fidelity.json'), 'utf8')).dependencies.known).toEqual(['Example']);
+    expect(fs.readFileSync(path.join(handoffRoot, 'wavi/PORTABLE.md'), 'utf8')).toContain('Import in FL Studio');
   });
 
   it('materializes only authorized files and preserves an edited prior checkout', () => {

@@ -60,12 +60,12 @@ export function reserveRestoreDirectory(parent: string, name: string): string {
 }
 
 export function buildRecipientHandoff(
-  input: Omit<HandoffInput, 'assets' | 'targetDawId'>,
+  input: Omit<HandoffInput, 'assets' | 'targetDawId'> & { targetDawId?: 'fl-studio' },
   files: RecipientFile[],
 ) {
   const plan = planPortableHandoff({
     ...input,
-    targetDawId: null,
+    targetDawId: input.targetDawId ?? null,
     assets: files.filter(file => file.role !== 'directory').map(file => {
       const relativePath = recipientPath(file);
       return {
