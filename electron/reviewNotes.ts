@@ -248,8 +248,7 @@ export function createReviewNotesService(deps: {
       if (name) {
         const displayName = (note: ReviewNote) => normalizedName(note.author);
         const exact = matches.filter(({ note }) => displayName(note) === name);
-        matches = exact.length ? exact : !name.includes(' ')
-          ? matches.filter(({ note }) => displayName(note).startsWith(`${name} `)) : [];
+        matches = exact.length ? exact : matches.filter(({ note }) => displayName(note).startsWith(`${name} `));
         if (new Set(matches.map(({ note }) => displayName(note))).size > 1) {
           return { status: 'ambiguous', reason: 'More than one author matches. Provide the full display name.' };
         }
