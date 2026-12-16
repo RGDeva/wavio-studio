@@ -27,7 +27,7 @@ export function AgentComposer() {
   const epoch = useRef(0);
   const sequence = useRef(0);
   const running = useRef(false);
-  const lastNote = useRef<{ projectId: string; commentId: string; text: string } | null>(null);
+  const lastNote = useRef<{ projectId: string; commentId: string; text: string; author: string } | null>(null);
   const recentProject = useRef('');
   const target = project || active;
 
@@ -110,8 +110,8 @@ export function AgentComposer() {
         });
         return;
       }
-      if ('note' in result && result.note) {
-        lastNote.current = { projectId: result.note.projectId, commentId: result.note.commentId, text: result.note.text };
+      if ('note' in result && result.note && (result.status === 'opened_player' || result.status === 'seek_verified')) {
+        lastNote.current = result.note;
       }
       if (result.status === 'verified' && 'receipt' in result) {
         if (typeof projectId === 'string') recentProject.current = projectId;
@@ -159,6 +159,14 @@ export function AgentComposer() {
       return;
     }
     const fields = { ...intent.fields };
+    if (intent.tool === 'play_section' && fields.author && note && note.projectId === projectId) {
+      const author = fields.author.toLowerCase();
+      const previousAuthor = note.author.trim().toLowerCase();
+      if (previousAuthor === author || previousAuthor.startsWith(`${author} `)) {
+        fields.commentId = note.commentId;
+        delete fields.author;
+      }
+    }
     if (intent.context === 'note') {
       if (!note || note.projectId !== projectId || (intent.topic && !note.text.toLowerCase().includes(intent.topic.toLowerCase()))) {
         update(id, 'Failed', 'Which section? Open a review note in this project first, or name its author.');

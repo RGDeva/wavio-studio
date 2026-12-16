@@ -28,7 +28,7 @@ function matchesArguments(schema: ArgumentSchema, value: unknown): boolean {
 }
 
 interface ActionHandlers {
-  navigateToComment: (input: unknown) => Promise<NavigateToCommentResult>;
+  navigateToComment: (input: unknown, requireUniqueAuthor?: boolean) => Promise<NavigateToCommentResult>;
   playSection?: (projectId: string, position: string, versionId?: string) => Promise<PlayLatestMixResult>;
   playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
   runSavedSkill: (input: unknown) => SavedSkillResult;
@@ -177,7 +177,7 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
           return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, commentId: args.commentId } });
         }
         if (typeof args.author === 'string') {
-          return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, author: args.author } });
+          return deps.navigateToComment({ version: 1, tool: 'navigate_to_comment', arguments: { projectId: args.projectId, author: args.author } }, true);
         }
         if (typeof args.position === 'string' && deps.playSection) {
           return deps.playSection(args.projectId as string, args.position, args.versionId as string | undefined);

@@ -62,6 +62,33 @@ function setup(
   return { service, openExternal, changeSession: () => generation++ };
 }
 
+describe('section playback by author', () => {
+  it.each([1, 2])('plays only when there is one matching note (%s notes)', async count => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [{ ...v1, notes: [
+      { ...note, createdAt: '2026-12-01' },
+      { ...note, commentId: 'note-b', createdAt: '2026-12-02' },
+    ].slice(0, count) }] }));
+    const execute = createStudioActionExecutor({
+      navigateToComment: service.execute, playLatestMix: service.playLatestMix, runSavedSkill: vi.fn(),
+    });
+    expect(await execute({ version: 1, tool: 'play_section', arguments: { projectId, author: 'Maya' } }))
+      .toMatchObject({ status: count === 1 ? 'opened_player' : 'ambiguous' });
+    expect(openExternal).toHaveBeenCalledTimes(count === 1 ? 1 : 0);
+  });
+
+  it('can play the already identified note even if the author left other notes', async () => {
+    const { service, openExternal } = setup(async () => Response.json({ versions: [{ ...v1, notes: [
+      note, { ...note, commentId: 'note-b', timestampSeconds: 30 },
+    ] }] }));
+    const execute = createStudioActionExecutor({
+      navigateToComment: service.execute, playLatestMix: service.playLatestMix, runSavedSkill: vi.fn(),
+    });
+    expect(await execute({ version: 1, tool: 'play_section', arguments: { projectId, commentId: note.commentId } }))
+      .toMatchObject({ status: 'opened_player', note: { commentId: note.commentId } });
+    expect(openExternal.mock.calls).toEqual([['https://review.test/project-link/v1-link?t=12']]);
+  });
+});
+
 describe('play_latest_mix', () => {
   const action = { version: 1, tool: 'play_latest_mix', arguments: { projectId } };
 
