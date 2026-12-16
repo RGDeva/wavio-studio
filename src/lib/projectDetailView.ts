@@ -3,6 +3,8 @@
  * it is unit-testable under node vitest (no renderer test environment).
  */
 
+import { hasExplicitBounceName } from '../../electron/projectAssociation/namingParser';
+
 export interface DetailFile {
   id: string;
   file_name: string;
@@ -60,10 +62,6 @@ function isBounceRole(role: string) {
   return role === 'master' || role === 'mix' || role === 'bounce';
 }
 
-function hasBounceName(fileName: string) {
-  return /\b(?:master|mix|mixdown|bounce|premaster)\b/i.test(fileName.replace(/_/g, ' '));
-}
-
 function isInProjectStems(filePath: string, projectRoot?: string) {
   if (!projectRoot) return false;
   const prefix = projectRoot.replace(/\\/g, '/').replace(/\/+$/, '') + '/';
@@ -79,7 +77,7 @@ export function deriveRole(file: DetailFile, projectRoot?: string): string {
   if (PROJECT_EXTS.includes(ext)) return 'project';
   const cr = file.classifier_role ?? file.role ?? 'misc';
   if (AUDIO_EXTS.includes(ext) && isInProjectStems(file.file_path, projectRoot)) {
-    return hasBounceName(file.file_name) ? 'audio' : 'stem';
+    return hasExplicitBounceName(file.file_name) ? 'audio' : 'stem';
   }
   if (cr === 'stem') return 'stem';
   if (cr === 'sample') return 'sample';
@@ -113,7 +111,7 @@ export function pickLatestBounce(files: DetailFile[], projectRoot?: string): Det
   const tier = (f: DetailFile) => {
     const r = f.classifier_role ?? f.role ?? '';
     if (deriveRole(f, projectRoot) === 'stem') return 2; // stems are the least representative single file
-    if (isBounceRole(r) || (hasBounceName(f.file_name) && isInProjectStems(f.file_path, projectRoot))) return 0;
+    if (isBounceRole(r) || (isInProjectStems(f.file_path, projectRoot) && hasExplicitBounceName(f.file_name))) return 0;
     return 1;
   };
   return [...present].sort((a, b) => {

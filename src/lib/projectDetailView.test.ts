@@ -126,6 +126,12 @@ describe('listComparisonBounces', () => {
     expect(listComparisonBounces('project', [rough, bounce], [], '/p').map(({ id }) => id)).toEqual(['render', 'rough']);
   });
 
+  it('keeps Song Mastered.wav eligible in Stems', () => {
+    const master = f({ id: 'master', file_name: 'Song Mastered.wav', file_path: '/p/Stems/Song Mastered.wav', classifier_role: 'master' });
+    expect(deriveRole(master, '/p')).toBe('audio');
+    expect(listComparisonBounces('project', [master], [], '/p').map(({ id }) => id)).toEqual(['master']);
+  });
+
   it('uses distinct local file IDs and only labels the revision still on disk', () => {
     const mix = f({ id: 'mix', file_name: 'mix.wav', file_path: '/p/mix.wav', checksum: 'mix-hash' });
     const master = f({ id: 'master', file_name: 'master.wav', file_path: '/p/master.wav', classifier_role: 'master', checksum: 'new' });
@@ -150,8 +156,13 @@ describe('listComparisonBounces', () => {
 });
 
 describe('deriveRole', () => {
-  it.each(['Kick Stem Export Final.wav', 'Kick_Stems_Export_Final.wav', 'Kick_Export_Final.wav'])('keeps %s under Stems despite a master classification', file_name => {
-    const stem = f({ file_name, file_path: `/p/Stems/${file_name}`, classifier_role: 'master' });
+  it.each([
+    ['Kick Stem Export Final.wav', 'master'],
+    ['Kick_Stems_Export_Final.wav', 'master'],
+    ['Kick_Export_Final.wav', 'master'],
+    ['Kick Stem Bounce.wav', 'bounce'],
+  ])('keeps %s under Stems despite a %s classification', (file_name, classifier_role) => {
+    const stem = f({ file_name, file_path: `/p/Stems/${file_name}`, classifier_role });
     const mix = f({ id: 'mix', file_name: 'Full Mix.wav', file_path: '/p/Exports/Full Mix.wav', classifier_role: 'mix', modified_at: '2026-05-01T00:00:00Z' });
     expect(groupFilesByRole([stem], '/p')).toEqual([{ role: 'stem', files: [stem] }]);
     expect(pickLatestBounce([stem, mix], '/p')).toBe(mix);
