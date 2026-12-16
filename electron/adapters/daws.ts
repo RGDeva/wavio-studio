@@ -19,6 +19,7 @@
 import type { DawAdapter } from './types';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, locateProjectFile } from './common';
 import type { ApplicationHint } from './applications';
+import { isFlMidiConfigured, sendFlMidiTransport } from './flMidi';
 
 /** Shared shape — only identity, extensions and launch target differ. */
 function thinAdapter(spec: {
@@ -70,7 +71,7 @@ function thinAdapter(spec: {
   };
 }
 
-export const flStudioAdapter = thinAdapter({
+const flProjectAdapter = thinAdapter({
   id: 'fl-studio',
   displayName: 'FL Studio',
   extensions: ['.flp'],
@@ -78,6 +79,15 @@ export const flStudioAdapter = thinAdapter({
   applicationHints: [{ directory: '/Applications', namePrefix: 'FL Studio' }],
   packageNative: true,
 });
+
+export const flStudioAdapter: DawAdapter = {
+  ...flProjectAdapter,
+  capabilities: () => ({
+    ...flProjectAdapter.capabilities(),
+    ...(isFlMidiConfigured() ? { midiTransport: { play: true, stop: true, seekTo96Ticks: true } as const } : {}),
+  }),
+  sendMidiTransport: sendFlMidiTransport,
+};
 
 export const logicAdapter = thinAdapter({
   id: 'logic',

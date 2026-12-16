@@ -22,6 +22,7 @@
 import * as path from 'path';
 import { isDestinationSafe } from './restoreArchive';
 import type { HandoffPlan, VerifiedCopy } from './portablePackage';
+import { sampleRateFromAudioHeader } from './audioAnalyzer';
 
 export interface MaterializeFs {
   mkdirSync: (p: string, opts: { recursive: true }) => void;
@@ -89,6 +90,7 @@ export function materializeHandoff(plan: HandoffPlan, fsys: MaterializeFs): Mate
       verified.push({
         to: copy.to, bucket: copy.bucket, role: copy.role,
         bytes: bytes.length, sha256, ...(mismatch ? { mismatch: true } : {}),
+        ...(copy.bucket === 'stems' || copy.bucket === 'renders' ? { sampleRate: sampleRateFromAudioHeader(bytes) } : {}),
       });
     }
 

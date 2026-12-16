@@ -73,6 +73,16 @@ export interface SourceAsset {
   sha256?: string | null;
 }
 
+export interface HandoffSourceMetadata {
+  sampleRate?: number | null;
+  key?: string | null;
+  arrangementStart?: { seconds: number } | null;
+  trackNamesInOrder?: string[] | null;
+  contributors?: string[] | null;
+  syncedAt?: string | null;
+  plugins?: Array<{ name: string; vendor?: string; version?: string; format?: string }> | null;
+}
+
 export interface HandoffInput {
   /** Absolute root of the DERIVED checkout. Must not overlap the source. */
   handoffRoot: string;
@@ -81,6 +91,7 @@ export interface HandoffInput {
   projectName: string;
   sourceDawId: string | null;
   targetDawId: string | null;
+  sourceMetadata?: HandoffSourceMetadata;
   assets: SourceAsset[];
   /** Tempo only when genuinely known. Never inferred from a filename. */
   bpm?: number | null;
@@ -132,6 +143,7 @@ export interface VerifiedCopy {
   role: string;
   bytes: number;
   sha256: string;
+  sampleRate?: number | null;
   /** Set when a recorded hash disagreed with the bytes on disk. */
   mismatch?: boolean;
 }
@@ -336,11 +348,22 @@ function buildMetadataFiles(
   // the second session format DR-015 forbids.
   const session = {
     schema: 'wavi.session/1',
-    note: 'Wavi extension sidecar. Not a session format: carries identity, tempo and an asset inventory only. DAWproject remains the structured interchange format.',
+    note: 'Wavi extension sidecar. Not a session format. DAWproject remains the structured interchange format.',
     generatedAt: input.generatedAt,
     project: { name: input.projectName, sourceDaw: input.sourceDawId },
     // Only when genuinely known. Never inferred from a filename.
     tempo: input.bpm ? { bpm: input.bpm, source: 'wavi-index' } : null,
+    ...(input.targetDawId === 'fl-studio' ? {
+      targetDaw: input.targetDawId,
+      key: input.sourceMetadata?.key ?? null,
+      projectSampleRate: input.sourceMetadata?.sampleRate ?? null,
+      arrangementStart: input.sourceMetadata?.arrangementStart ?? null,
+      trackNamesInOrder: input.sourceMetadata?.trackNamesInOrder ?? null,
+      sourceVersionMetadata: {
+        syncedAt: input.sourceMetadata?.syncedAt ?? null,
+        contributors: input.sourceMetadata?.contributors ?? null,
+      },
+    } : {}),
     markers: null as null,
     lineage: {
       sourceVersion: input.sourceVersionLabel ?? null,
@@ -349,6 +372,7 @@ function buildMetadataFiles(
     },
     assets: verified.map((v) => ({
       path: v.to, bucket: v.bucket, role: v.role, bytes: v.bytes, sha256: v.sha256,
+      ...(input.targetDawId === 'fl-studio' && v.sampleRate !== undefined ? { sampleRate: v.sampleRate } : {}),
       ...(v.mismatch ? { checksumMismatch: true } : {}),
     })),
   };
@@ -377,9 +401,16 @@ function buildMetadataFiles(
       // Plugin scanning is not implemented for any adapter, so the only honest
       // answer is that nothing was scanned — not that nothing is needed.
       scanned: false,
-      known: [] as string[],
+      known: input.sourceMetadata?.plugins?.map(plugin => plugin.name) ?? [],
+      ...(input.targetDawId === 'fl-studio' ? {
+        publisherPlugins: input.sourceMetadata?.plugins?.length ? input.sourceMetadata.plugins.map(({ name, vendor, version, format }) => ({
+          name, vendor: vendor ?? null, version: version ?? null, format: format ?? null,
+        })) : null,
+      } : {}),
       missing: [] as string[],
-      note: 'Wavi does not yet read plugin dependencies from project files, so this list is empty rather than complete.',
+      note: input.sourceMetadata?.plugins?.length
+        ? 'Only plugins already listed by the publisher appear here. Wavi has not scanned or installed them.'
+        : 'Wavi does not yet read plugin dependencies from project files, so this list is empty rather than complete.',
     },
     losses: plan.losses,
     warnings: allWarnings,
@@ -437,6 +468,18 @@ export function renderPortableReadme(
   if (input.sourceVersionLabel) L.push(`- From version: ${input.sourceVersionLabel}`);
   L.push(`- Prepared: ${input.generatedAt}`);
   L.push('');
+  if (input.targetDawId === 'fl-studio') {
+    L.push('## Import in FL Studio');
+    L.push('');
+    L.push('Automatic: Wavi downloads and verifies the package after you select FL Studio and a destination.');
+    L.push('Manual: Open a blank FL Studio project in Song mode, set the tempo shown above if known, and drag the stems from Finder into the Playlist on separate tracks.');
+    const start = input.sourceMetadata?.arrangementStart;
+    L.push(start == null
+      ? 'Arrangement start is unknown. Use a shared start only for stems you know were exported from the same arrangement position.'
+      : `Publisher-recorded arrangement start: ${start.seconds} seconds. Use it for stems exported together from that position.`);
+    L.push('Use the reference mix separately to check alignment. Wavi does not create an FL Studio project or restore plugins.');
+    L.push('');
+  }
 
   const buckets: Array<[string, PlannedCopy['bucket']]> = [
     ['Import first — MIDI', 'midi'],

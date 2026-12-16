@@ -38,6 +38,7 @@ export interface DawCapabilities {
   crossDawReconstruct: boolean;
   scanPlugins: boolean;
   fidelityReport: boolean;
+  midiTransport?: { play: true; stop: true; seekTo96Ticks: true };
 }
 
 export interface DawAdapter {
@@ -74,6 +75,9 @@ export interface DawAdapter {
 
   /** Honest capability report (reflects today's support). */
   capabilities(): DawCapabilities;
+
+  /** Send a local MIDI command; delivery does not attest to host execution. */
+  sendMidiTransport?(command: 'play' | 'stop' | 'seek-to-96-ticks'): Promise<void>;
 
   /**
    * Locate the DAW project file inside a restored directory when no explicit
