@@ -86,7 +86,7 @@ export function createDesktopReviewNotesSource(apiBase: string, fetcher = fetch)
   };
 }
 
-const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(?:(.+?)\s+)?note(?:\s+from\s+([^!?]+?))?(?:\s+about\s+([^.!?]+))?[.!?]*$/iu;
+const NOTE_COMMAND = /^(?:please\s+)?(?:take me to|go to|jump to|open)\s+(?:the\s+)?(?:(.+?)\s+)?(?:note|comment)(?:\s+from\s+([^!?]+?))?(?:\s+about\s+([^.!?]+))?[.!?]*$/iu;
 const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 export function typedCommentAction(text: string, projectId: string | null): ActionProposalV1 | null {
@@ -100,8 +100,10 @@ function parseNoteSelector(query: string) {
   const [, prefix = '', from = '', about = ''] = match;
   const possessive = /^(.+?)['’]s(?:\s+(.+))?$/iu.exec(prefix);
   const author = words([possessive?.[1], from].filter(Boolean).join(' '));
-  const topic = [possessive ? possessive[2] ?? '' : prefix, about].flatMap(value => searchTerms(value));
-  return author.length || topic.length ? { author, topic } : null;
+  const qualifier = (possessive ? possessive[2] ?? '' : prefix).trim();
+  const latest = author.length > 0 && /^latest$/iu.test(qualifier);
+  const topic = [latest ? '' : qualifier, about].flatMap(value => searchTerms(value));
+  return author.length || topic.length ? { author, topic, latest } : null;
 }
 
 function matchesNote(note: ReviewNote, selector: NonNullable<ReturnType<typeof parseNoteSelector>>) {
@@ -252,7 +254,12 @@ export function createReviewNotesService(deps: {
         }
       }
       if (matches.length === 0) return { status: 'not_found' };
-      if (byAuthor && matches.length > 1) {
+      if (selector?.latest && new Set(matches.map(({ note }) => normalizedName(note.author))).size > 1) {
+        const exact = matches.filter(({ note }) => normalizedName(note.author) === selector.author.join(' '));
+        if (!exact.length) return { status: 'ambiguous', reason: 'More than one author matches. Provide the full display name.' };
+        matches = exact;
+      }
+      if ((byAuthor || selector?.latest) && matches.length > 1) {
         const dates = matches.map(({ note }) => Date.parse(note.createdAt ?? ''));
         if (!dates.every(Number.isFinite)) {
           return { status: 'unavailable', reason: 'Review notes do not include enough posting timestamps to identify the latest one.' };

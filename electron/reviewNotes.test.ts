@@ -30,6 +30,17 @@ describe('latest author comment', () => {
     expect(openExternal).not.toHaveBeenCalled();
   });
 
+  it('takes a typed latest comment to the newest posting and compares its mix publication to the Set', async () => {
+    const seek = vi.fn(async () => ({ modifiedAtMs: Date.parse('2026-12-01T12:00:00Z') }));
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v2, notes: [older] },
+      { ...v1, publishedAt: '2026-11-30T00:00:00Z', notes: [newer] },
+    ] }), seek);
+    expect(await service.execute(typedCommentAction('Take me to Maya’s latest comment', projectId)))
+      .toMatchObject({ status: 'seek_verified', note: { commentId: 'newer' }, warning: 'Set changed since this mix' });
+    expect(seek).toHaveBeenCalledWith(projectId, newer.timestampSeconds, expect.any(Function));
+  });
+
   it('accepts an unambiguous first name and asks for a full name when needed', async () => {
     const firstName = { ...action, arguments: { projectId, author: 'Maya' } };
     const { service } = setup(async () => Response.json({ versions: [

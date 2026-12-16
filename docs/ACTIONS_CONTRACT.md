@@ -140,7 +140,9 @@ requested project is open. With Live disconnected, the response is:
 
 Pass exactly one of `query` (a note navigation utterance) or `commentId`
 or `author` alongside the explicit local Studio `projectId`. Studio prefers
-an exact author display name and otherwise accepts an unambiguous prefix; it orders multiple notes by the source's
+an exact author display name and otherwise accepts an unambiguous prefix; for
+an author selector or an explicit “Take me to Maya’s latest comment” query,
+it orders multiple notes by the source's
 `createdAt` timestamp, never by audio offset or version number; missing
 chronology or tied latest matches cannot execute. Do not send a version, offset
 or URL: Studio resolves those against the authenticated notes. Ambiguous
@@ -214,7 +216,7 @@ HTTP 200 response:
       "publishedAt": "2026-12-01T15:00:00Z",
       "playerUrl": "/project-link/authorized-v1-token",
       "notes": [
-        { "commentId": "comment-id", "author": "Maya", "text": "Bring the vocal up at 0:12", "timestampSeconds": 12 }
+        { "commentId": "comment-id", "author": "Maya", "text": "Bring the vocal up at 0:12", "timestampSeconds": 12, "createdAt": "2026-12-01T16:00:00Z" }
       ]
     },
     { "versionId": "published-v2-id", "versionNumber": 2, "playerUrl": null, "notes": [] }
