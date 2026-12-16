@@ -12,7 +12,7 @@ export function needsAudioMetadata(filePath: string, metadata: Partial<AudioMeta
 }
 let worker: Worker | undefined;
 let nextId = 0;
-type Job = { id: number; filePath: string; result: Promise<AudioMetadata>; resolve: (metadata: AudioMetadata) => void };
+type Job = { checksum?: string; id: number; filePath: string; result: Promise<AudioMetadata>; resolve: (metadata: AudioMetadata) => void };
 let activeJob: Job | undefined;
 const foreground = new Map<number, Job>();
 const background = new Map<number, Job>();
@@ -27,7 +27,7 @@ function dispatch() {
     try {
       const running = getWorker();
       running.ref();
-      running.postMessage({ id: job.id, filePath: job.filePath });
+      running.postMessage({ id: job.id, filePath: job.filePath, checksum: job.checksum });
       activeJob = job;
       return;
     } catch {
@@ -62,11 +62,11 @@ function getWorker() {
   return started;
 }
 
-function queueAnalysis(filePath: string, queue: Map<number, Job>): Job {
+function queueAnalysis(filePath: string, queue: Map<number, Job>, checksum?: string): Job {
   let resolve!: Job['resolve'];
   const result = new Promise<AudioMetadata>(done => { resolve = done; });
   const id = nextId++;
-  const job = { id, filePath, result, resolve };
+  const job = { id, filePath, result, resolve, checksum };
   queue.set(id, job);
   dispatch();
   return job;
@@ -76,7 +76,7 @@ export function analyzeImportedAudio(filePath: string, checksum: string): Promis
   const key = JSON.stringify([filePath, checksum]);
   const job = importedJobs.get(key);
   if (job) return job.result;
-  const queued = queueAnalysis(filePath, background);
+  const queued = queueAnalysis(filePath, background, checksum);
   importedJobs.set(key, queued);
   void queued.result.then(() => importedJobs.delete(key));
   return queued.result;

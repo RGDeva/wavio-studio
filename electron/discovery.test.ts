@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * Integration tests for the hardened discovery engine and import idempotency.
  *
@@ -450,18 +451,19 @@ describe('responsive library discovery', () => {
     writeFileSync(file, wav);
     const metadata = createRequire(import.meta.url)(join(root, 'audioMetadata.js')) as typeof import('./audioMetadata');
     const order: string[] = [];
-    const first = metadata.analyzeImportedAudio(file, 'first').then(result => { order.push('active'); return result; });
+    const checksum = createHash('sha256').update(wav).digest('hex');
+    const first = metadata.analyzeImportedAudio(file, 'obsolete').then(result => { order.push('active'); return result; });
     const missing = join(root, 'missing.wav');
     const backlog = metadata.analyzeImportedAudio(missing, 'bulk').then(result => { order.push('bulk'); return result; });
     const exportAnalysis = metadata.readAudioMetadata(file).then(result => { order.push('export'); return result; });
-    const upload = metadata.analyzeImportedAudio(file, 'upload');
+    const upload = metadata.analyzeImportedAudio(file, checksum);
     expect(metadata.pendingImportedAudio(file, 'other-revision')).toBeUndefined();
-    expect(metadata.pendingImportedAudio(file, 'upload')).toBe(upload);
+    expect(metadata.pendingImportedAudio(file, checksum)).toBe(upload);
     const uploadAnalysis = upload.then(result => { order.push('upload'); return result; });
     const results = Promise.all([first, backlog, exportAnalysis, uploadAnalysis]);
     expect(await Promise.race([results, new Promise(resolve => setImmediate(() => resolve('IPC turn')))])).toBe('IPC turn');
     expect(await results).toEqual([
-      { bpm: null, key_note: null, duration: 1 },
+      { bpm: null, key_note: null, duration: null },
       { bpm: null, key_note: null, duration: null },
       { bpm: null, key_note: null, duration: 1 },
       { bpm: null, key_note: null, duration: 1 },
