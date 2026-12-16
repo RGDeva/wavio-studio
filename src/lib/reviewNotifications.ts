@@ -1,3 +1,12 @@
+export function createReviewAccountChangeTracker() {
+  let current: string | null | undefined;
+  return (accountId: string | null) => {
+    const changed = accountId !== current && (accountId === null || typeof current === 'string');
+    current = accountId;
+    return changed;
+  };
+}
+
 export function createReviewNotificationTracker() {
   const seen = new Map<string, Set<string>>();
   return (projectId: string, commentIds: string[]) => {

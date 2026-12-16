@@ -1,9 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDesktopReviewNotesSource, createReviewNotesService, formatNavigateToComment, typedCommentAction } from './reviewNotes';
 import { createStudioActionExecutor, typedStudioAction } from './studioActions';
-import { createReviewNotificationTracker } from '../src/lib/reviewNotifications';
+import { createReviewAccountChangeTracker, createReviewNotificationTracker } from '../src/lib/reviewNotifications';
 
 describe('review notifications', () => {
+  it('preserves the baseline when the active account is first identified or repeated', () => {
+    const changed = createReviewAccountChangeTracker();
+    expect(changed('owner')).toBe(false);
+    expect(changed('owner')).toBe(false);
+    expect(changed('different-owner')).toBe(true);
+    expect(changed(null)).toBe(true);
+    expect(changed('owner')).toBe(false);
+  });
+
   it('treats the first successful snapshot as history and reports new notes only once per project', () => {
     const track = createReviewNotificationTracker();
     expect(track('a', ['old'])).toEqual(new Set());

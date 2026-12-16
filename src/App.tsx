@@ -21,7 +21,7 @@ import { CopilotPage } from './pages/CopilotPage';
 import { AbletonPage } from './pages/AbletonPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { api } from './lib/api';
-import { createReviewNotificationTracker } from './lib/reviewNotifications';
+import { createReviewAccountChangeTracker, createReviewNotificationTracker } from './lib/reviewNotifications';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BounceConfirmModal } from './components/BounceConfirmModal';
 import RestoreWindow from './components/RestoreWindow';
@@ -127,10 +127,15 @@ export default function App() {
     let busy = false;
     let disposed = false;
     let track = createReviewNotificationTracker();
+    const accountChanged = createReviewAccountChangeTracker();
     const reset = () => {
       generation++;
       track = createReviewNotificationTracker();
       setReviewNotice(null);
+    };
+    const handleAccount = (data: unknown) => {
+      const { accountId } = data as { accountId: string | null };
+      if (accountChanged(accountId)) reset();
     };
     const refresh = async () => {
       if (busy || disposed || !navigator.onLine) return;
@@ -161,12 +166,12 @@ export default function App() {
     void refresh();
     const timer = window.setInterval(refresh, 20_000);
     window.addEventListener('focus', refresh);
-    api.on('auth:account', reset);
+    api.on('auth:account', handleAccount);
     return () => {
       disposed = true;
       window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
-      api.off('auth:account', reset);
+      api.off('auth:account', handleAccount);
     };
   }, [authed]);
 
