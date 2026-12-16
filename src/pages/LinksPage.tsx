@@ -168,8 +168,8 @@ export function LinksPage({ visible }: { visible?: boolean }) {
     <div className="h-full overflow-y-auto">
       <div className="p-6 max-w-4xl mx-auto space-y-5">
         <PageHeader
-          title="Links"
-          subtitle="Links created on this computer. Status reflects what this device knows — the server is the source of truth for live access. Links created or revoked elsewhere appear once cloud link sync arrives."
+          title="Shared"
+          subtitle="Manage project and listening links created on this device."
           status={!online
             ? <StatusBadge tone="offline" label="Offline" title="Showing last known local state" />
             : undefined}

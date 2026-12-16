@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { LogOut, ExternalLink, Shield, Cpu, HardDrive, Zap, BarChart2, Music2, FolderOpen, Pause, Play } from 'lucide-react';
 import { api } from '../lib/api';
 import { BridgeStatusPanel } from '../components/BridgeStatusPanel';
+import { PageHeader } from '../components/ui/PageHeader';
 
 interface PlanInfo {
   plan: string;
@@ -92,10 +93,7 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="p-6 max-w-2xl mx-auto space-y-6">
-        <div>
-          <h1 className="text-xl font-bold text-white">Settings</h1>
-          <p className="text-xs text-fg-quaternary mt-0.5">Configure Wavi Studio behavior</p>
-        </div>
+        <PageHeader title="Settings" subtitle="Manage sync, desktop preferences, and your account." className="p-0" />
 
         {/* Sync settings */}
         <Section title="Sync" icon={<Cpu className="w-4 h-4 text-primary" />}>

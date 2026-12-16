@@ -1,0 +1,36 @@
+import { describe, expect, it } from 'vitest';
+import { fileAvailability, isInWatchedFolder, localAudioUrl, matchesLibraryFilter, measurePeaks, type IndexedFile } from './studioLibrary';
+
+const audio: IndexedFile = {
+  id: 'audio-1', project_id: null, file_path: '/Studio/Recordings/Take 02.wav', file_name: 'Take 02.wav',
+  file_type: 'wav', file_size: 24, sync_status: 'pending', cloud_url: null, checksum: null,
+  bpm: null, key_note: null, duration: null, role: 'unknown', created_at: '', modified_at: '',
+  project_name: null, daw_type: null,
+};
+
+describe('indexed Library presentation', () => {
+  it('uses indexed roles, paths, and saved ids for filters', () => {
+    expect(matchesLibraryFilter(audio, 'recordings', new Set())).toBe(true);
+    expect(matchesLibraryFilter(audio, 'references', new Set())).toBe(false);
+    expect(matchesLibraryFilter({ ...audio, role: 'reference' }, 'references', new Set())).toBe(true);
+    expect(matchesLibraryFilter(audio, 'favorites', new Set([audio.id]))).toBe(true);
+    expect(matchesLibraryFilter({ ...audio, file_type: 'als' }, 'ableton', new Set())).toBe(true);
+    expect(isInWatchedFolder(audio.file_path, '/Studio/')).toBe(true);
+    expect(isInWatchedFolder('/Studio Archive/a.wav', '/Studio')).toBe(false);
+    expect(isInWatchedFolder('C:\\Studio\\a.wav', 'C:\\Studio')).toBe(true);
+  });
+
+  it('keeps local status independent of cloud status and only uses opaque URLs', () => {
+    expect(localAudioUrl(audio)).toBe('wavi-media://asset/standalone/audio-1');
+    const missing = { ...audio, local_status: 'missing', cloud_asset_id: 'cloud-1' };
+    expect(fileAvailability(missing)).toEqual({ local: false, cloud: true });
+    expect(localAudioUrl(missing)).toBeNull();
+    expect(localAudioUrl({ ...audio, id: '../escape' })).toBeNull();
+  });
+
+  it('computes absolute peak bins from both decoded channels, including the final sample', () => {
+    expect(measurePeaks([Float32Array.of(0, -0.5, 0, 0, 0.25), Float32Array.of(0, 0, 0, 0, -1)], 2))
+      .toEqual([0.5, 1]);
+    expect(measurePeaks([])).toEqual([]);
+  });
+});

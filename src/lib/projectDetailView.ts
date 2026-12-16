@@ -17,6 +17,22 @@ export interface DetailFile {
   role?: string | null;
   modified_at?: string | null;
   local_status?: string | null;
+  bpm?: number | null;
+  key_note?: string | null;
+}
+
+export function projectStudioFacts(files: DetailFile[], versions: Array<{
+  version_type?: string | null; confirmed?: number | boolean | null;
+  cloud_version_id?: string | null; version_number?: number | null; label?: string | null;
+}>) {
+  const candidates = [pickLatestBounce(files), ...files].filter((file): file is DetailFile => Boolean(file && file.local_status !== 'missing'));
+  const synced = versions.find(version => version.version_type === 'project' && Boolean(version.confirmed || version.cloud_version_id));
+  return {
+    bpm: candidates.find(file => file.bpm != null && file.bpm > 0)?.bpm ?? null,
+    key: candidates.find(file => file.key_note)?.key_note ?? null,
+    syncedVersion: synced ? (synced.label || (synced.version_number ? `v${synced.version_number}` : 'Synced')) : null,
+    artwork: candidates.find(file => deriveRole(file) === 'artwork') ?? null,
+  };
 }
 
 export const ROLE_ORDER = ['project', 'audio', 'stem', 'sample', 'midi', 'artwork', 'document', 'archive', 'missing', 'other'];

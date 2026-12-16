@@ -1,6 +1,6 @@
 /** Project Detail presentation logic (Phase D). */
 import { describe, it, expect } from 'vitest';
-import { deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, DetailFile } from './projectDetailView';
+import { deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
 
 function f(overrides: Partial<DetailFile> = {}): DetailFile {
   return {
@@ -10,6 +10,22 @@ function f(overrides: Partial<DetailFile> = {}): DetailFile {
     ...overrides,
   };
 }
+
+describe('projectStudioFacts', () => {
+  it('takes metadata from present files and reports only synchronized project versions', () => {
+    const artwork = f({ file_name: 'cover.png' });
+    expect(projectStudioFacts([
+      f({ bpm: 90, key_note: 'A minor', local_status: 'missing' }),
+      f({ bpm: 124, key_note: 'E minor', role: 'mix' }),
+      artwork,
+    ], [
+      { version_type: 'bounce', confirmed: 1, label: 'Mix 3' },
+      { version_type: 'project', confirmed: 0, version_number: 2 },
+      { version_type: 'project', confirmed: 1, version_number: 1 },
+    ])).toEqual({ bpm: 124, key: 'E minor', syncedVersion: 'v1', artwork });
+    expect(projectStudioFacts([], [])).toEqual({ bpm: null, key: null, syncedVersion: null, artwork: null });
+  });
+});
 
 describe('deriveNextAction (honest next step, precedence)', () => {
   it('missing files take precedence (warn)', () => {

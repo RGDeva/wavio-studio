@@ -66,6 +66,7 @@ beforeAll(() => {
   rows = {
     'asset-bounce': { id: 'asset-bounce', project_id: PROJECT, file_path: bounce, file_name: 'bounce.wav', local_status: 'present' },
     'asset-other': { id: 'asset-other', project_id: OTHER_PROJECT, file_path: otherProjBounce, file_name: 'other.wav', local_status: 'present' },
+    'asset-standalone': { id: 'asset-standalone', project_id: null, file_path: bounce, file_name: 'bounce.wav', local_status: 'present' },
     'asset-doc': { id: 'asset-doc', project_id: PROJECT, file_path: doc, file_name: 'notes.txt', local_status: 'present' },
     'asset-deleted': { id: 'asset-deleted', project_id: PROJECT, file_path: bounce, file_name: 'bounce.wav', local_status: 'missing' },
     'asset-symlink': { id: 'asset-symlink', project_id: PROJECT, file_path: escapeLink, file_name: 'escape.wav', local_status: 'present' },
@@ -87,6 +88,13 @@ describe('local media buffer', () => {
     const bytes = await read(buildMediaUrl(PROJECT, 'asset-bounce'));
     expect(bytes).toBeInstanceOf(ArrayBuffer);
     expect(Buffer.from(bytes!)).toEqual(Buffer.alloc(4096, 7));
+  });
+
+  it('permits watched standalone audio without bypassing project ownership', async () => {
+    expect(await read(buildMediaUrl('standalone', 'asset-standalone'))).toBeInstanceOf(ArrayBuffer);
+    expect(await read(buildMediaUrl(PROJECT, 'asset-standalone'))).toBeNull();
+    expect(await read(buildMediaUrl('standalone', 'asset-bounce'))).toBeNull();
+    expect(await readAuthorizedMediaBuffer(buildMediaUrl('standalone', 'asset-standalone'), lookup, [], realFs)).toBeNull();
   });
 
   it('refuses arbitrary URLs, foreign projects, and paths escaping approved roots', async () => {

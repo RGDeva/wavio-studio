@@ -4,6 +4,7 @@ import { api } from '../lib/api';
 import { SyncStatusBadge } from '../components/SyncStatusBadge';
 import { Skeleton } from '../components/ui/Skeleton';
 import { EmptyState } from '../components/ui/EmptyState';
+import { PageHeader } from '../components/ui/PageHeader';
 import { DawLogo } from '../components/DawLogo';
 import { ProjectDetail } from '../components/ProjectDetail';
 import { formatBytes, formatRelativeTime, truncatePath } from '../lib/utils';
@@ -26,9 +27,12 @@ interface DashboardProps {
   syncProgresses: Record<string, SyncProgress>;
   visible?: boolean;
   onNavigate?: (page: import('../types').Page) => void;
+  openProjectId: string | null;
+  onProjectChange: (id: string | null) => void;
+  onAskAgent: (projectId: string, prompt: string) => void;
 }
 
-export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
+export function Dashboard({ syncProgresses, visible, onNavigate, openProjectId, onProjectChange, onAskAgent }: DashboardProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [queue, setQueue] = useState<SyncQueueItem[]>([]);
   const [syncStatus, setSyncStatus] = useState('idle');
@@ -36,7 +40,6 @@ export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
   const [syncing, setSyncing] = useState(false);
   const [pendingAssociations, setPendingAssociations] = useState(0);
   const [isDragOver, setIsDragOver] = useState(false);
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
@@ -149,6 +152,12 @@ export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
   const pending = projects.filter((p) => p.sync_status === 'pending').length;
   const failed = projects.filter((p) => p.sync_status === 'failed').length;
   const activeUploads = queue.filter((q) => q.status === 'uploading');
+  const selectedProject = projects.find(project => project.id === openProjectId);
+
+  if (selectedProject && visible) return (
+    <ProjectDetail key={selectedProject.id} project={selectedProject} workspace
+      onClose={() => { onProjectChange(null); void refresh(); }} onNavigate={onNavigate} onAskAgent={onAskAgent} />
+  );
 
   return (
     <div 
@@ -157,17 +166,9 @@ export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {selectedProject && (
-        <ProjectDetail
-          project={selectedProject}
-          onClose={() => { setSelectedProject(null); refresh(); }}
-          onNavigate={onNavigate}
-        />
-      )}
-
       {/* Drag overlay */}
       {isDragOver && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-primary/10 backdrop-blur-sm border-2 border-dashed border-primary/50">
+        <div className="absolute inset-0 z-50 flex items-center justify-center border-2 border-dashed border-primary/50 bg-surface/95">
           <div className="text-center">
             <UploadCloud className="w-12 h-12 text-primary mx-auto mb-2" />
             <p className="text-lg font-semibold text-primary">Drop files to import</p>
@@ -180,12 +181,7 @@ export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
 
         {/* Header */}
         <div className="flex items-center justify-between">
-          <div>
-            <h1 className="font-brand text-lg font-bold text-foreground">Dashboard</h1>
-            <p className="text-xs text-muted-fg mt-0.5">
-              {projects.length} project{projects.length !== 1 ? 's' : ''} detected
-            </p>
-          </div>
+          <PageHeader title="Projects" subtitle={`${projects.length} indexed ${projects.length === 1 ? 'project' : 'projects'}`} className="p-0" />
           <div className="flex items-center gap-2">
             {/* Sync status pill */}
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111] border border-[#222]">
@@ -230,16 +226,8 @@ export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
           </div>
         </div>
 
-        {/* Sync explanation */}
-        <div className="text-meta text-fg-quaternary bg-[#0d0d0d] border border-[#1a1a1a] rounded-lg px-3 py-2 leading-relaxed">
-          <span className="text-fg-quaternary font-medium">How sync works: </span>
-          Wavi Studio watches your DAW folders and automatically uploads new and changed project files to your Vault at
-          <button onClick={() => api.shell.openExternal('https://wavi.stream/vault')} className="text-primary/70 hover:text-primary mx-1 underline">wavi.stream/vault</button>
-          whenever they change. Use <span className="text-fg-quaternary">Sync Now</span> to force an immediate upload.
-        </div>
-
         {/* Stats */}
-        <div className="grid grid-cols-5 gap-3">
+        <div className="flex flex-wrap items-center gap-1 rounded-md border border-border-subtle bg-surface-2 px-2 py-1">
           {[
             { label: 'Total', value: projects.length, icon: FolderOpen, color: 'text-fg-tertiary', onClick: undefined },
             { label: 'Synced', value: synced, icon: CheckCircle2, color: 'text-success', onClick: undefined },
@@ -247,19 +235,15 @@ export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
             { label: 'Failed', value: failed, icon: AlertCircle, color: 'text-destructive', onClick: undefined },
             { label: 'Review', value: pendingAssociations, icon: Wand2, color: pendingAssociations > 0 ? 'text-primary' : 'text-fg-quaternary', onClick: pendingAssociations > 0 ? () => onNavigate?.('review') : undefined },
           ].map(({ label, value, icon: Icon, color, onClick }) => (
-            <div
+            <button type="button" disabled={!onClick}
               key={label}
               onClick={onClick}
-              className={`bg-[#111] border border-[#1a1a1a] rounded-xl p-4 ${
-                onClick ? 'cursor-pointer hover:border-primary/30 transition-colors' : ''
-              }`}
+              className={`control-focus flex items-center gap-1.5 rounded px-2 py-1.5 text-xs ${color} ${onClick ? 'hover:bg-layer-2' : ''}`}
             >
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs text-fg-quaternary">{label}</span>
-                <Icon className={`w-3.5 h-3.5 ${color}`} />
-              </div>
-              <p className={`text-2xl font-bold ${color}`}>{value}</p>
-            </div>
+              <Icon size={13} aria-hidden />
+              <span className="font-mono">{value}</span>
+              <span className="text-fg-tertiary">{label}</span>
+            </button>
           ))}
         </div>
 
@@ -353,7 +337,7 @@ export function Dashboard({ syncProgresses, onNavigate }: DashboardProps) {
                   key={project.id}
                   project={project}
                   progress={Object.values(syncProgresses).find(p => p.projectId === project.id)}
-                  onOpen={() => setSelectedProject(project)}
+                  onOpen={() => onProjectChange(project.id)}
                 />
               ))}
             </div>

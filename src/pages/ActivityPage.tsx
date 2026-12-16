@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Activity, RefreshCw, FolderOpen, UploadCloud, CheckCircle2, AlertCircle, Info, Music2, Sparkles, Tag } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatRelativeTime } from '../lib/utils';
+import { IconButton } from '../components/ui/IconButton';
+import { PageHeader } from '../components/ui/PageHeader';
 import type { ActivityEntry } from '../types';
 
 const TYPE_CONFIG: Record<string, { icon: typeof Activity; color: string; bg: string }> = {
@@ -61,22 +63,12 @@ export function ActivityPage({ visible }: { visible?: boolean }) {
   return (
     <div className="h-full overflow-y-auto">
       <div className="p-6 max-w-3xl mx-auto space-y-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-white">Activity</h1>
-            <p className="text-xs text-fg-quaternary mt-0.5">Sync history and file events</p>
-          </div>
-          <button
-            onClick={refresh}
-            className="p-1.5 rounded-lg bg-[#111] border border-[#222] text-fg-quaternary hover:text-fg-secondary transition-colors"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-          </button>
-        </div>
+        <PageHeader title="Activity" subtitle="Sync history and file events" className="p-0"
+          actions={<IconButton label="Refresh activity" onClick={refresh}><RefreshCw /></IconButton>} />
 
         {loading ? (
           <div className="flex items-center justify-center py-16">
-            <div className="w-5 h-5 border-2 border-hairline-focus border-t-cyan-500 rounded-full animate-spin" />
+            <div className="w-5 h-5 border-2 border-hairline-focus border-t-primary rounded-full animate-spin" />
           </div>
         ) : entries.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
