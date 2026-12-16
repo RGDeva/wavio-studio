@@ -16,6 +16,8 @@ export function RoomThread({ room, project, connected }: { room: Room; project: 
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState('');
   const [bpm,setBpm] = useState<number | null>(null);
+  const [tempo,setTempo] = useState('');
+  const [mapping,setMapping] = useState(false);
   const [confirm,setConfirm] = useState<{id:string; modified:number}>();
   const [mix,setMix] = useState('');
   const [variation,setVariation] = useState<{id:string;url:string}>();
@@ -78,11 +80,17 @@ export function RoomThread({ room, project, connected }: { room: Room; project: 
       <div className="truncate">Mix v{room.versionNumber} · {room.participants.map(p => p.name + (p.isHost ? ' (host)' : '')).join(', ')}</div>
       {mix ? <audio className="h-8 w-full" ref={player} src={audition ? variation?.url : mix} controls controlsList="nodownload"
         onTimeUpdate={e => setPosition(e.currentTarget.currentTime)} /> : loading ? 'Loading pinned mix…' : 'Mix unavailable'}
-      <button className="text-primary" onClick={() => {
-        if (bpm) return setBpm(null);
-        const value = Number(window.prompt('Only for a verified zero-offset, constant 4/4 mix. Enter BPM:'));
-        if (Number.isFinite(value) && value > 0) setBpm(value);
-      }}>{bpm ? bpm + ' BPM · 4/4 · Clear mapping' : 'Verify bar mapping'}</button>
+      {mapping ? <form onSubmit={e => {
+        e.preventDefault(); setBpm(Number(tempo)); setMapping(false);
+      }}>
+        <p>Confirm constant 4/4 and zero offset from the session.</p>
+        <div className="flex gap-1 pt-1">
+          <Input type="number" min="1" max="999" step="any" required value={tempo} placeholder="BPM" aria-label="BPM" className="h-7 w-24" onChange={e => setTempo(e.target.value)}/>
+          <Button size="compact">Confirm</Button><Button type="button" size="compact" variant="ghost" onClick={() => setMapping(false)}>Cancel</Button>
+        </div>
+      </form> : <button className="text-primary" onClick={() => {
+        if (bpm) { setBpm(null); setConfirm(undefined); } else setMapping(true);
+      }}>{bpm ? bpm + ' BPM · 4/4 · Clear mapping' : 'Verify bar mapping'}</button>}
     </section>
     <div ref={thread} className="min-h-0 flex-1 overflow-y-auto px-4 divide-y divide-border-subtle">
       {!events.some(e => ['note','variation'].includes(e.type)) && <p className="py-8 text-center text-xs text-fg-tertiary">Start a conversation on this mix.</p>}
