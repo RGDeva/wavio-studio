@@ -13,11 +13,23 @@
  *  - Idempotent: upsertStandaloneFile uses file_path as unique key
  */
 
-import { readdirSync, statSync, lstatSync, existsSync } from 'fs';
+import { readdirSync, statSync, lstatSync, existsSync, constants } from 'fs';
+import { access, stat } from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
 import { app } from 'electron';
 import { KNOWN_DAW_PROJECT_EXTENSIONS } from './adapters';
+
+export function describeWatchedFolders(folders: readonly string[]) {
+  return Promise.all(folders.map(async path => {
+    try {
+      await access(path, constants.R_OK | constants.X_OK);
+      return { path, available: (await stat(path)).isDirectory() };
+    } catch {
+      return { path, available: false };
+    }
+  }));
+}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 

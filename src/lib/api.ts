@@ -9,6 +9,11 @@ declare global {
   }
 }
 
+export interface WatchedFolder {
+  path: string;
+  available: boolean;
+}
+
 export interface FolderClassification {
   path: string;
   audioFileCount: number;
@@ -138,7 +143,7 @@ export interface WaviAPI {
       Promise<{ status: string; message?: string; error?: string; projectId?: string; blockedReason?: string; data?: unknown }>;
   };
   folders: {
-    getAll: () => Promise<string[]>;
+    getAll: () => Promise<WatchedFolder[]>;
     add: () => Promise<string | null | { needsConfirmation: true; classification: FolderClassification } | { needsConfirmation: false; path: string }>;
     remove: (folderPath: string) => Promise<void>;
     discover: () => Promise<string[]>;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, AudioLines, Cloud, File as FileIcon, Folder, HardDrive, Music2, Pause, Play, Plus, RefreshCw, Search, Star } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, type WatchedFolder } from '../lib/api';
 import { cn, formatBytes, formatRelativeTime, truncatePath } from '../lib/utils';
 import { fileAvailability, isInWatchedFolder, LIBRARY_FILTERS, localAudioUrl, matchesLibraryFilter, type IndexedFile, type LibraryFilter } from '../lib/studioLibrary';
 import { Button } from '../components/ui/Button';
@@ -46,7 +46,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
 }) {
   const [files, setFiles] = useState<IndexedFile[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [folders, setFolders] = useState<string[]>([]);
+  const [folders, setFolders] = useState<WatchedFolder[]>([]);
   const [favorites, setFavorites] = useState(initialFavorites);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LibraryFilter>('all');
@@ -71,7 +71,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
       setFiles(indexed);
       setProjects(projectRows as Project[]);
       setFolders(watched);
-      setFolder(current => watched.includes(current) ? current : '');
+      setFolder(current => watched.some(folder => folder.path === current) ? current : '');
       setFailure(false);
     } catch {
       if (sequence === request.current) setFailure(true);
@@ -210,7 +210,9 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
             <select aria-label="Watched folder" className={cn(selectClass, 'max-w-48')} value={folder}
               onChange={event => { setFolder(event.target.value); setPage(0); }}>
               <option value="">All folders</option>
-              {folders.map(path => <option key={path} value={path} title={path}>{truncatePath(path, 35)}</option>)}
+              {folders.map(({ path, available }) => (
+                <option key={path} value={path} title={path}>{truncatePath(path, 35)}{available ? '' : ' (unavailable)'}</option>
+              ))}
             </select>
             <select aria-label="Sort library" className={selectClass} value={sort}
               onChange={event => { setSort(event.target.value); setPage(0); }}>

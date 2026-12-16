@@ -7,13 +7,33 @@
  * it has no better-sqlite3 dependency; `electron` is mocked for module scope).
  */
 import { vi, describe, it, expect } from 'vitest';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 vi.mock('electron', () => ({
   app: { getPath: vi.fn(() => '/tmp/wavi-folderflow-test') },
 }));
 
 import { interpretFolderAddResult, confirmationCopy, completeAmbiguousAdd } from './folderAddFlow';
-import { classifyFolderForImport } from '../../electron/discovery';
+import { classifyFolderForImport, describeWatchedFolders } from '../../electron/discovery';
+
+it('keeps a disconnected watched folder and marks it available when it returns', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-watched-'));
+  const disconnected = join(root, 'disconnected');
+  try {
+    const watched = [root, disconnected];
+    expect(await describeWatchedFolders(watched)).toEqual([
+      { path: root, available: true }, { path: disconnected, available: false },
+    ]);
+    mkdirSync(disconnected);
+    expect(await describeWatchedFolders(watched)).toEqual([
+      { path: root, available: true }, { path: disconnected, available: true },
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 describe('classification outcomes that drive the flow', () => {
   it('safe project folder (stems + one .als) is added immediately — no confirmation', () => {

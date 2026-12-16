@@ -31,7 +31,7 @@ import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
-import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, FolderClassification } from './discovery';
+import { discoverAudioFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, describeWatchedFolders, FolderClassification } from './discovery';
 import { registerWaviMediaPrivileges, registerWaviMediaProtocol } from './mediaProtocolRegister';
 import { AssistantLinkRefRegistry, toAssistantSafeLink } from './assistantLinkRefs';
 import {
@@ -3082,13 +3082,7 @@ ipcMain.handle('restore:openExisting', async (_e, restoreId: string) => {
 });
 
 // Folders
-ipcMain.handle('folders:getAll', () => {
-  const folders = store.get('watchedFolders', []) as string[];
-  // Filter out stale paths (e.g. deleted e2e test dirs) so UI stays clean
-  const existing = folders.filter(f => { try { return fs.statSync(f).isDirectory(); } catch { return false; } });
-  if (existing.length !== folders.length) store.set('watchedFolders', existing);
-  return existing;
-});
+ipcMain.handle('folders:getAll', () => describeWatchedFolders(store.get('watchedFolders', []) as string[]));
 
 ipcMain.handle('folders:discover', () => {
   return new Promise<string[]>((resolve) => {
