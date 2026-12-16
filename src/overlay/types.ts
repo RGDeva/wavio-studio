@@ -3,6 +3,7 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   timestamp: string;
+  localOnly?: boolean;
   toolOutputs?: ToolOutput[];
 }
 

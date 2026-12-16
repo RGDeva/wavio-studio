@@ -37,6 +37,7 @@ import { analyzeAudio } from './audioAnalyzer';
 import { getToolByName } from './agentLoop';
 import type { ProjectContext } from './copilotTypes';
 import { API_BASE } from './config';
+import { studioCapabilities, type ExecuteStudioAction } from './studioActions';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -85,10 +86,18 @@ class JSONParseError extends Error {
   }
 }
 
-function parseBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+function parseBody(req: http.IncomingMessage, maxBytes = Infinity): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     let raw = '';
-    req.on('data', chunk => { raw += chunk; });
+    let bytes = 0;
+    req.on('data', chunk => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) {
+        reject(new JSONParseError('Request body too large'));
+        return;
+      }
+      raw += chunk;
+    });
     req.on('end', () => {
       try { resolve(raw ? JSON.parse(raw) : {}); }
       catch { reject(new JSONParseError()); }
@@ -205,7 +214,9 @@ function findLatestBounce(activeProject: any | null): any | null {
 
 // ── Route handler ─────────────────────────────────────────────────────────────
 
-async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse) {
+type ActionProjects = () => Parameters<typeof studioCapabilities>[0];
+
+async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse, executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects) {
   const start = Date.now();
   console.log(`[bridge] → ${req.method} ${req.url}`);
   const origEnd = res.end.bind(res);
@@ -230,6 +241,18 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
   // unauthenticated endpoint is still an endpoint a rebound web page can
   // reach, and it confirms Wavi is running on this machine.
   if (!guard(req, res, route)) return;
+
+  if (req.method === 'GET' && route === '/v1/capabilities') {
+    send(res, 200, studioCapabilities(actionProjects()));
+    return;
+  }
+
+  if (req.method === 'POST' && route === '/v1/actions') {
+    const body = await parseBody(req, 8_192).catch(() => null);
+    if (body === null) { send(res, 400, { status: 'denied', reason: 'Invalid action body.' }); return; }
+    send(res, 200, await executeStudioAction(body));
+    return;
+  }
 
   // A route that was deliberately withdrawn says so, rather than looking like
   // a typo. /run-command executed arbitrary shell commands and is gone.
@@ -792,7 +815,7 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export function startBridgeServer(): void {
+export function startBridgeServer(executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects): void {
   _bridgeToken = ensureToken();
 
   _server = http.createServer(async (req, res) => {
@@ -805,7 +828,7 @@ export function startBridgeServer(): void {
     }, 20000);
 
     try {
-      await handleRequest(req, res);
+      await handleRequest(req, res, executeStudioAction, actionProjects);
     } catch (err) {
       console.error('[bridge] Unhandled error:', err);
       try { send(res, 500, { error: 'Internal server error' }); } catch {}

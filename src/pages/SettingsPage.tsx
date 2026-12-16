@@ -29,6 +29,7 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
   const [dawPaths, setDawPaths] = useState<Record<string, string>>({});
   const [syncPaused, setSyncPaused] = useState(false);
   const [systemPause, setSystemPause] = useState<'auth' | 'limit' | null>(null);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   useEffect(() => {
     api.sync.isPausedByUser().then(setSyncPaused);
@@ -68,8 +69,13 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
   }, []);
 
   const handleLogout = async () => {
-    await api.auth.clearToken();
-    onLogout();
+    setSignOutError(null);
+    try {
+      await api.auth.clearToken();
+      onLogout();
+    } catch (error) {
+      setSignOutError(error instanceof Error ? error.message : 'Could not sign out.');
+    }
   };
 
   const Toggle = ({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) => (
@@ -327,6 +333,7 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
             <div>
               <p className="text-sm font-medium text-fg-secondary">Sign out</p>
               <p className="text-xs text-fg-quaternary mt-0.5">Remove your API token from this device</p>
+              {signOutError && <p role="alert" className="text-xs text-destructive">{signOutError}</p>}
             </div>
             <button
               onClick={handleLogout}

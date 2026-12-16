@@ -3,6 +3,9 @@ import { X, Send, Zap, MessageSquare, ChevronDown, Loader2, Wand2, Brain } from 
 import type { ChatMessage as ChatMsg, ProjectContext, CopilotMode, ToolOutput } from './types';
 import { ChatMessage } from './ChatMessage';
 import { ProjectContext as ProjectContextPanel } from './ProjectContext';
+import { typedStudioAction } from '../../electron/studioActions';
+import { copilotHistory } from '../lib/copilotHistory';
+import type { CopilotChatReply } from '../lib/api';
 
 declare global {
   interface Window {
@@ -10,7 +13,7 @@ declare global {
       close: () => void;
       getProjectContext: () => Promise<ProjectContext | null>;
       runTool: (toolName: string, params: Record<string, unknown>) => Promise<ToolOutput>;
-      chat: (messages: Array<{ role: string; content: string }>, context: ProjectContext | null) => Promise<string>;
+      chat: (messages: Array<{ role: string; content: string }>, context: ProjectContext | null) => Promise<CopilotChatReply>;
       on: (channel: string, cb: (...args: unknown[]) => void) => void;
       off: (channel: string, cb: (...args: unknown[]) => void) => void;
     };
@@ -133,8 +136,24 @@ export function CopilotPanel() {
       const lower = trimmed.toLowerCase();
       const toolOutputs: ToolOutput[] = [];
       let responseText = '';
+      let localOnly = false;
 
-      if (lower.includes('melody') || lower.includes('generate') && lower.includes('mel')) {
+      const chat = async () => {
+        const reply = await copilot.chat(
+          copilotHistory([...messages, userMsg]),
+          context
+        );
+        if (typeof reply === 'object' && reply !== null && 'localOnly' in reply) {
+          localOnly = true;
+          return reply.content;
+        }
+        return typeof reply === 'string'
+          ? reply
+          : `${reply.content}\n\nOpen the Copilot page in Wavi Studio to confirm this action.`;
+      };
+      if (typedStudioAction(trimmed, context?.projectId ?? null)) {
+        responseText = await chat();
+      } else if (lower.includes('melody') || lower.includes('generate') && lower.includes('mel')) {
         const params = extractMidiParams(trimmed, 'melody');
         const out = await copilot.runTool('generate_midi_melody', params);
         toolOutputs.push(out);
@@ -169,20 +188,14 @@ export function CopilotPanel() {
         responseText = out.description || '';
       } else {
         // Free-form: send to LLM (or fallback)
-        const reply = await copilot.chat(
-          [...messages, userMsg].map((m) => ({ role: m.role, content: m.content })),
-          context
-        );
-        responseText = typeof reply === 'string'
-          ? reply
-          : `${(reply as any)?.content ?? ''}\n\nOpen the Copilot page in Wavi Studio to confirm this action.`;
+        responseText = await chat();
       }
 
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantId
-            ? { ...m, content: responseText, toolOutputs: toolOutputs.length ? toolOutputs : undefined }
-            : m
+            ? { ...m, content: responseText, localOnly, toolOutputs: toolOutputs.length ? toolOutputs : undefined }
+            : localOnly && m.id === userMsg.id ? { ...m, localOnly } : m
         )
       );
     } catch (err) {

@@ -23,8 +23,11 @@ import { CollaboratorsPanel, CollaboratorActivityFeed, ContributionsList } from 
 import { lineageCaption } from '../lib/collaborationView';
 import { resolveReturnAffordance, type AdoptionInfo } from '../lib/returnAffordance';
 import type { SafeContribution } from '../lib/api';
+import type { ReviewNotesResult } from '../../electron/reviewNotes';
 import { Progress } from './ui/Progress';
 import { SectionHeader } from './ui/SectionHeader';
+import { PublishedReviewNotes } from './PublishedReviewNotes';
+import { SavedSkillsPanel } from './SavedSkillsPanel';
 import { FileRow } from './ui/FileRow';
 import { EmptyState } from './ui/EmptyState';
 import { Skeleton } from './ui/Skeleton';
@@ -74,6 +77,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const [tab, setTab] = useState<Tab>('overview');
   const [files, setFiles] = useState<DetailFile[]>([]);
   const [versions, setVersions] = useState<any[]>([]);
+  const [reviewNotes, setReviewNotes] = useState<{ projectId: string; result: ReviewNotesResult } | null>(null);
   // Multiplayer v1. Ownership is server-authoritative: it comes from the
   // roster's own `owner` row, never from a local guess. Until the roster
   // loads we assume NOT owner, so owner-only controls never flash on.
@@ -86,6 +90,10 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [sharingProject, setSharingProject] = useState(false);
+  const [shareSelection, setShareSelection] = useState<{ projectId: string; excluded: string[] } | null>(null);
+  const [savingShareSelection, setSavingShareSelection] = useState(false);
+  const selectionReady = shareSelection?.projectId === project.id;
+  const excludedFileIds = selectionReady ? shareSelection.excluded : [];
   const [prioritizing, setPrioritizing] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set(ROLE_ORDER));
   const [showListenPanel, setShowListenPanel] = useState(false);
@@ -158,11 +166,83 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     const el = audioRef.current;
     if (el) { el.pause(); el.removeAttribute('src'); el.load(); }
     setFiles([]);
+    setVersions([]);
     setPlaying(false);
     setPlayError(false);
     setTab('overview');
     load();
   }, [project.id, load]);
+
+  useEffect(() => {
+    let active = true;
+    setShareSelection(null);
+    api.project.getShareExclusions(project.id).then(excluded => {
+      if (active) setShareSelection({ projectId: project.id, excluded });
+    }).catch(() => {
+      if (active) setStatusMsg('Could not load the saved Project Link file selection.');
+    });
+    return () => { active = false; };
+  }, [project.id]);
+
+  useEffect(() => {
+    if (tab !== 'versions') return;
+    const projectId = project.id;
+    let active = true;
+    let request = 0;
+    const refresh = async () => {
+      const current = ++request;
+      const result = await api.review.listNotes(projectId).catch(() => ({ status: 'unavailable' } as const));
+      if (active && current === request) setReviewNotes({ projectId, result });
+    };
+    const accountChanged = () => { setReviewNotes(null); void refresh(); };
+    const versionPublished = (event: unknown) => {
+      const update = event as { type?: string; projectId?: string } | null;
+      if (update?.type === 'version_created' && update.projectId === projectId) void refresh();
+    };
+    void refresh();
+    window.addEventListener('focus', refresh);
+    api.on('auth:account', accountChanged);
+    api.on('watcher:event', versionPublished);
+    return () => {
+      active = false;
+      window.removeEventListener('focus', refresh);
+      api.off('auth:account', accountChanged);
+      api.off('watcher:event', versionPublished);
+      setReviewNotes(null);
+    };
+  }, [project.id, tab]);
+
+  const projectReview = reviewNotes?.projectId === project.id ? reviewNotes.result : null;
+
+  const updateShareSelection = async (fileId: string, excluded: boolean) => {
+    const forProject = project.id;
+    setSavingShareSelection(true);
+    setStatusMsg(null);
+    try {
+      const saved = await api.project.setShareExclusion(forProject, fileId, excluded);
+      if (loadedProjectRef.current === forProject) setShareSelection({ projectId: forProject, excluded: saved });
+    } catch {
+      if (loadedProjectRef.current === forProject) setStatusMsg('Could not save the Project Link file selection.');
+    } finally {
+      setSavingShareSelection(false);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    let request = 0;
+    const refresh = (progress: unknown) => {
+      const p = progress as { projectId?: string; type?: string; status?: string };
+      if (p?.projectId !== project.id || (p.type !== 'version_created' && (p.type !== 'file' || p.status !== 'completed'))) return;
+      const current = ++request;
+      api.versions.getByProject(project.id).then((rows) => {
+        if (active && current === request && Array.isArray(rows)) setVersions(rows);
+      }).catch(() => {});
+    };
+    api.on('sync:progress', refresh);
+    api.on('watcher:event', refresh);
+    return () => { active = false; api.off('sync:progress', refresh); api.off('watcher:event', refresh); };
+  }, [project.id]);
 
   // DAW compatibility report for this project (stale-async guarded by project id).
   useEffect(() => {
@@ -300,6 +380,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
       const result = await linkClientRef.current.create({
         projectId: project.id,
         cloudProjectId: project.cloud_id ?? undefined,
+        excludedFileIds,
         allowDownload: true,
       });
       if (result.kind === 'confirmed') {
@@ -422,11 +503,25 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                 {!publishingBack && <ArrowRight />} {returnAffordance.label}
               </Button>
             )}
-            <Button variant="secondary" onClick={handleShareProject} loading={sharingProject} disabled={!cloudReady}
-              title={cloudReady ? 'Share the full project (restore + open in DAW)' : 'Available once the project is synced'}>
+            <Button variant="secondary" onClick={handleShareProject} loading={sharingProject} disabled={!cloudReady || loading || !selectionReady || savingShareSelection}
+              title={cloudReady ? 'Share a version with the selected files' : 'Available once the project is synced'}>
               {!sharingProject && <Package />} Share Project
             </Button>
           </div>
+          <details className="text-xs text-foreground/70">
+            <summary className="cursor-pointer">Project Link files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
+            <p className="my-2">Uncheck files to keep them out of the new Project Link. This does not change existing links.</p>
+            <div className="max-h-36 overflow-y-auto space-y-1">
+              {files.filter(file => file.role !== 'project').map(file => (
+                <label key={file.id} className="flex gap-2 items-center" title={file.file_path}>
+                  <input type="checkbox" checked={!excludedFileIds.includes(file.id)}
+                    disabled={sharingProject || !selectionReady || savingShareSelection}
+                    onChange={event => void updateShareSelection(file.id, !event.target.checked)} />
+                  {file.file_name}
+                </label>
+              ))}
+            </div>
+          </details>
           <div className="flex items-center gap-2 flex-wrap">
             <Button variant="ghost" size="compact" onClick={() => setShowListenPanel((v) => !v)} disabled={!cloudReady}
               title={cloudReady ? 'Share a playable Listen Link' : 'Available once the project is synced'}>
@@ -569,14 +664,14 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                 <SectionHeader label="Versions" count={versions.length} />
                 {versions.length === 0 ? (
                   <EmptyState icon={CheckCircle2} title="No versions yet"
-                    description="Publish Version creates an immutable snapshot you can share and restore." />
+                    description="Synced bounces appear here. Publish Version creates an immutable snapshot you can share and restore." />
                 ) : (
                   <div className="space-y-2">
                     {versions.map((v: any, i: number) => {
                       // Compact lineage: the server stays authoritative; this
                       // only labels what it already told us. Restoring an older
                       // version creates a NEW descendant — never a rewrite.
-                      const parentLabel = i + 1 < versions.length
+                      const parentLabel = v.version_type !== 'bounce' && versions[i + 1]?.version_type !== 'bounce' && i + 1 < versions.length
                         ? (versions[i + 1].label ?? `v${versions.length - i - 1}`)
                         : null;
                       const caption = lineageCaption({ parentVersionLabel: parentLabel, isContribution: false });
@@ -595,6 +690,9 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                   </div>
                 )}
               </section>
+
+              <PublishedReviewNotes review={projectReview} />
+              <SavedSkillsPanel key={project.id} projectId={project.id} />
 
               <section>
                 <SectionHeader label="Contributions" />

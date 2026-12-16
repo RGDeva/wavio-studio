@@ -77,8 +77,9 @@ describe('canDuplicate', () => {
     expect(canDuplicate(link())).toBe(true);
     expect(canDuplicate(link({ asset_id: null }))).toBe(false); // backfilled legacy row
   });
-  it('project link needs a project id', () => {
-    expect(canDuplicate(link({ kind: 'project' }))).toBe(true);
+  it('project link needs both the project id and the original snapshot id', () => {
+    expect(canDuplicate(link({ kind: 'project', version_id: 'v1' }))).toBe(true);
+    expect(canDuplicate(link({ kind: 'project' }))).toBe(false);
     expect(canDuplicate(link({ kind: 'project', project_id: null }))).toBe(false);
   });
 });

@@ -43,13 +43,25 @@ export function classifyFileRole(fileName: string, classifierRole: string): stri
 // at the project root (never inside Samples/ or a stems folder), named
 // preview.<ext> or bounce.<ext>.
 export const PREVIEW_FILENAME_RE = /^(preview|bounce)\.(wav|mp3|aiff|aif|flac|m4a)$/i;
+export const MIX_EXPORT_RE = /^(mix(?:[ _-]+(?:v|version[ _-]*)?\d+)?|mixdown)\.(wav|mp3|aiff|aif|flac|m4a)$/i;
 
-export function findPreviewCandidate(syncedFiles: Array<{ file_path: string }>, projectRoot: string): any | null {
+export function findPreviewCandidate<T extends { file_path: string; modified_at?: string | null }>(syncedFiles: T[], projectRoot: string): T | null {
   for (const f of syncedFiles) {
     if (path.dirname(f.file_path) !== projectRoot) continue;
     if (PREVIEW_FILENAME_RE.test(path.basename(f.file_path))) return f;
   }
-  return null;
+  return syncedFiles.filter(f => MIX_EXPORT_RE.test(path.basename(f.file_path)) &&
+    (path.dirname(f.file_path) === projectRoot ||
+      /(?:^|[/\\])(?:exports?|mixes|bounces?|renders?)[/\\]/i.test(path.relative(projectRoot, f.file_path))))
+    .sort((a, b) => (b.modified_at ?? '').localeCompare(a.modified_at ?? '') ||
+      b.file_path.localeCompare(a.file_path, undefined, { numeric: true }))[0] ?? null;
+}
+
+export function selectPublishFiles<T extends { id: string; sync_status?: string; cloud_asset_id?: string; file_path?: string }>(
+  files: T[], excludedFileIds: readonly string[],
+): T[] {
+  const excluded = new Set(excludedFileIds);
+  return files.filter(f => !excluded.has(f.id) && f.sync_status === 'synced' && f.cloud_asset_id && f.file_path);
 }
 
 /**

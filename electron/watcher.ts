@@ -3,14 +3,11 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
-import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, versionExistsByChecksum, versionExistsByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, markFilePresent, findProjectForDirectory, associateUnclaimedFilesInDirectory } from './db';
-import { detectBpm } from './bpmDetector';
-import { analyzeAudio } from './audioAnalyzer';
+import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, markFilePresent, findProjectForDirectory, associateUnclaimedFilesInDirectory } from './db';
+import { BPM_EXTENSIONS, readAudioMetadata } from './audioMetadata';
 import { classifyFile as classifyFileLegacy } from './classifier';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { runAssociationEngine } from './projectAssociation/projectAssociationEngine';
-
-const BPM_EXTENSIONS = new Set(['.wav', '.aif', '.aiff', '.flac', '.mp3', '.m4a']);
 
 const DAW_EXTENSIONS = new Set(['.flp', '.ptx', '.ptf', '.als', '.logic', '.logicx', '.rpp', '.cpr', '.band', '.sesx', '.song', '.reason', '.bwproject', '.npr']);
 // .asd = Ableton's per-sample analysis/waveform cache file. Tracked as an optional
@@ -460,7 +457,7 @@ export class WatcherManager {
     // Reconciliation: check if this new file matches a recently-unlinked missing file
     // If a confident match is found, repoint the existing record and skip the normal upsert.
     if (event === 'add') {
-      const reconciled = await this.tryReconcile(filePath, stats);
+      const reconciled = await this.tryReconcile(filePath, stats, projectId);
       if (reconciled) return;
     }
 
@@ -475,20 +472,7 @@ export class WatcherManager {
         return; // same content, already registered — nothing to do
       }
 
-      let bpm: number | null = null;
-      let key_note: string | null = null;
-      let duration: number | null = null;
-
-      if (BPM_EXTENSIONS.has(ext)) {
-        // Run BPM + full audio analysis in parallel
-        const [detectedBpm, analysis] = await Promise.all([
-          detectBpm(filePath).catch(() => null),
-          analyzeAudio(filePath).catch(() => null),
-        ]);
-        bpm = detectedBpm;
-        key_note = analysis?.key ?? null;
-        duration = analysis?.duration ?? null;
-      }
+      const { bpm, key_note, duration } = await readAudioMetadata(filePath);
 
       // IMPORTANT: when the path already exists, the upserts keep the EXISTING
       // row's id — the freshly generated fileId above never lands in the files
@@ -694,8 +678,8 @@ export class WatcherManager {
    * Checks whether the new file matches any missing candidate and reconciles.
    * Returns true if reconciliation happened (caller should skip normal upsert).
    */
-  private async tryReconcile(newPath: string, stats: fs.Stats): Promise<boolean> {
-    const missing = getMissingFiles();
+  private async tryReconcile(newPath: string, stats: fs.Stats, projectId?: string): Promise<boolean> {
+    const missing = getMissingFiles().filter(file => (file.project_id ?? undefined) === projectId);
     if (missing.length === 0) return false;
 
     const newName = path.basename(newPath);

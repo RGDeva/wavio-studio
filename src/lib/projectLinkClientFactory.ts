@@ -43,12 +43,7 @@ export function registerAccountBridge(): void {
 export function makeLinkClientDeps(): LinkClientDeps {
   return {
     // Authoritative create/revoke: token + DID stay in main; typed result back.
-    createProjectLink: (opts) => api.projectLinks.create({
-      projectId: opts.projectId,
-      projectVersionId: opts.projectVersionId,
-      allowDownload: opts.allowDownload,
-      collaboratorMode: opts.collaboratorMode === 'comment' ? 'comment' : 'view',
-    }),
+    createProjectLink: (opts) => api.project.createLink(opts),
     revokeLink: async (opts) => {
       const r = await api.projectLinks.revoke({ trackingId: opts.trackingId });
       // Map the authoritative `{ ok:true }` onto the normalizer's success shape.

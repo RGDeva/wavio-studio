@@ -5,6 +5,9 @@ import { getProjects, getFilesByProject, logActivity } from './db';
 import { getToolByName, runAgentChat } from './agentLoop';
 import { sanitizeToolResult, sanitizeArgs } from './copilotTools/envelope';
 import type { ProjectContext } from './copilotTypes';
+import { formatNavigateToComment, formatPlayLatestMix, type NavigateToCommentResult, type PlayLatestMixResult } from './reviewNotes';
+import { formatSavedSkill, type SavedSkillResult } from './savedSkills';
+import { executeTypedStudioAction, type ExecuteStudioAction } from './studioActions';
 
 let overlayWindow: BrowserWindow | null = null;
 let _store: any = null;
@@ -14,10 +17,10 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 // ── Window management ─────────────────────────────────────────────────────────
 
-export function initCopilot(store: any) {
+export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction) {
   _store = store;
   registerHotkey();
-  registerIpcHandlers();
+  registerIpcHandlers(answerMixQuestion, executeStudioAction);
 }
 
 function createOverlayWindow() {
@@ -219,7 +222,7 @@ export async function buildProjectContext(requestedProjectId?: string | null): P
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
-function registerIpcHandlers() {
+function registerIpcHandlers(answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction) {
   if (_ipcRegistered) return;
   _ipcRegistered = true;
   ipcMain.handle('copilot:close', () => {
@@ -264,6 +267,27 @@ function registerIpcHandlers() {
 
   ipcMain.handle('copilot:chat', async (_e, messages: Array<{ role: string; content: string }>, context: ProjectContext | null) => {
     const token = getAuthToken();
+    const latest = messages.at(-1);
+    if (latest?.role === 'user' && typeof latest.content === 'string') {
+      const action = await executeTypedStudioAction(latest.content, context?.projectId ?? null, {
+        projects: () => token ? (getProjects() as Array<{ id: string; project_name: string }>)
+          .map(project => ({ id: project.id, name: project.project_name })) : [],
+        execute: executeStudioAction,
+      });
+      if (action) {
+        return {
+          localOnly: true,
+          content: action.tool === 'run_saved_skill' || action.tool === 'show_export_checklist'
+            ? formatSavedSkill(action.result as SavedSkillResult)
+            : action.tool === 'play_latest_mix'
+            ? formatPlayLatestMix(action.result as PlayLatestMixResult)
+            : formatNavigateToComment(action.result as NavigateToCommentResult),
+        };
+      }
+      const answer = await answerMixQuestion(latest.content, context?.projectId ?? null);
+      if (answer !== null) return answer;
+    }
+    if (getAuthToken() !== token) return 'The Studio session changed.';
     return runAgentChat(messages, context, token);
   });
 

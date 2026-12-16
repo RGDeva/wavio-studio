@@ -11,15 +11,17 @@ import {
   getProjectById,
   getFilesByProject,
   getFileById,
-  getDb,
   repairStalledQueue,
   updateProjectAssetId,
   bumpProjectPriority,
   requeueFailedForProject,
+  recordSyncedBounce,
 } from './db';
 import { fileChecksum } from './watcher';
 import crypto from 'crypto';
 import { API_BASE } from './config';
+import { MIX_EXPORT_RE, PREVIEW_FILENAME_RE } from './adapters/common';
+import { readAudioMetadata } from './audioMetadata';
 function formatSyncError(err: any): string {
   const msg: string = err?.message ?? 'Unknown error';
   // Node native fetch AbortError: cause is DOMException with name 'AbortError'
@@ -48,6 +50,7 @@ async function fetchWithTimeout(
   options: RequestInit & { timeout?: number; externalSignal?: AbortSignal } = {},
 ): Promise<Response> {
   const { timeout = FETCH_TIMEOUT_MS, externalSignal, ...fetchOptions } = options;
+  externalSignal?.throwIfAborted();
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), timeout);
   const onExternalAbort = () => controller.abort();
@@ -99,6 +102,7 @@ export class SyncAgent {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private activeUploads = new Set<string>();
   private activeControllers = new Map<string, AbortController>();
+  private versionWrites = new Map<string, Promise<unknown>>();
   private retryTimers = new Set<ReturnType<typeof setTimeout>>();
   private maxConcurrent = DEFAULT_MAX_CONCURRENT;
 
@@ -108,6 +112,9 @@ export class SyncAgent {
   }
 
   setAuthToken(token: string | null) {
+    if (this.authToken !== token) {
+      for (const controller of this.activeControllers.values()) controller.abort('session-changed');
+    }
     this.authToken = token;
     if (token && this.pausedReason === 'auth') this.pausedReason = null; // resume on new token
   }
@@ -273,6 +280,7 @@ export class SyncAgent {
       } else if (item.type === 'dependency_upload') {
         await this.syncFile(item, signal);
       }
+      signal.throwIfAborted();
 
       updateSyncItem(item.id, {
         status: 'completed',
@@ -287,6 +295,10 @@ export class SyncAgent {
         metadata: { itemId: item.id },
       });
     } catch (err: any) {
+      if (signal.reason === 'session-changed') {
+        updateSyncItem(item.id, { status: 'pending', started_at: null, error_message: null });
+        return;
+      }
       // Explicit user cancellation — terminal, not a retry/failure.
       if (signal.aborted) {
         updateSyncItem(item.id, {
@@ -357,6 +369,42 @@ export class SyncAgent {
     }
   }
 
+  private async syncCloudVersion(localProjectId: string, metadata: Record<string, unknown>, signal: AbortSignal, expectedProjectId?: string) {
+    const previous = this.versionWrites.get(localProjectId);
+    const write = (async () => {
+      await previous?.catch(() => {});
+      const res = await fetchWithTimeout(`${API_BASE}/desktop/index`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.authToken}`,
+          'X-Desktop-Action': 'daw-sync',
+        },
+        body: JSON.stringify({ ...metadata, localProjectId }),
+        externalSignal: signal,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        throw new Error(err.error ?? `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const cloudProjectId = data.projectId ?? data.id;
+      const cloudVersionId = data.projectVersionId ?? null;
+      if (expectedProjectId && (cloudProjectId !== expectedProjectId || !cloudVersionId)) {
+        throw new Error('Bounce version was not confirmed for this project');
+      }
+      signal.throwIfAborted();
+      updateProjectSyncStatus(localProjectId, 'synced', cloudProjectId, cloudVersionId ?? undefined);
+      return { cloudProjectId, cloudVersionId };
+    })();
+    this.versionWrites.set(localProjectId, write);
+    try {
+      return await write;
+    } finally {
+      if (this.versionWrites.get(localProjectId) === write) this.versionWrites.delete(localProjectId);
+    }
+  }
+
   private async syncProject(item: any, signal: AbortSignal) {
     const project = getProjectById(item.project_id) as any;
     if (!project) throw new Error('Project not found');
@@ -367,35 +415,14 @@ export class SyncAgent {
       try { projectChecksum = await fileChecksum(project.file_path); } catch { /* non-fatal */ }
     }
 
-    // Step 1: POST project metadata to API (daw-sync)
-    const res = await fetchWithTimeout(`${API_BASE}/desktop/index`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${this.authToken}`,
-        'X-Desktop-Action': 'daw-sync',
-      },
-      body: JSON.stringify({
+    const { cloudProjectId, cloudVersionId } = await this.syncCloudVersion(project.id, {
         projectName: project.project_name,
         fileName: path.basename(project.file_path),   // basename only — no local absolute path
-        localProjectId: project.id,                   // stable local UUID for server-side dedup
         daw: project.daw_type,
         fileSize: project.file_size,
         lastModified: project.modified_at,
         sha256: projectChecksum,
-      }),
-      externalSignal: signal,
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
-      throw new Error(err.error ?? `HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
-    const cloudProjectId = data.projectId ?? data.id;
-    const cloudVersionId = data.projectVersionId ?? null;
-    updateProjectSyncStatus(project.id, 'synced', cloudProjectId, cloudVersionId);
+    }, signal);
 
     // Step 2: Upload the actual project file via presign → PUT → register-asset
     if (fs.existsSync(project.file_path)) {
@@ -412,7 +439,7 @@ export class SyncAgent {
         body: JSON.stringify({
           fileName,
           fileSize: stats.size,
-          sha256: project.sha256 ?? null,
+          sha256: projectChecksum,
           projectId: cloudProjectId,
         }),
         externalSignal: signal,
@@ -466,7 +493,7 @@ export class SyncAgent {
               fileName,
               storageKey: presignData.storageKey ?? presignData.fileUrl,
               fileSize: stats.size,
-              sha256: project.sha256 ?? null,
+              sha256: projectChecksum,
               projectId: cloudProjectId,
               projectVersionId: cloudVersionId,
               role: 'project',
@@ -477,6 +504,7 @@ export class SyncAgent {
           });
           if (registerProjectFileRes.ok) {
             const registerData = await registerProjectFileRes.json();
+            signal.throwIfAborted();
             if (registerData?.assetId) {
               updateProjectAssetId(project.id, registerData.assetId);
             }
@@ -487,6 +515,7 @@ export class SyncAgent {
       }
     }
 
+    signal.throwIfAborted();
     this.onProgress({
       itemId: item.id, projectId: item.project_id, type: 'project',
       status: 'completed', percentage: 100,
@@ -512,12 +541,7 @@ export class SyncAgent {
       const files = getFilesByProject(item.project_id) as any[];
       file = files.find((f: any) => f.file_name === item.file_name);
     }
-    // Last resort: search the DB by file_name alone
-    if (!file && item.file_name) {
-      file = getDb()
-        .prepare('SELECT * FROM files WHERE file_name = ? ORDER BY modified_at DESC LIMIT 1')
-        .get(item.file_name);
-    }
+    if (file && (file.project_id ?? '__standalone__') !== item.project_id) file = null;
     if (!file) {
       logActivity({
         id: generateId(),
@@ -534,6 +558,15 @@ export class SyncAgent {
     }
 
     const stats = fs.statSync(file.file_path);
+    const checksum = await fileChecksum(file.file_path);
+    const assertUnchanged = () => {
+      const current = fs.statSync(file.file_path);
+      if (current.size !== stats.size || current.mtimeMs !== stats.mtimeMs || current.ino !== stats.ino) {
+        throw new Error('File changed during sync; retrying the latest revision');
+      }
+    };
+    const metadata = file.checksum === checksum ? file : await readAudioMetadata(file.file_path);
+    assertUnchanged();
 
     // Step 1: Get pre-signed upload URL (handles dedup check server-side)
     const presignRes = await fetchWithTimeout(`${API_BASE}/storage/presign`, {
@@ -545,7 +578,7 @@ export class SyncAgent {
       body: JSON.stringify({
         fileName: file.file_name,
         fileSize: stats.size,
-        sha256: file.checksum ?? null,
+        sha256: checksum,
       }),
       externalSignal: signal,
     });
@@ -575,7 +608,7 @@ export class SyncAgent {
         duplex: 'half',
       });
 
-      if (!uploadRes.ok) {
+      if (!uploadRes.ok && uploadRes.status !== 400 && uploadRes.status !== 409) {
         throw new Error(`Storage upload failed: HTTP ${uploadRes.status}`);
       }
       this.onProgress({
@@ -583,23 +616,25 @@ export class SyncAgent {
         status: 'uploading', bytesUploaded: fileSize2, bytesTotal: fileSize2, percentage: 99,
       });
 
-      // Confirm the upload with the server so future presigns can dedup correctly
-      try {
-        await fetchWithTimeout(`${API_BASE}/storage/confirm`, {
+      // A previously accepted PUT may be reported as a duplicate. Only an
+      // exact server confirmation lets either response proceed to registration.
+      assertUnchanged();
+      const confirmation = await fetchWithTimeout(`${API_BASE}/storage/confirm`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${this.authToken}`,
           },
           body: JSON.stringify({
-            sha256: file.checksum ?? null,
+            sha256: checksum,
             storageKey: presignData.storageKey,
           }),
           externalSignal: signal,
-        });
-      } catch {
-        // Non-fatal: confirm failure means next presign re-uploads instead of dedup
-        // The asset registration still proceeds
+      });
+      if (!confirmation.ok) throw new Error(`Storage confirmation failed: HTTP ${confirmation.status}`);
+      const confirmed = await confirmation.json();
+      if (confirmed.confirmed !== true || confirmed.sha256 !== checksum || confirmed.storageKey !== presignData.storageKey) {
+        throw new Error('Storage confirmation did not match this upload');
       }
     }
 
@@ -621,43 +656,20 @@ export class SyncAgent {
       } catch {}
     }
 
-    // Immutable version bump: if this WAV file was previously registered (has cloud_asset_id)
-    // and its content changed (new checksum), create a new project_version so each
-    // bounce revision gets its own immutable snapshot.
-    if (file.cloud_asset_id && cloudProjectId && cloudVersionId) {
-      try {
-        const bumpRes = await fetchWithTimeout(`${API_BASE}/desktop/index`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.authToken}`,
-            'X-Desktop-Action': 'daw-sync',
-          },
-          body: JSON.stringify({
-            projectName: projectName ?? path.basename(file.file_path, path.extname(file.file_path)),
-            fileName: file.file_name,
-            localProjectId: item.project_id !== '__standalone__' ? item.project_id : undefined,
-            daw: daw ?? null,
-            fileSize: stats.size,
-            lastModified: new Date().toISOString(),
-            // Prefix distinguishes WAV-triggered versions from DAW-file versions.
-            // sha256 dedup in daw-sync ensures identical bounces don't create duplicate versions.
-            sha256: `bounce:${file.checksum ?? presignData.storageKey}`,
-          }),
-          externalSignal: signal,
-        });
-        if (bumpRes.ok) {
-          const bumpData = await bumpRes.json();
-          const newVersionId: string | null = bumpData.projectVersionId ?? null;
-          if (newVersionId && newVersionId !== cloudVersionId) {
-            cloudVersionId = newVersionId;
-            updateProjectSyncStatus(item.project_id, 'synced', cloudProjectId, newVersionId);
-            console.log(`[syncAgent] WAV revision → new project version: ${newVersionId}`);
-          }
-        }
-      } catch (bumpErr: any) {
-        console.warn('[syncAgent] WAV version bump failed (non-fatal):', bumpErr?.message);
-      }
+    // Both an overwritten bounce and a new export filename carry a content-derived revision.
+    if (!cloudProjectId && item.project_id !== '__standalone__') throw new Error('Waiting for the project to sync');
+    const isBounce = file.role === 'mix' || file.role === 'master' ||
+      MIX_EXPORT_RE.test(file.file_name) || PREVIEW_FILENAME_RE.test(file.file_name);
+    if (cloudProjectId && isBounce) {
+      const version = await this.syncCloudVersion(item.project_id, {
+          projectName: projectName ?? path.basename(file.file_path, path.extname(file.file_path)),
+          fileName: file.file_name,
+          daw: daw ?? null,
+          fileSize: stats.size,
+          lastModified: stats.mtime.toISOString(),
+          sha256: `bounce:${crypto.createHash('sha256').update(JSON.stringify([file.id, checksum])).digest('hex')}`,
+      }, signal, cloudProjectId);
+      cloudVersionId = version.cloudVersionId;
     }
 
     const registerRes = await fetchWithTimeout(`${API_BASE}/desktop/index`, {
@@ -671,12 +683,12 @@ export class SyncAgent {
         fileName: file.file_name,
         storageKey: presignData.storageKey ?? presignData.fileUrl,
         fileSize: stats.size,
-        sha256: file.checksum ?? null,
+        sha256: checksum,
         projectId: cloudProjectId,       // cloud UUID or null — not the local ID
         projectVersionId: cloudVersionId, // current project version for history tracking
-        bpm: file.bpm ?? null,
-        keyNote: file.key_note ?? null,
-        duration: file.duration ?? null,
+        bpm: metadata.bpm ?? null,
+        keyNote: metadata.key_note ?? null,
+        duration: metadata.duration ?? null,
         role: file.role ?? null,
         daw,
         projectName,
@@ -689,8 +701,25 @@ export class SyncAgent {
       throw new Error(`Asset registration failed: HTTP ${registerRes.status} — ${errBody?.error ?? 'unknown'}`);
     }
     const regData = await registerRes.json().catch(() => ({})) as any;
+    signal.throwIfAborted();
+    assertUnchanged();
+    if (!regData.assetId) throw new Error('Asset registration was not confirmed');
+    if (isBounce && cloudProjectId && cloudVersionId) {
+      recordSyncedBounce({
+        id: cloudVersionId,
+        project_id: item.project_id,
+        file_path: file.file_path,
+        file_size: stats.size,
+        checksum,
+        label: file.file_name,
+        created_at: stats.mtime.toISOString(),
+      });
+    }
     // Store cloud asset ID so share link creation can use it without a round-trip
-    updateFileSyncStatus(file.id, 'synced', regData.fileUrl ?? presignData.storageKey, regData.assetId ?? undefined);
+    updateFileSyncStatus(file.id, 'synced', regData.fileUrl ?? presignData.storageKey, regData.assetId, {
+      checksum, size: stats.size, modifiedAt: stats.mtime.toISOString(),
+      bpm: metadata.bpm ?? null, keyNote: metadata.key_note ?? null, duration: metadata.duration ?? null,
+    });
 
     this.onProgress({
       itemId: item.id,
