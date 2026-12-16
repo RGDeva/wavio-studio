@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 
 const rootArg = process.argv[2];
 if (!rootArg) throw new Error('Usage: node scripts/generate-studio-demo-library.mjs <new-directory>');
@@ -9,14 +10,16 @@ const root = resolve(rootArg);
 mkdirSync(root);
 
 const glass = fileURLToPath(new URL('./generate-yamaha-fixture.mjs', import.meta.url));
-execFileSync(process.execPath, [glass, root, 'initial']);
+execFileSync(process.execPath, [glass, root, 'initial', '--audio-only']);
 execFileSync(process.execPath, [glass, root, 'rename']);
+writeAbleton(join(root, 'Glass Harbor'), 'Glass Harbor', 120,
+  ['01 Lead.wav', '02 Harmony.wav', '03 Pulse.wav'], 56);
 
 const sessions = [
   { title: 'Blue Meridian', tempo: 106, rootNote: 45, notes: [0, 7, 12, 15, 14, 7, 5, 3] },
-  { title: 'Afterlight', tempo: 121, rootNote: 48, notes: [0, 3, 7, 10, 12, 10, 7, 2] },
+  { title: 'Afterlight', daw: 'fl', tempo: 121, rootNote: 48, notes: [0, 3, 7, 10, 12, 10, 7, 2] },
   { title: 'Night Signal', tempo: 137, rootNote: 42, notes: [0, 12, 7, 3, 10, 5, 7, 2] },
-  { title: 'Soft Transit', tempo: 92, rootNote: 50, notes: [0, 5, 10, 12, 14, 10, 7, 5] },
+  { title: 'Soft Transit', daw: 'fl', tempo: 92, rootNote: 50, notes: [0, 5, 10, 12, 14, 10, 7, 5] },
   { title: 'Parallel Shore', tempo: 114, rootNote: 47, notes: [0, 7, 10, 15, 12, 10, 5, 3] },
 ];
 
@@ -24,6 +27,48 @@ const sampleRate = 24000;
 const hz = note => 440 * 2 ** ((note - 69) / 12);
 const sine = (freq, time) => Math.sin(2 * Math.PI * freq * time);
 const soft = x => Math.tanh(x * 1.35) / 1.1;
+
+function writeAbleton(project, title, tempo, stems, beats) {
+  mkdirSync(join(project, 'Ableton Project Info'));
+  const tracks = stems.map((file, id) => `      <AudioTrack Id="${id}">
+        <Name><EffectiveName Value="${basename(file, '.wav')}" /></Name>
+        <DeviceChain><MainSequencer><Sample><ArrangerAutomation><Events>
+          <AudioClip Id="0" Time="0">
+            <CurrentStart Value="0" /><CurrentEnd Value="${beats}" />
+            <SampleRef><FileRef><RelativePathType Value="3" /><RelativePath Value="Stems/${file}" /></FileRef></SampleRef>
+          </AudioClip>
+        </Events></ArrangerAutomation></Sample></MainSequencer></DeviceChain>
+      </AudioTrack>`).join('\n');
+  const native = join(project, `${title}.als`);
+  writeFileSync(native, gzipSync(`<?xml version="1.0" encoding="UTF-8"?>
+<Ableton MajorVersion="5" MinorVersion="12.0_12049">
+  <LiveSet>
+    <Tracks>
+${tracks}
+    </Tracks>
+    <MasterTrack><DeviceChain><Mixer><Tempo><Manual Value="${tempo}" /></Tempo></Mixer></DeviceChain></MasterTrack>
+  </LiveSet>
+</Ableton>
+`));
+  return native;
+}
+
+function writeFlStudio(project, title, tempo) {
+  const version = Buffer.from('20.9.2.2963\0');
+  const tempoEvent = Buffer.alloc(5);
+  tempoEvent[0] = 156;
+  tempoEvent.writeUInt32LE(tempo * 1000, 1);
+  const events = Buffer.concat([Buffer.from([199, version.length]), version, tempoEvent]);
+  const header = Buffer.alloc(22);
+  header.write('FLhd');
+  header.writeUInt32LE(6, 4);
+  header.writeUInt16LE(96, 12);
+  header.write('FLdt', 14);
+  header.writeUInt32LE(events.length, 18);
+  const native = join(project, `${title}.flp`);
+  writeFileSync(native, Buffer.concat([header, events]));
+  return native;
+}
 
 function writeWav(path, frames, sample, stamp) {
   const wav = Buffer.alloc(44 + frames * 4);
@@ -84,20 +129,11 @@ for (const [index, session] of sessions.entries()) {
   writeWav(join(project, 'Exports', `${title} Mix v1.wav`), frames, (t, c, i) => mix(t, c, i, 0), stamp - 1800);
   writeWav(join(project, 'Exports', `${title} Mix v2.wav`), frames, (t, c, i) => mix(t, c, i, 1), stamp);
   writeWav(join(project, 'Recordings', `${title} Keys Take 02.wav`), Math.floor(frames / 2), keys, stamp - 900);
-  const tracks = stemTracks.map(([file]) => `  <TRACK
-    NAME "${basename(file, '.wav')}"
-    <ITEM
-      POSITION 0
-      LENGTH ${duration.toFixed(6)}
-      <SOURCE WAVE
-        FILE "Stems/${file}"
-      >
-    >
-  >`).join('\n');
-  const native = join(project, `${title}.rpp`);
-  writeFileSync(native, `<REAPER_PROJECT 0.1 "7.0" 0\n  TEMPO ${tempo} 4 4\n${tracks}\n>\n`);
+  const native = session.daw === 'fl'
+    ? writeFlStudio(project, title, tempo)
+    : writeAbleton(project, title, tempo, stemTracks.map(([file]) => file), 24);
   utimesSync(native, stamp, stamp);
   if (index < 3) writeWav(join(root, 'References', `${title} Reference.wav`), frames, (t, c, i) => mix(t, c, i, 1) * .74, stamp - 1200);
 }
 
-console.log(`Studio demo library: ${root} (6 projects, original audio)`);
+console.log(`Studio demo library: ${root} (4 Ableton sessions, 2 FL Studio projects, original audio)`);

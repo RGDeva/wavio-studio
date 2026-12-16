@@ -1,18 +1,31 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { resolvePublishTempo } from './publishTempo';
+import { scanAbletonFolder } from './adapters/ableton';
 
-it('creates a watched-folder-ready original library with distinct builds and project references', () => {
+it('creates a watched-folder-ready original library with distinct builds and project references', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'wavi-studio-library-'));
   const root = join(parent, 'Demo');
   try {
     execFileSync(process.execPath, [join(__dirname, '../scripts/generate-studio-demo-library.mjs'), root]);
     const read = (...parts: string[]) => readFileSync(join(root, ...parts));
-    expect(read('Glass Harbor', 'Glass Harbor.rpp').toString()).toContain('TEMPO 120 4 4');
-    expect(read('Blue Meridian', 'Blue Meridian.rpp').toString()).toContain('Stems/01 Drums Stem.wav');
+    for (const [title, bpm] of [['Glass Harbor', 120], ['Blue Meridian', 106], ['Night Signal', 137], ['Parallel Shore', 114]] as const) {
+      const project = join(root, title);
+      expect(readdirSync(project).filter(name => /\.(als|flp|rpp)$/.test(name))).toEqual([`${title}.als`]);
+      expect(await scanAbletonFolder(project)).toMatchObject({ source: 'ableton', sessionName: title, bpm });
+    }
+    for (const title of ['Afterlight', 'Soft Transit']) {
+      const project = join(root, title);
+      expect(readdirSync(project).filter(name => /\.(als|flp|rpp)$/.test(name))).toEqual([`${title}.flp`]);
+      expect(await scanAbletonFolder(project)).toMatchObject({ source: 'fl-studio', sessionName: title });
+      const flp = read(title, `${title}.flp`);
+      expect(flp.toString('ascii', 0, 4)).toBe('FLhd');
+      expect(flp.toString('ascii', 14, 18)).toBe('FLdt');
+      expect(flp.readUInt32LE(18)).toBe(flp.length - 22);
+    }
     const v1 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v1.wav');
     const v2 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v2.wav');
     expect(v1.toString('ascii', 0, 4)).toBe('RIFF');
