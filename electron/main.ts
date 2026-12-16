@@ -2125,9 +2125,9 @@ const executeStudioAction = createStudioActionExecutor({
     versionPair: (id, first, second) => getConfirmedProjectVersionPair(id, first, second) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     recentProjects: since => getRecentProjectRowsDb(since) as { id: string; project_name: string }[],
     openAbleton: async (source, current) => {
-      if (process.platform !== 'darwin' && process.platform !== 'win32') return { status: 'unsupported', reason: 'Open this project on a computer running Ableton Live with the Wavi control surface enabled.' };
-      const target = validateSafePath(source, { requireFile: true, requireIndexed: true });
-      if (!target.ok || path.extname(target.resolved).toLowerCase() !== '.als' || !isOpenableByType(target.resolved)) {
+      if (process.platform !== 'darwin') return { status: 'unsupported', reason: 'Studio can verify Ableton sets on macOS only. Open the set manually, or retry on macOS with the Wavi control surface enabled.' };
+      const target = validateSafePath(canonicalPathOrNull(source), { requireFile: true });
+      if (!target.ok || path.extname(target.resolved).toLowerCase() !== '.als') {
         return { status: 'failed', reason: 'No authorized local Ableton set is available. Restore or index the project’s .als file first.' };
       }
       const observed = () => ({ summary: `Ableton Live confirmed the active set: ${path.basename(target.resolved)}.`, evidence: [path.basename(target.resolved)] });
