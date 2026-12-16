@@ -21,7 +21,7 @@ import { fileChecksum } from './watcher';
 import crypto from 'crypto';
 import { API_BASE } from './config';
 import { MIX_EXPORT_RE, PREVIEW_FILENAME_RE } from './adapters/common';
-import { readAudioMetadata } from './audioMetadata';
+import { needsAudioMetadata, pendingImportedAudio, readAudioMetadata } from './audioMetadata';
 function formatSyncError(err: any): string {
   const msg: string = err?.message ?? 'Unknown error';
   // Node native fetch AbortError: cause is DOMException with name 'AbortError'
@@ -565,7 +565,10 @@ export class SyncAgent {
         throw new Error('File changed during sync; retrying the latest revision');
       }
     };
-    const metadata = file.checksum === checksum ? file : await readAudioMetadata(file.file_path);
+    const indexedFile = getFileById(file.id) as typeof file;
+    const matchingFile = indexedFile?.checksum === checksum ? indexedFile : null;
+    const metadata = await (pendingImportedAudio(file.file_path, checksum) ??
+      (matchingFile && !needsAudioMetadata(file.file_path, matchingFile) ? matchingFile : readAudioMetadata(file.file_path)));
     assertUnchanged();
 
     // Step 1: Get pre-signed upload URL (handles dedup check server-side)
