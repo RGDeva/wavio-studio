@@ -39,4 +39,9 @@ describe('Studio agent intent', () => {
     expect(resolveAgentProject('Help!', projects.slice(0, 1))).toBeUndefined();
     expect(resolveAgentProject('Help.', projects)?.id).toBe('1');
   });
+  it.each(['louder', 'quieter', 'softer'])('keeps the requested level change: %s', direction => {
+    expect(matchAgentIntent(`Where did Maya want the vocal ${direction}?`)).toMatchObject({
+      fields: { query: `Jump to Maya's note about vocal ${direction}` },
+    });
+  });
 });

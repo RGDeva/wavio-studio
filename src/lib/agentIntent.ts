@@ -32,8 +32,8 @@ export function matchAgentIntent(raw: string): AgentIntent | { clarify: string }
   if ((m = /^(?:take me to|go to|jump to|open|show(?: me)?) (.+?)(?:['’]s|s) (?:(?:latest|newest|most recent) )?(?:comment|note)$/i.exec(command))) {
     return { tool: 'navigate_to_comment', fields: { author: m[1] } };
   }
-  if ((m = /^where did ([\p{L}]+) want (?:the )?(.+?) (?:louder|quieter|softer)$/iu.exec(command))) {
-    return { tool: 'navigate_to_comment', fields: { query: `Jump to ${m[1]}'s note about ${m[2]}` } };
+  if ((m = /^where did ([\p{L}]+) want (?:the )?(.+?) (louder|quieter|softer)$/iu.exec(command))) {
+    return { tool: 'navigate_to_comment', fields: { query: `Jump to ${m[1]}'s note about ${m[2]} ${m[3]}` } };
   }
   if ((m = /^go to that (?:(.+) )?feedback$/i.exec(command))) return { tool: 'navigate_to_comment', context: 'note', topic: m[1] };
   if ((m = /^(?:play|listen to) (?:the|that) (?:section|part) (.+?) (?:mentioned|commented on)$/i.exec(command))) {
