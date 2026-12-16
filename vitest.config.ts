@@ -52,6 +52,7 @@ export default defineConfig({
       'electron/recipientHandoff.test.ts',
       'electron/yamahaFixture.test.ts',
       'electron/yamahaSync.test.ts',
+      'electron/exportIntegrity.test.ts',
       'electron/macRelease.test.ts',
       'src/lib/compatibilityView.test.ts',
       'src/lib/handoffView.test.ts',

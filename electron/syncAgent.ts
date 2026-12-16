@@ -1,3 +1,4 @@
+import { assertExportComplete } from './exportIntegrity';
 import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
@@ -558,10 +559,11 @@ export class SyncAgent {
     }
 
     const stats = fs.statSync(file.file_path);
+    await assertExportComplete(file.file_path, stats.size);
     const checksum = await fileChecksum(file.file_path);
     const assertUnchanged = () => {
       const current = fs.statSync(file.file_path);
-      if (current.size !== stats.size || current.mtimeMs !== stats.mtimeMs || current.ino !== stats.ino) {
+      if (current.size !== stats.size || current.ctimeMs !== stats.ctimeMs || current.mtimeMs !== stats.mtimeMs || current.ino !== stats.ino) {
         throw new Error('File changed during sync; retrying the latest revision');
       }
     };

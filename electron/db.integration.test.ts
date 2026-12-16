@@ -731,3 +731,46 @@ maybeDescribe('resumable upload columns (previously absent from the mirrored fix
     expect(db.prepare("SELECT max_retries FROM sync_queue WHERE id='r3'").get().max_retries).toBe(3);
   });
 });
+
+it('indexes nested exports from a watched folder, follows a move, and keeps project identity on restart', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'studio-watched-'));
+  const folder = join(root, 'Song');
+  const exportsDir = join(folder, 'Exports');
+  const mix = join(exportsDir, 'Mix.wav');
+  const copy = join(exportsDir, 'Mix v2.wav');
+  const moved = join(folder, 'Master.wav');
+  const project = join(folder, 'Song.als');
+  const { renameSync, unlinkSync } = await import('node:fs');
+  const row = (path: string) => db.prepare('SELECT id, project_id, local_status FROM files WHERE file_path = ?').get(path) as { id: string; project_id: string; local_status: string } | undefined;
+  const db = initDatabaseForTesting(':memory:');
+  let watcher = new WatcherManager(db, () => {});
+  try {
+    mkdirSync(exportsDir, { recursive: true });
+    writeFileSync(project, 'session');
+    writeFileSync(mix, 'mix one');
+    writeFileSync(copy, 'mix two');
+    writeFileSync(join(exportsDir, '.writing.wav'), 'temp');
+    watcher.addFolder(root);
+    await vi.waitFor(() => {
+      expect(row(mix)?.project_id).toBeTruthy();
+      expect(row(copy)?.project_id).toBe(row(mix)?.project_id);
+    }, { timeout: 10000 });
+    const original = row(mix)!;
+    expect(row(join(exportsDir, '.writing.wav'))).toBeFalsy();
+    renameSync(mix, moved);
+    await vi.waitFor(() => expect(row(moved)?.id).toBe(original.id), { timeout: 12000 });
+    unlinkSync(copy);
+    await vi.waitFor(() => expect(row(copy)?.local_status).toBe('missing'), { timeout: 5000 });
+    await watcher.stopAll();
+    clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
+    watcher = new WatcherManager(db, () => {});
+    watcher.addFolder(root);
+    await vi.waitFor(() => expect(watcher['projectMap'].get(project)).toBe(original.project_id), { timeout: 5000 });
+    expect(readFileSync(moved, 'utf8')).toBe('mix one');
+  } finally {
+    await watcher.stopAll();
+    clearTimeout(watcher['_assocEngineTimer'] ?? undefined);
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 35000);
