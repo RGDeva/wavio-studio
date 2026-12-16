@@ -105,7 +105,7 @@ function parseNoteSelector(query: string) {
   const ordinal = /^(?:latest|last|newest|most\s+recent)(?=\s|$)/iu;
   const latest = ordinal.test(qualifier);
   const topic = [qualifier.replace(ordinal, ''), about].flatMap(value => searchTerms(value));
-  return author.length || topic.length ? { author, topic, latest } : null;
+  return author.length || topic.length || latest ? { author, topic, latest } : null;
 }
 
 function matchesNoteTopic(note: ReviewNote, topic: string[]) {
