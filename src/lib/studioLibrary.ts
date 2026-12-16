@@ -52,12 +52,13 @@ export function matchesLibraryFilter(file: IndexedFile, filter: LibraryFilter, f
 }
 
 export function libraryFilterRows(files: IndexedFile[], projects: Project[], filter: LibraryFilter) {
-  if (filter !== 'ableton' && filter !== 'fl') return files;
-  const type = filter === 'ableton' ? 'als' : 'flp';
+  if (filter !== 'ableton' && filter !== 'fl' && filter !== 'favorites') return files;
   const indexedPaths = new Set(files.map(file => file.file_path));
   const sessions = projects.flatMap((project): IndexedFile[] => {
     const fileName = project.file_path.split(/[/\\]/).pop();
-    if (!fileName?.toLowerCase().endsWith(`.${type}`) || indexedPaths.has(project.file_path)) return [];
+    if (!fileName || indexedPaths.has(project.file_path)) return [];
+    const type = fileName.match(/\.(als|flp)$/i)?.[1].toLowerCase();
+    if (!type || (filter === 'ableton' && type !== 'als') || (filter === 'fl' && type !== 'flp')) return [];
     return [{
       id: project.id, project_id: project.id, file_path: project.file_path, file_name: fileName,
       file_type: type, file_size: project.file_size, sync_status: project.sync_status, cloud_url: null,

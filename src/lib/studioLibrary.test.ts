@@ -34,6 +34,17 @@ describe('indexed Library presentation', () => {
     expect(libraryFilterRows([], [project, fl], 'fl')).toMatchObject([{ file_name: 'Piano.FLP', project_id: 'fl' }]);
   });
 
+  it('shows starred native sessions alongside starred audio in Favorites', () => {
+    const session = (id: string, extension: string): Project => ({
+      id, project_name: id, file_path: `/Studio/${id}.${extension}`, file_size: 100, daw_type: '',
+      version_count: 0, sync_status: 'pending', cloud_id: null, last_synced_at: null, created_at: '', modified_at: '',
+    });
+    const favorites = new Set([audio.id, 'live', 'fl']);
+    const rows = libraryFilterRows([audio], [session('live', 'als'), session('fl', 'flp'), session('other', 'als')], 'favorites');
+    expect(rows.filter(file => matchesLibraryFilter(file, 'favorites', favorites)).map(file => file.id))
+      .toEqual([audio.id, 'live', 'fl']);
+  });
+
   it('uses indexed roles, paths, and saved ids for filters', () => {
     expect(matchesLibraryFilter(audio, 'recordings', new Set())).toBe(true);
     expect(matchesLibraryFilter(audio, 'references', new Set())).toBe(false);
