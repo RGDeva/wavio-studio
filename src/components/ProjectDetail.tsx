@@ -347,11 +347,18 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     syncedFileCount: adoption?.syncedFileCount ?? 0,
   }), [adoption, project.cloud_id]);
 
+  const confirmPublishSelection = async () => {
+    const excluded = await api.project.getShareExclusions(project.id);
+    const names = files.filter(file => excluded.includes(file.id)).map(file => file.file_name);
+    return !names.length || window.confirm('Publish without these private files?\n' + names.join('\n'));
+  };
+
   const handlePublishBack = async () => {
     if (!returnAffordance.show || !returnAffordance.enabled) return;
     setPublishingBack(true);
     setStatusMsg(null);
     try {
+      if (!await confirmPublishSelection()) return;
       const r = await api.multiplayer.publishContribution({
         localProjectId: project.id,
         parentVersionId: returnAffordance.parentVersionId,
@@ -362,19 +369,20 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     } catch (e: any) {
       setStatusMsg(`Could not publish changes: ${e?.message ?? 'unknown'}`);
     }
-    setPublishingBack(false);
+    finally { setPublishingBack(false); }
   };
 
   const handlePublish = async () => {
     setPublishing(true);
     setStatusMsg(null);
     try {
+      if (!await confirmPublishSelection()) return;
       const r = await api.project.publishVersion({ localProjectId: project.id });
       if (r.error) setStatusMsg(`Error: ${r.error}`);
       else if (r.skipped) setStatusMsg(`Already up to date (v${r.versionNumber})`);
       else { setStatusMsg(`Published v${r.versionNumber} — ${r.fileCount} files`); await load(); }
     } catch (e: any) { setStatusMsg(`Error: ${e?.message ?? 'unknown'}`); }
-    setPublishing(false);
+    finally { setPublishing(false); }
   };
 
   const handleShareProject = async () => {
@@ -515,8 +523,8 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
             </Button>
           </div>
           <details className="text-xs text-foreground/70">
-            <summary className="cursor-pointer">Shared files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
-            <p className="my-2">Unchecked files stay out of new Project Links, published versions and contributions. Include at least one synced file. Existing links stay unchanged.</p>
+            <summary className="cursor-pointer">Project Link files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
+            <p className="my-2">Uncheck files to keep them out of the new Project Link. This does not change existing links.</p>
             <div className="max-h-36 overflow-y-auto space-y-1">
               {files.filter(file => file.role !== 'project').map(file => (
                 <label key={file.id} className="flex gap-2 items-center" title={file.file_path}>
