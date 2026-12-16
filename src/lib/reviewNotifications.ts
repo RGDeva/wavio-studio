@@ -14,15 +14,16 @@ export function appendReviewNotices(pending: ReviewNotice | null, notices: strin
 }
 
 export function createReviewNotificationTracker() {
-  const seen = new Map<string, Set<string>>();
+  const baselinedProjects = new Set<string>();
+  const seenComments = new Set<string>();
   return (projectId: string, commentIds: string[]) => {
-    const previous = seen.get(projectId);
-    if (!previous) {
-      seen.set(projectId, new Set(commentIds));
-      return new Set<string>();
+    const baselined = baselinedProjects.has(projectId);
+    const added = new Set<string>();
+    for (const id of commentIds) {
+      if (baselined && !seenComments.has(id)) added.add(id);
+      seenComments.add(id);
     }
-    const added = new Set(commentIds.filter(id => !previous.has(id)));
-    for (const id of added) previous.add(id);
+    baselinedProjects.add(projectId);
     return added;
   };
 }

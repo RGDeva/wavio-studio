@@ -151,9 +151,9 @@ export default function App() {
           if (disposed || current !== generation) return;
           if (result?.status !== 'ok') continue;
           const notes = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
-          const added = track(project.id, notes.map(({ note }) => note.commentId));
+          const added = track(project.cloud_id, notes.map(({ note }) => note.commentId));
           for (const { note, version } of notes) {
-            if (added.has(note.commentId)) notices.push(`${note.author} left a review note on ${project.project_name} v${version.versionNumber}.`);
+            if (added.delete(note.commentId)) notices.push(`${note.author} left a review note on ${project.project_name} v${version.versionNumber}.`);
           }
         }
         if (notices.length) {

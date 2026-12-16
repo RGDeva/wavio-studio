@@ -19,14 +19,14 @@ describe('review notifications', () => {
     expect(changed('owner')).toBe(false);
   });
 
-  it('treats the first successful snapshot as history and reports new notes only once per project', () => {
+  it('treats first snapshots as history and reports each comment only once across projects', () => {
     const track = createReviewNotificationTracker();
     expect(track('a', ['old'])).toEqual(new Set());
     expect(track('b', [])).toEqual(new Set());
     expect(track('a', ['old', 'new', 'new'])).toEqual(new Set(['new']));
     expect(track('a', ['new'])).toEqual(new Set());
     expect(track('a', ['old', 'new'])).toEqual(new Set());
-    expect(track('b', ['new'])).toEqual(new Set(['new']));
+    expect(track('b', ['new', 'different'])).toEqual(new Set(['different']));
   });
 });
 
