@@ -83,6 +83,30 @@ it('aborts and returns active work to the original profile queue at logout', asy
   expect(db.updateSyncItem).toHaveBeenLastCalledWith('queued', { status: 'pending', started_at: null, error_message: null });
 });
 
+it('does not attach a standalone upload receipt after the file joins a project', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-bounce-claim-'));
+  const filePath = join(root, 'Mix.wav');
+  try {
+    writeFileSync(filePath, 'mix');
+    const file = { id: 'mix', file_path: filePath, file_name: 'Mix.wav', project_id: null };
+    vi.mocked(db.getFileById).mockReturnValue(file);
+    vi.stubGlobal('fetch', vi.fn(async (url: string, opts: RequestInit) => {
+      const body = JSON.parse(opts.body as string);
+      if (url.endsWith('/storage/presign')) return Response.json({ storageKey: 'owner/mix', deduplicated: true });
+      if (url.endsWith('/storage/confirm')) return Response.json({ ...body, confirmed: true });
+      expect(body.projectId).toBeNull();
+      vi.mocked(db.getFileById).mockReturnValue({ ...file, project_id: 'song' });
+      return Response.json({ assetId: 'standalone-asset' });
+    }));
+    const agent = new SyncAgent({} as never, () => {});
+    agent.setAuthToken('test-token');
+    await agent['syncFile']({ id: 'queue', file_id: 'mix', project_id: '__standalone__' }, new AbortController().signal);
+    expect(db.updateFileSyncStatus).not.toHaveBeenCalled();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('restarts a large interrupted bounce, recovers a lost confirmation, and scopes export revisions to the project', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-yamaha-sync-'));
   const original = join(root, 'Mix.wav');

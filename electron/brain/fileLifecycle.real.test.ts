@@ -63,7 +63,7 @@ maybeDescribe('file lifecycle timestamps (real SQLite, real shipped SQL)', () =>
   const upsert = (over: Record<string, unknown> = {}) => db.prepare(UPSERT_FILE).run({
     id: 'f1', project_id: 'p1', file_path: '/m/Sunshine/vocal.wav', file_name: 'vocal.wav',
     file_type: 'wav', file_size: 100, checksum: null, bpm: null, key_note: null,
-    duration: null, role: 'audio', created_at: T1, modified_at: T1, ...over,
+    duration: null, role: 'audio', created_at: T1, modified_at: T1, observed_on_disk: 1, ...over,
   });
   const row = (path = '/m/Sunshine/vocal.wav') =>
     db.prepare('SELECT * FROM files WHERE file_path = ?').get(path);
