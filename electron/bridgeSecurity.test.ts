@@ -282,6 +282,11 @@ describe('GET /v1/capabilities', () => {
     expect(studioCapabilities(projects, false, 'second').host.selectedProjectId).toBe('second');
     expect(studioCapabilities(projects, false, 'removed').host.selectedProjectId).toBeNull();
   });
+
+  it('clears the advertised Agent project when the Studio window closes', () => {
+    const main = readFileSync(join(__dirname, 'main.ts'), 'utf8');
+    expect(main).toMatch(/mainWindow\.on\('closed', \(\) => \{\s+mainWindow = null;\s+agentSelectedProjectId = null;/);
+  });
   const route = '/v1/capabilities';
   const project = { id: 'glass-harbor', name: 'Glass Harbor' };
 
