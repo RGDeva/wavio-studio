@@ -93,6 +93,11 @@ export function createAbletonNoteSeek(port = PORT, timeoutMs = 1_200, tokenPath 
     async isConnected() {
       return (await request({ command: 'ping' })) !== null;
     },
+    async matchesSet(setPath: string, current: () => boolean) {
+      if (!current() || !isAbsolute(setPath) || extname(setPath).toLowerCase() !== '.als') return false;
+      const state = await request({ command: 'matches_set', set_path: setPath }, current);
+      return current() && state?.matches === true;
+    },
     async seekAndPlay(setPath: string, seconds: number, current: () => boolean) {
       if (!isAbsolute(setPath) || extname(setPath).toLowerCase() !== '.als' ||
           !finite(seconds) || seconds < 0 || !current()) return false;

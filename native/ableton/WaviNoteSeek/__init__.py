@@ -131,6 +131,10 @@ class WaviNoteSeek(ControlSurface):
         if command == "ping":
             return {}
         song = self.song()
+        if command == "matches_set":
+            set_path = request.get("set_path")
+            return {"matches": bool(isinstance(set_path, str) and os.path.isabs(set_path)
+                                    and song.file_path and os.path.realpath(set_path) == os.path.realpath(song.file_path))}
         if command == "get_state":
             return {
                 "tempo": song.tempo,
