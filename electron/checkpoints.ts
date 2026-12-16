@@ -39,7 +39,14 @@ export function checkpointStatus(db: Db, id: string): CheckpointStatus {
   const row = project(db, id);
   const snapshot = latestCheckpoint(db, id);
   const files = db.prepare("SELECT file_path, modified_at FROM files WHERE project_id=? AND COALESCE(local_status,'') != 'missing' AND COALESCE(role,'') NOT IN ('stem','sample')").all(id) as {file_path:string; modified_at:string}[];
-  const mix = findPreviewCandidate(files, path.dirname(row.file_path), 'latest-mix');
+  const candidate = () => findPreviewCandidate(files, path.dirname(row.file_path), 'latest-mix');
+  let mix = candidate();
+  while (mix) {
+    const stats = statSync(mix.file_path, { throwIfNoEntry: false });
+    if (stats?.isFile() && stats.size > 0) break;
+    files.splice(files.indexOf(mix), 1);
+    mix = candidate();
+  }
   const modifiedAt = row.modified_at;
   const render = !mix ? 'missing' : Date.parse(mix.modified_at) >= Date.parse(modifiedAt) ? 'current' : 'stale';
   const status = snapshot?.status;

@@ -66,6 +66,9 @@ it('does not equate a DAW save with a fresh render', async () => {
   expect((await save()).render).toBe('stale');
   upsertFile({...mix,modified_at:'2099-01-01T00:00:00Z'});
   expect(checkpointStatus(db,'song').render).toBe('current');
+  rmSync(mix.file_path);
+  restart();
+  expect(checkpointStatus(db,'song').render).toBe('missing');
 });
 
 it.each(['release','room','review'] as const)('keeps %s drafts scoped without scheduling a publication', async scope => {
