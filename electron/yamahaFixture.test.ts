@@ -5,6 +5,25 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { resolvePublishTempo } from './publishTempo';
 
+it('creates a watched-folder-ready original library with distinct builds and project references', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'wavi-studio-library-'));
+  const root = join(parent, 'Demo');
+  try {
+    execFileSync(process.execPath, [join(__dirname, '../scripts/generate-studio-demo-library.mjs'), root]);
+    const read = (...parts: string[]) => readFileSync(join(root, ...parts));
+    expect(read('Glass Harbor', 'Glass Harbor.rpp').toString()).toContain('TEMPO 120 4 4');
+    expect(read('Blue Meridian', 'Blue Meridian.rpp').toString()).toContain('Stems/01 Drums Stem.wav');
+    const v1 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v1.wav');
+    const v2 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v2.wav');
+    expect(v1.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(v1.length).toBe(v2.length);
+    expect(v1.equals(v2)).toBe(false);
+    expect(read('References', 'Blue Meridian Reference.wav').length).toBe(v2.length);
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
+  }
+});
+
 it('generates aligned 120 BPM audio and prefers its native or MIDI tempo when publishing', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-yamaha-fixture-'));
   const run = (mode: string) => execFileSync(process.execPath, [join(__dirname, '../scripts/generate-yamaha-fixture.mjs'), root, mode]);

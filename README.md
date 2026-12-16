@@ -17,6 +17,14 @@ npm install
 npm run dev
 ```
 
+### Original demo library
+
+```bash
+node scripts/generate-studio-demo-library.mjs "$HOME/Wavi Studio Demo"
+```
+
+Choose a new directory. In Studio, open **Library → Watched folders**, add that directory, and let the normal watcher index it. The generated library includes Glass Harbor and five other REAPER project folders, original mixes, stems, takes, and standalone reference audio. The mix versions are separate local exports; they are not pre-published cloud versions. No account, collaboration, or activity data is seeded.
+
 ## Build
 
 ```bash
