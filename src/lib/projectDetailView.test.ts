@@ -117,6 +117,14 @@ describe('buildBounceMediaUrl (renderer gets an opaque url, never a raw path)', 
 });
 
 describe('listComparisonBounces', () => {
+  it.each(['master', 'mix', 'bounce'])('keeps an explicit %s in Stems eligible for A/B and the main player', role => {
+    const bounce = f({ id: 'render', file_name: 'Final.wav', file_path: '/p/Stems/Final.wav', classifier_role: role, role: 'stem' });
+    const rough = f({ id: 'rough', file_name: 'rough.wav', file_path: '/p/rough.wav', modified_at: '2026-07-02T00:00:00Z' });
+    expect(deriveRole(bounce)).toBe('audio');
+    expect(pickLatestBounce([rough, bounce])).toBe(bounce);
+    expect(listComparisonBounces('project', [rough, bounce], []).map(({ id }) => id)).toEqual(['render', 'rough']);
+  });
+
   it('uses distinct local file IDs and only labels the revision still on disk', () => {
     const mix = f({ id: 'mix', file_name: 'mix.wav', file_path: '/p/mix.wav', checksum: 'mix-hash' });
     const master = f({ id: 'master', file_name: 'master.wav', file_path: '/p/master.wav', classifier_role: 'master', checksum: 'new' });

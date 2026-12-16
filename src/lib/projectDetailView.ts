@@ -56,11 +56,16 @@ export const ROLE_LABELS: Record<string, string> = {
 const PROJECT_EXTS = ['.als', '.ptx', '.flp', '.logic', '.logicx', '.nproject', '.cpr', '.rpp'];
 const AUDIO_EXTS = ['.wav', '.mp3', '.aiff', '.aif', '.flac', '.m4a', '.ogg', '.aac'];
 
+function isBounceRole(role: string) {
+  return role === 'master' || role === 'mix' || role === 'bounce';
+}
+
 export function deriveRole(file: DetailFile): string {
   const ext = '.' + (file.file_name.split('.').pop()?.toLowerCase() ?? '');
   if (file.local_status === 'missing') return 'missing';
   if (PROJECT_EXTS.includes(ext)) return 'project';
   const cr = file.classifier_role ?? file.role ?? 'misc';
+  if (AUDIO_EXTS.includes(ext) && isBounceRole(cr)) return 'audio';
   if (cr === 'stem' || (AUDIO_EXTS.includes(ext) && /(?:^|[/\\])stems?[/\\]/i.test(file.file_path))) return 'stem';
   if (cr === 'sample') return 'sample';
   if (AUDIO_EXTS.includes(ext)) return 'audio';
@@ -93,7 +98,7 @@ export function pickLatestBounce(files: DetailFile[]): DetailFile | null {
   const tier = (f: DetailFile) => {
     const r = f.classifier_role ?? f.role ?? '';
     if (deriveRole(f) === 'stem') return 2; // stems are the least representative single file
-    if (r === 'master' || r === 'mix' || r === 'bounce') return 0;
+    if (isBounceRole(r)) return 0;
     return 1;
   };
   return [...present].sort((a, b) => {
