@@ -62,6 +62,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
   const [playProgress, setPlayProgress] = useState(0);
   const audioRef = useRef<HTMLAudioElement>(null);
   const request = useRef(0);
+  const watchedRoots = useMemo(() => folders.filter(folder => folder.available).map(folder => folder.path), [folders]);
 
   const refresh = useCallback(async () => {
     const sequence = ++request.current;
@@ -118,7 +119,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
 
   const play = async (file: IndexedFile) => {
     const audio = audioRef.current;
-    const source = localAudioUrl(file);
+    const source = localAudioUrl(file, watchedRoots);
     if (!audio || !source) return;
     setActionError('');
     if (selected === file.id && !audio.paused) { audio.pause(); return; }
@@ -249,7 +250,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
                 </thead>
                 <tbody className="divide-y divide-border-subtle">
                   {rows.map(file => {
-                    const media = localAudioUrl(file);
+                    const media = localAudioUrl(file, watchedRoots);
                     const availability = fileAvailability(file);
                     const isSelected = file.id === selected;
                     const starred = favorites.has(file.id);

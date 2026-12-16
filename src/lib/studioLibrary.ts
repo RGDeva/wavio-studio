@@ -23,10 +23,11 @@ export function fileAvailability(file: IndexedFile) {
   };
 }
 
-export function localAudioUrl(file: IndexedFile) {
+export function localAudioUrl(file: IndexedFile, watchedRoots: readonly string[]) {
   const owner = file.project_id ?? 'standalone';
   if (!audioTypes.has(file.file_type.toLowerCase()) || !fileAvailability(file).local ||
-      !safeId.test(owner) || !safeId.test(file.id)) return null;
+      !safeId.test(owner) || !safeId.test(file.id) ||
+      !watchedRoots.some(root => isInWatchedFolder(file.file_path, root))) return null;
   return `wavi-media://asset/${owner}/${file.id}`;
 }
 

@@ -21,11 +21,19 @@ describe('indexed Library presentation', () => {
   });
 
   it('keeps local status independent of cloud status and only uses opaque URLs', () => {
-    expect(localAudioUrl(audio)).toBe('wavi-media://asset/standalone/audio-1');
+    const watchedRoots = ['/Studio'];
+    expect(localAudioUrl(audio, watchedRoots)).toBe('wavi-media://asset/standalone/audio-1');
     const missing = { ...audio, local_status: 'missing', cloud_asset_id: 'cloud-1' };
     expect(fileAvailability(missing)).toEqual({ local: false, cloud: true });
-    expect(localAudioUrl(missing)).toBeNull();
-    expect(localAudioUrl({ ...audio, id: '../escape' })).toBeNull();
+    expect(localAudioUrl(missing, watchedRoots)).toBeNull();
+    expect(localAudioUrl({ ...audio, id: '../escape' }, watchedRoots)).toBeNull();
+  });
+
+  it('does not offer playback for an audio import outside approved watched folders', () => {
+    const imported = { ...audio, file_path: '/Studio Archive/Take 02.wav' };
+    expect(fileAvailability(imported).local).toBe(true);
+    expect(localAudioUrl(imported, ['/Studio'])).toBeNull();
+    expect(localAudioUrl(audio, [])).toBeNull();
   });
 
   it('computes absolute peak bins from both decoded channels, including the final sample', () => {
