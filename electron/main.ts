@@ -1,4 +1,6 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
+import { checkpointStatus, inviteDraft, saveCheckpoint, type InviteDraft } from './checkpoints';
+import { getDb } from './db';
+import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { execFile } from 'child_process';
@@ -20,7 +22,7 @@ import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsa
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
-import { rememberVerifiedProfileOwner, resolveProfileOwner, signOutProfile } from './profileLogout';
+import { boundProfileOwner, rememberVerifiedProfileOwner, resolveProfileOwner, signOutProfile } from './profileLogout';
 import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
@@ -595,7 +597,7 @@ app.whenReady().then(async () => {
         rebuildTrayMenu();
       }, 3000);
     }
-  });
+  }, () => net.isOnline());
 
   // Sync autoStart store value with actual macOS login item state
   const loginSettings = app.getLoginItemSettings();
@@ -1696,6 +1698,9 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
     if (!project.project_asset_id || !project.project_asset_checksum) {
       return { error: 'Sync the DAW project file before publishing.' };
     }
+    if (await fileChecksum(projectFilePath) !== project.project_asset_checksum) {
+      return { error: 'The DAW file changed. Sync changes before publishing.' };
+    }
     const stat = fs.statSync(projectFilePath);
     fileManifest.push({
       relativePath: path.basename(projectFilePath),
@@ -1761,10 +1766,11 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
 }
 
 async function doPublishVersion(opts: { localProjectId: string }) {
+  if (!net.isOnline()) return { error: 'Reconnect and confirm publication.' };
   const token = getDecryptedToken();
   if (!token) return { error: 'Not authenticated' };
 
-  const built = await buildPublishManifestBody(opts.localProjectId);
+  const built = await buildPublishManifestBody(opts.localProjectId, getProjectShareExclusions(opts.localProjectId));
   if ('error' in built) return { error: built.error };
   if (getDecryptedToken() !== token) return { error: 'Session changed while preparing the manifest.' };
 
@@ -1785,6 +1791,16 @@ async function doPublishVersion(opts: { localProjectId: string }) {
 }
 
 ipcMain.handle('project:publishVersion', (_e, opts: { localProjectId: string }) => doPublishVersion(opts));
+ipcMain.handle('project:getCheckpoint', (_e, id: string) => checkpointStatus(getDb(), id));
+ipcMain.handle('project:saveCheckpoint', (_e, id: string) => {
+  const epoch = plCoordinator.generation();
+  return saveCheckpoint(getDb(), id, () => epoch === plCoordinator.generation(), true);
+});
+const draftOwner = () => profileSession.hasSavedSession() ? boundProfileOwner(profileSession.getOwner()) : null;
+ipcMain.handle('project:getInviteDraft', (_e, id: string) => inviteDraft(getDb(), draftOwner(), id));
+ipcMain.handle('project:saveInviteDraft', (_e, id: string, draft: InviteDraft | null) => {
+  inviteDraft(getDb(), draftOwner(), id, draft);
+});
 ipcMain.handle('project:getShareExclusions', (_e, projectId: string) => getProjectShareExclusions(projectId));
 ipcMain.handle('project:setShareExclusion', (_e, projectId: string, fileId: string, excluded: boolean) =>
   setProjectShareExclusion(projectId, fileId, excluded));
@@ -2165,7 +2181,7 @@ function toRendererRows(rows: any[]): any[] {
 }
 
 function plServiceDeps(token: string): ProjectLinkServiceDeps {
-  return { postDesktop: (action, body) => postDesktopAction(token, action, body), isOnline: () => true };
+  return { postDesktop: (action, body) => postDesktopAction(token, action, body), isOnline: () => net.isOnline() };
 }
 
 async function verifyDesktopAccount(token: string): Promise<string | null> {
@@ -2214,9 +2230,12 @@ ipcMain.handle('projectLinks:reconcile', async (_e, filter?: { projectId?: strin
 ipcMain.handle('projectLinks:getScoped', () => {
   try {
     const db = require('./db');
+    const owner = draftOwner();
+    const scoped = currentAccountId ? toRendererRows(db.getLinksForAccount(currentAccountId)) : owner
+      ? toRendererRows(db.getLinks()).filter(row => row.account_id === owner && row.version_id && row.kind === 'project') : [];
     return {
       accountId: rendererAccountHandle(),
-      scoped: currentAccountId ? toRendererRows(db.getLinksForAccount(currentAccountId)) : [],
+      scoped,
       legacy: toRendererRows(db.getLegacyUnscopedLinks()),
     };
   } catch { return { accountId: rendererAccountHandle(), scoped: [], legacy: [] }; }
@@ -2308,7 +2327,7 @@ ipcMain.handle('projectLinks:revoke', async (_e, opts: { trackingId: string }) =
 // handlers below is exposed to the model.
 
 function mpDeps(token: string): MultiplayerServiceDeps {
-  return { postDesktop: (action, body) => postDesktopAction(token, action, body), isOnline: () => true };
+  return { postDesktop: (action, body) => postDesktopAction(token, action, body), isOnline: () => net.isOnline() };
 }
 
 /** Uniform renderer-safe failure: typed reason + safe copy, never server text. */
@@ -2559,7 +2578,7 @@ async function publishContributionAuthoritative(opts: {
 > {
   const token = getDecryptedToken();
   if (!token) return { ok: false, reason: 'unauthorized' };
-  const built = await buildPublishManifestBody(opts.localProjectId);
+  const built = await buildPublishManifestBody(opts.localProjectId, getProjectShareExclusions(opts.localProjectId));
   if ('error' in built) return { ok: false, reason: 'rejected', message: built.error };
   if (getDecryptedToken() !== token) return { ok: false, reason: 'stale-session' };
 

@@ -149,7 +149,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
       const [f, v, l, a] = await Promise.all([
         api.files.getByProject(forProject),
         api.versions.getByProject(forProject).catch(() => []),
-        api.links.getAll().catch(() => []),
+        api.projectLinks.getScoped().then(result => result.scoped).catch(() => []),
         api.activity.getAll().catch(() => []),
       ]);
       if (loadedProjectRef.current !== forProject) return; // switched away mid-flight
@@ -289,7 +289,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
         return { record: l, state, group: linkGroupForState(state) };
       });
   }, [links, project.id, online]);
-  const activeLinks = useMemo(() => linkViews.filter((v) => v.group === 'active'), [linkViews]);
+  const activeLinks = useMemo(() => linkViews.filter((v) => v.group === 'active' || v.state === 'offline'), [linkViews]);
 
   const togglePlay = () => {
     const el = audioRef.current;
@@ -347,11 +347,18 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     syncedFileCount: adoption?.syncedFileCount ?? 0,
   }), [adoption, project.cloud_id]);
 
+  const confirmPublishSelection = async () => {
+    const excluded = await api.project.getShareExclusions(project.id);
+    const names = files.filter(file => excluded.includes(file.id)).map(file => file.file_name);
+    return !names.length || window.confirm('Publish without these private files?\n' + names.join('\n'));
+  };
+
   const handlePublishBack = async () => {
     if (!returnAffordance.show || !returnAffordance.enabled) return;
     setPublishingBack(true);
     setStatusMsg(null);
     try {
+      if (!await confirmPublishSelection()) return;
       const r = await api.multiplayer.publishContribution({
         localProjectId: project.id,
         parentVersionId: returnAffordance.parentVersionId,
@@ -362,19 +369,20 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
     } catch (e: any) {
       setStatusMsg(`Could not publish changes: ${e?.message ?? 'unknown'}`);
     }
-    setPublishingBack(false);
+    finally { setPublishingBack(false); }
   };
 
   const handlePublish = async () => {
     setPublishing(true);
     setStatusMsg(null);
     try {
+      if (!await confirmPublishSelection()) return;
       const r = await api.project.publishVersion({ localProjectId: project.id });
       if (r.error) setStatusMsg(`Error: ${r.error}`);
       else if (r.skipped) setStatusMsg(`Already up to date (v${r.versionNumber})`);
       else { setStatusMsg(`Published v${r.versionNumber} — ${r.fileCount} files`); await load(); }
     } catch (e: any) { setStatusMsg(`Error: ${e?.message ?? 'unknown'}`); }
-    setPublishing(false);
+    finally { setPublishing(false); }
   };
 
   const handleShareProject = async () => {
@@ -636,6 +644,7 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
                           <Link2 className="w-3 h-3 text-primary/50 flex-shrink-0" />
                           <span className="text-foreground/70 truncate">{linkDisplayName(l)}</span>
                           <StatusBadge tone={pres.tone} label={pres.label} title={pres.note} className="flex-shrink-0" />
+                          {l.version_id && <span title={l.version_id}>Published version {l.version_id.slice(0, 8)}</span>}
                           <button onClick={() => navigator.clipboard.writeText(l.url)} title="Copy" className="ml-auto p-0.5 rounded hover:bg-layer-3 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"><Copy className="w-3 h-3 text-fg-quaternary" /></button>
                         </div>
                       );
