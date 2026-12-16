@@ -1,7 +1,7 @@
 /**
  * Lightweight BPM detector for WAV/AIFF files.
- * Reads raw PCM samples from the file header, downsamples to ~4kHz,
- * computes an onset envelope, then finds the dominant inter-onset interval
+ * Reads raw PCM samples and computes a short-window onset envelope,
+ * then finds the dominant inter-onset interval
  * via autocorrelation. Works without any native binaries.
  */
 import fs from 'fs';
@@ -129,36 +129,32 @@ function extractSamples(buf: Buffer, info: WavInfo, maxSamples = 44100 * 30): Fl
 
 // ─── BPM estimation ──────────────────────────────────────────────────────────
 
-const TARGET_RATE = 4000; // downsample to 4kHz for speed
 const WINDOW_MS = 10;     // onset envelope window
 
 function estimateBpm(samples: Float32Array, originalRate: number): number | null {
-  // 1. Downsample
-  const step = Math.max(1, Math.round(originalRate / TARGET_RATE));
-  const ds: number[] = [];
-  for (let i = 0; i < samples.length; i += step) {
-    ds.push(Math.abs(samples[i]));
-  }
-  const dsRate = originalRate / step;
-
-  // 2. Onset envelope: HWR of first-order difference
-  const winSize = Math.max(1, Math.round(dsRate * WINDOW_MS / 1000));
-  const env: number[] = new Array(ds.length).fill(0);
-  for (let i = 1; i < ds.length; i++) {
-    const diff = ds[i] - ds[i - 1];
-    env[i] = diff > 0 ? diff : 0;
+  // 1. Track increases in short-window RMS rather than individual waveform cycles.
+  const windowSize = Math.max(1, Math.round(originalRate * WINDOW_MS / 1000));
+  const envelopeRate = originalRate / windowSize;
+  const env: number[] = [];
+  let previous = 0;
+  for (let offset = 0; offset + windowSize <= samples.length; offset += windowSize) {
+    let energy = 0;
+    for (let i = offset; i < offset + windowSize; i++) energy += samples[i] * samples[i];
+    const rms = Math.sqrt(energy / windowSize);
+    env.push(Math.max(0, rms - previous));
+    previous = rms;
   }
 
-  // 3. Mean-normalize envelope
+  // 2. Mean-normalize envelope
   let mean = 0;
   for (const v of env) mean += v;
   mean /= env.length || 1;
   for (let i = 0; i < env.length; i++) env[i] -= mean;
 
-  // 4. Autocorrelation over BPM range 60–200
-  const minLag = Math.round(dsRate * 60 / 200); // 200 BPM
-  const maxLag = Math.round(dsRate * 60 / 60);  // 60 BPM
-  const useLen = Math.min(env.length, Math.round(dsRate * 15)); // use 15s max
+  // 3. Autocorrelation over BPM range 60–200
+  const minLag = Math.round(envelopeRate * 60 / 200); // 200 BPM
+  const maxLag = Math.round(envelopeRate * 60 / 60);  // 60 BPM
+  const useLen = Math.min(env.length, Math.round(envelopeRate * 15)); // use 15s max
 
   let bestLag = -1;
   let bestCorr = -Infinity;
@@ -176,7 +172,7 @@ function estimateBpm(samples: Float32Array, originalRate: number): number | null
 
   if (bestLag < 1) return null;
 
-  const bpm = Math.round(dsRate * 60 / bestLag);
+  const bpm = Math.round(envelopeRate * 60 / bestLag);
   // Fold into 60–180 range
   let b = bpm;
   while (b > 180) b = Math.round(b / 2);

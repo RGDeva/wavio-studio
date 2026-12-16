@@ -84,6 +84,7 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   const [agentInput, setAgentInput] = useState('');
   const [files, setFiles] = useState<DetailFile[]>([]);
   const [versions, setVersions] = useState<any[]>([]);
+  const [sessionMetadata, setSessionMetadata] = useState<{ projectId: string; bpm: number | null; key: string | null } | null>(null);
   const [reviewNotes, setReviewNotes] = useState<{ projectId: string; result: ReviewNotesResult } | null>(null);
   // Multiplayer v1. Ownership is server-authoritative: it comes from the
   // roster's own `owner` row, never from a local guess. Until the roster
@@ -183,6 +184,14 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
     setTab('overview');
     load();
   }, [project.id, load]);
+
+  useEffect(() => {
+    let active = true;
+    api.projects.getSessionMetadata?.(project.id).then(metadata => {
+      if (active) setSessionMetadata(metadata ? { projectId: project.id, ...metadata } : null);
+    }).catch(() => { if (active) setSessionMetadata(null); });
+    return () => { active = false; };
+  }, [project.id, project.file_path, project.modified_at]);
 
   useEffect(() => {
     let active = true;
@@ -429,7 +438,8 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   };
 
   const cloudReady = !!project.cloud_id && project.sync_status === 'synced';
-  const facts = useMemo(() => projectStudioFacts(files, versions), [files, versions]);
+  const facts = useMemo(() => projectStudioFacts(files, versions, sessionMetadata?.projectId === project.id ? sessionMetadata : null),
+    [files, versions, sessionMetadata, project.id]);
   const [invalidArtwork, setInvalidArtwork] = useState<string | null>(null);
   const artworkUrl = facts.artwork?.cloud_url?.startsWith('https://') ? facts.artwork.cloud_url : null;
 
@@ -495,8 +505,8 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-tertiary">
               <span className="flex items-center gap-1.5"><DawLogo daw={project.daw_type ?? 'Unknown'} size={17} />{project.daw_type ?? 'Unknown DAW'}</span>
-              <span>Tempo <b className="font-mono font-medium text-fg">{facts.bpm ? `${facts.bpm} BPM` : 'Unknown'}</b></span>
-              <span>Key <b className="font-mono font-medium text-fg">{facts.key ?? 'Unknown'}</b></span>
+              <span>Tempo <b className="font-mono font-medium text-fg">{facts.bpm ? `${facts.bpm} BPM` : 'Unknown'}</b>{facts.bpmEstimated && ' (est.)'}</span>
+              <span>Key <b className="font-mono font-medium text-fg">{facts.key ?? 'Unknown'}</b>{facts.keyEstimated && ' (est.)'}</span>
               <span>Latest synced <b className="font-mono font-medium text-fg">{facts.syncedVersion ?? (project.last_synced_at ? new Date(project.last_synced_at).toLocaleDateString() : 'Not synced yet')}</b></span>
               {lastUpdated && <span>Modified {lastUpdated}</span>}
             </div>

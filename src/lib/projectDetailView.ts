@@ -24,12 +24,15 @@ export interface DetailFile {
 export function projectStudioFacts(files: DetailFile[], versions: Array<{
   version_type?: string | null; confirmed?: number | boolean | null;
   cloud_version_id?: string | null; version_number?: number | null; label?: string | null;
-}>) {
+}>, session?: { bpm: number | null; key: string | null } | null) {
   const candidates = [pickLatestBounce(files), ...files].filter((file): file is DetailFile => Boolean(file && file.local_status !== 'missing'));
   const synced = versions.find(version => version.version_type === 'project' && Boolean(version.confirmed || version.cloud_version_id));
+  const bpm = session?.bpm ?? candidates.find(file => file.bpm != null && file.bpm > 0)?.bpm ?? null;
+  const key = session?.key ?? candidates.find(file => file.key_note)?.key_note ?? null;
   return {
-    bpm: candidates.find(file => file.bpm != null && file.bpm > 0)?.bpm ?? null,
-    key: candidates.find(file => file.key_note)?.key_note ?? null,
+    bpm, key,
+    bpmEstimated: bpm !== null && session?.bpm == null,
+    keyEstimated: key !== null && session?.key == null,
     syncedVersion: synced ? (synced.label || (synced.version_number ? `v${synced.version_number}` : 'Synced')) : null,
     artwork: candidates.find(file => deriveRole(file) === 'artwork') ?? null,
   };

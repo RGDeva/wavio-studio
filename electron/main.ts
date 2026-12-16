@@ -26,7 +26,7 @@ import { createDesktopReviewNotesSource, createReviewNotesService } from './revi
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
 import { createAgentCommandExecutor, isIndexedAudioStem, type LinkOptions } from './agentCommands';
-import { resolvePublishTempo } from './publishTempo';
+import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getProjectShareExclusions, setProjectShareExclusion } from './db';
 import { getAdapterForProject } from './adapters';
@@ -3270,6 +3270,11 @@ ipcMain.handle('projects:getAdoptionInfo', (_e, localProjectId: string) => {
 });
 
 ipcMain.handle('projects:getById', (_e, id: string) => getProjectById(id));
+ipcMain.handle('projects:getSessionMetadata', (_e, id: string) => {
+  if (typeof id !== 'string') return null;
+  const project = getProjectById(id) as { file_path?: string; daw_type?: string } | undefined;
+  return project?.file_path ? readDawSessionMetadata(project.file_path, project.daw_type ?? null) : null;
+});
 ipcMain.handle('projects:getDemoStatus', (_e, projectId: string) => {
   const db = require('./db').getDb() as import('better-sqlite3').Database;
   const project = getProjectById(projectId) as any;

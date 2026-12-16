@@ -22,8 +22,16 @@ describe('projectStudioFacts', () => {
       { version_type: 'bounce', confirmed: 1, label: 'Mix 3' },
       { version_type: 'project', confirmed: 0, version_number: 2 },
       { version_type: 'project', confirmed: 1, version_number: 1 },
-    ])).toEqual({ bpm: 124, key: 'E minor', syncedVersion: 'v1', artwork });
-    expect(projectStudioFacts([], [])).toEqual({ bpm: null, key: null, syncedVersion: null, artwork: null });
+    ])).toEqual({ bpm: 124, key: 'E minor', bpmEstimated: true, keyEstimated: true, syncedVersion: 'v1', artwork });
+    expect(projectStudioFacts([], [])).toEqual({ bpm: null, key: null, bpmEstimated: false, keyEstimated: false, syncedVersion: null, artwork: null });
+  });
+
+  it('prefers known session metadata and falls back per field to labeled estimates', () => {
+    const files = [f({ bpm: 174, key_note: 'E minor', role: 'mix' })];
+    expect(projectStudioFacts(files, [], { bpm: 120, key: 'C' }))
+      .toMatchObject({ bpm: 120, key: 'C', bpmEstimated: false, keyEstimated: false });
+    expect(projectStudioFacts(files, [], { bpm: 120, key: null }))
+      .toMatchObject({ bpm: 120, key: 'E minor', bpmEstimated: false, keyEstimated: true });
   });
 });
 

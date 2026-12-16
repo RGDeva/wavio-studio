@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { resolvePublishTempo } from './publishTempo';
+import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
+import { detectBpm } from './bpmDetector';
 import { scanAbletonFolder } from './adapters/ableton';
 
 it('creates a watched-folder-ready original library with distinct builds and project references', async () => {
@@ -26,6 +27,11 @@ it('creates a watched-folder-ready original library with distinct builds and pro
       expect(flp.toString('ascii', 14, 18)).toBe('FLdt');
       expect(flp.readUInt32LE(18)).toBe(flp.length - 22);
     }
+    const glassHarbor = join(root, 'Glass Harbor');
+    const session = await readDawSessionMetadata(join(glassHarbor, 'Glass Harbor.als'), 'Ableton Live');
+    expect(session).toEqual({ bpm: 120, key: null });
+    expect(await detectBpm(join(glassHarbor, 'Exports', 'Mix.wav'))).toBe(session.bpm);
+    expect(await detectBpm(join(glassHarbor, 'Exports', 'Mix v2.wav'))).toBe(session.bpm);
     const v1 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v1.wav');
     const v2 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v2.wav');
     expect(v1.toString('ascii', 0, 4)).toBe('RIFF');
