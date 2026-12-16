@@ -1,6 +1,19 @@
 /** Project Detail presentation logic (Phase D). */
 import { describe, it, expect } from 'vitest';
-import { deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
+import { rosterProjectId, deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
+
+describe('rosterProjectId', () => {
+  const project = { id: crypto.randomUUID(), cloud_id: crypto.randomUUID(), sync_status: 'synced' as const };
+  it('uses the synced cloud UUID even when the local key is also a UUID', () => {
+    expect(rosterProjectId(project)).toBe(project.cloud_id);
+    expect(rosterProjectId(project)).not.toBe(project.id);
+  });
+  it('never substitutes a local key for a missing or unsynced cloud project', () => {
+    expect(rosterProjectId({ ...project, cloud_id: null })).toBeNull();
+    expect(rosterProjectId({ ...project, cloud_id: 'unknown' })).toBeNull();
+    expect(rosterProjectId({ ...project, sync_status: 'pending' })).toBeNull();
+  });
+});
 
 function f(overrides: Partial<DetailFile> = {}): DetailFile {
   return {
