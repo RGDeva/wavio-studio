@@ -12,7 +12,7 @@ import {
   getFilesByProject,
   getFileById,
   repairStalledQueue,
-  updateProjectAssetId,
+  updateProjectAsset,
   bumpProjectPriority,
   requeueFailedForProject,
   recordSyncedBounce,
@@ -506,7 +506,7 @@ export class SyncAgent {
             const registerData = await registerProjectFileRes.json();
             signal.throwIfAborted();
             if (registerData?.assetId) {
-              updateProjectAssetId(project.id, registerData.assetId);
+              updateProjectAsset(project.id, registerData.assetId, projectChecksum);
             }
           }
         } catch (registerErr: any) {

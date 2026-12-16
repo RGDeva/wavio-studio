@@ -1688,15 +1688,18 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
 
   // Include the primary project file itself (the .als/.ptx/etc.)
   if (!audioOnly && fs.existsSync(projectFilePath)) {
+    if (!project.project_asset_id || !project.project_asset_checksum) {
+      return { error: 'Sync the DAW project file before publishing.' };
+    }
     const stat = fs.statSync(projectFilePath);
     fileManifest.push({
       relativePath: path.basename(projectFilePath),
       fileName: path.basename(projectFilePath),
       fileSize: stat.size,
-      sha256: project.checksum ?? null,
+      sha256: project.project_asset_checksum,
       role: 'project',
       mimeType: null,
-      assetId: project.project_asset_id ?? '',
+      assetId: project.project_asset_id,
     });
   }
 
@@ -1737,7 +1740,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
       parentVersionId: project.cloud_version_id ?? null,
       daw: project.daw_type ?? null,
       bpm,
-      sha256: project.checksum ?? null,
+      sha256: project.project_asset_checksum ?? null,
       fileSize: project.file_size ?? null,
       deviceLabel: `Wavi Studio — ${require('os').hostname()}`,
       files: fileManifest,

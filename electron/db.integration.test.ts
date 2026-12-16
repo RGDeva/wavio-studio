@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 
 // ── ARM64 Node-compatible binary ──────────────────────────────────────────────
 import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native-sqlite';
-import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateSyncItem, upsertFile, upsertProject } from './db';
+import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
 
@@ -270,6 +270,18 @@ it('uses the stored mix owner when the watcher resolves an overlapping project f
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('keeps the DAW asset and its pinned checksum together on resync', () => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const now = '2026-10-01T12:00:00.000Z';
+    upsertProject({ id: 'song', project_name: 'Song', file_path: '/Song.als', daw_type: 'ableton', file_size: 100, created_at: now, modified_at: now });
+    updateProjectAsset('song', 'asset-1', 'a'.repeat(64));
+    expect(getProjectById('song')).toMatchObject({ project_asset_id: 'asset-1', project_asset_checksum: 'a'.repeat(64) });
+    updateProjectAsset('song', 'asset-2', 'b'.repeat(64));
+    expect(getProjectById('song')).toMatchObject({ project_asset_id: 'asset-2', project_asset_checksum: 'b'.repeat(64) });
+  } finally { db.close(); }
 });
 
 it('the Versions query shows overwritten and renamed bounces without retry duplicates', () => {
