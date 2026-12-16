@@ -53,6 +53,24 @@ describe('latest author comment', () => {
     expect(await ambiguous.service.execute(firstName)).toMatchObject({ status: 'ambiguous' });
     expect(ambiguous.openExternal).not.toHaveBeenCalled();
   });
+
+  it('matches the first name rather than a surname and ranks exact names before checking the topic', async () => {
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [
+        { ...older, author: 'Maya', text: 'Bass is too loud' },
+        newer,
+        { ...newer, commentId: 'surname', author: 'Alex Maya', createdAt: '2026-12-03T00:00:00Z' },
+      ] },
+    ] }));
+    expect(await service.execute(typedCommentAction('Take me to Maya’s latest comment', projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'older' } });
+    expect(await service.execute(typedCommentAction(query, projectId))).toMatchObject({ status: 'not_found' });
+    const withoutExact = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [newer, { ...older, author: 'Alex Maya' }] },
+    ] }));
+    expect(await withoutExact.service.execute(typedCommentAction('Take me to Maya’s latest comment', projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+  });
 });
 
 function setup(
