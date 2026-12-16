@@ -117,8 +117,9 @@ describe('buildBounceMediaUrl (renderer gets an opaque url, never a raw path)', 
 });
 
 describe('listComparisonBounces', () => {
-  it.each(['master', 'mix', 'bounce'])('keeps an explicit %s in Stems eligible for A/B and the main player', role => {
-    const bounce = f({ id: 'render', file_name: 'Final.wav', file_path: '/p/Stems/Final.wav', classifier_role: role, role: 'stem' });
+  it.each(['master', 'mix', 'mixdown', 'bounce', 'premaster'])('keeps an explicit %s in Stems eligible for A/B and the main player', token => {
+    const file_name = `Guitar_${token}_Final.wav`;
+    const bounce = f({ id: 'render', file_name, file_path: `/p/Stems/${file_name}`, classifier_role: 'stem' });
     const rough = f({ id: 'rough', file_name: 'rough.wav', file_path: '/p/rough.wav', modified_at: '2026-07-02T00:00:00Z' });
     expect(deriveRole(bounce, '/p')).toBe('audio');
     expect(pickLatestBounce([rough, bounce], '/p')).toBe(bounce);
@@ -149,18 +150,20 @@ describe('listComparisonBounces', () => {
 });
 
 describe('deriveRole', () => {
-  it.each(['Kick Stem Export Final.wav', 'Kick_Stems_Export_Final.wav'])('keeps %s under Stems despite a master classification', file_name => {
+  it.each(['Kick Stem Export Final.wav', 'Kick_Stems_Export_Final.wav', 'Kick_Export_Final.wav'])('keeps %s under Stems despite a master classification', file_name => {
     const stem = f({ file_name, file_path: `/p/Stems/${file_name}`, classifier_role: 'master' });
+    const mix = f({ id: 'mix', file_name: 'Full Mix.wav', file_path: '/p/Exports/Full Mix.wav', classifier_role: 'mix', modified_at: '2026-05-01T00:00:00Z' });
     expect(groupFilesByRole([stem], '/p')).toEqual([{ role: 'stem', files: [stem] }]);
-    expect(listComparisonBounces('project', [stem], [], '/p')).toEqual([]);
+    expect(pickLatestBounce([stem, mix], '/p')).toBe(mix);
+    expect(listComparisonBounces('project', [stem, mix], [], '/p').map(({ id }) => id)).toEqual(['mix']);
     expect(deriveRole({ ...stem, file_path: `/p/Exports/${file_name}` }, '/p')).toBe('audio');
   });
 
   it('keeps instrument-titled masters and ignores Stems folders outside the project', () => {
     const root = '/archive/Stems/My project';
     const guitarMaster = f({ id: 'master', file_name: 'Guitar Master.wav', file_path: `${root}/Stems/Guitar Master.wav`, classifier_role: 'master' });
-    const exportMaster = f({ id: 'export', file_name: 'Guitar Stem Master.wav', file_path: `${root}/Exports/Guitar Stem Master.wav`, classifier_role: 'master' });
-    const linkedMaster = f({ id: 'linked', file_name: 'Bass Stem master.wav', file_path: `${root} backup/Stems/Bass Stem master.wav`, classifier_role: 'master' });
+    const exportMaster = f({ id: 'export', file_name: 'Guitar Stem Final.wav', file_path: `${root}/Exports/Guitar Stem Final.wav`, classifier_role: 'master' });
+    const linkedMaster = f({ id: 'linked', file_name: 'Bass Stem Final.wav', file_path: `${root} backup/Stems/Bass Stem Final.wav`, classifier_role: 'master' });
     expect(listComparisonBounces('project', [guitarMaster, exportMaster, linkedMaster], [], root).map(({ id }) => id))
       .toEqual(['master', 'export', 'linked']);
   });
