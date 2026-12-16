@@ -14,6 +14,15 @@ describe('latest author comment', () => {
   const older = { ...note, commentId: 'older', createdAt: '2026-12-01T00:00:00Z' };
   const newer = { ...note, commentId: 'newer', createdAt: '2026-12-02T00:00:00Z' };
 
+  it.each(['latest', 'last', 'newest', 'most recent'])('filters the topic and then chooses the %s note', async ordinal => {
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v2, notes: [newer, { ...newer, commentId: 'bass', text: 'Bass is muddy', createdAt: '2026-12-03T00:00:00Z' }] },
+      { ...v1, notes: [older] },
+    ] }));
+    expect(await service.execute(typedCommentAction(`Take me to Maya’s ${ordinal} vocal note`, projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
+  });
+
   it('uses the posting date rather than the version number or audio offset', async () => {
     const { service, openExternal } = setup(async () => Response.json({ versions: [
       { ...v2, notes: [older] }, { ...v1, notes: [newer] },

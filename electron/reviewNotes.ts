@@ -102,8 +102,9 @@ function parseNoteSelector(query: string) {
   const possessive = /^(.+?)['’]s(?:\s+(.+))?$/iu.exec(prefix);
   const author = normalizedName([possessive?.[1], from].filter(Boolean).join(' '));
   const qualifier = (possessive ? possessive[2] ?? '' : prefix).trim();
-  const latest = author.length > 0 && /^latest$/iu.test(qualifier);
-  const topic = [latest ? '' : qualifier, about].flatMap(value => searchTerms(value));
+  const ordinal = /^(?:latest|last|newest|most\s+recent)(?=\s|$)/iu;
+  const latest = ordinal.test(qualifier);
+  const topic = [qualifier.replace(ordinal, ''), about].flatMap(value => searchTerms(value));
   return author.length || topic.length ? { author, topic, latest } : null;
 }
 
