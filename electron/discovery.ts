@@ -9,11 +9,12 @@
  *    known heavy/irrelevant dirs (node_modules, .git, caches, cloud mirrors)
  *  - Detects and breaks symlink loops via a visited-inode set
  *  - Reports per-category progress to the renderer via a callback
- *  - Runs entirely in the main process (no renderer blocking)
+ *  - Yields during filesystem traversal so the main process can serve IPC
  *  - Idempotent: upsertStandaloneFile uses file_path as unique key
  */
 
-import { readdirSync, statSync, lstatSync, existsSync } from 'fs';
+import { promises as fs } from 'fs';
+import { setImmediate as yieldToMain } from 'node:timers/promises';
 import path from 'path';
 import crypto from 'crypto';
 import { app } from 'electron';
@@ -115,7 +116,11 @@ export function isPortableHandoffDir(
   fullPath: string,
   exists: (p: string) => boolean,
 ): boolean {
-  return exists(path.join(fullPath, 'wavi', '.wavi-portable-handoff'));
+  return exists(portableHandoffMarker(fullPath));
+}
+
+function portableHandoffMarker(fullPath: string) {
+  return path.join(fullPath, 'wavi', '.wavi-portable-handoff');
 }
 
 // Name patterns that indicate a directory should be skipped
@@ -227,6 +232,8 @@ export async function discoverAudioFiles(
   let permissionErrors = 0;
   let limitReached = false;
   let cancelled = false;
+  let visitedEntries = 0;
+  let lastProgress = -Infinity;
 
   function progress(phase: DiscoveryProgress['phase'], currentDir?: string) {
     onProgress?.({
@@ -240,49 +247,46 @@ export async function discoverAudioFiles(
     });
   }
 
-  function walk(dir: string, depth: number) {
-    if (depth > maxDepth) return;
-    if (signal?.aborted) { cancelled = true; return; }
-    if (Date.now() - startMs > maxDurationMs) { limitReached = true; return; }
-    if (foundPaths.length >= maxFiles) { limitReached = true; return; }
+  function stopped() {
+    if (signal?.aborted) cancelled = true;
+    if (Date.now() - startMs > maxDurationMs || foundPaths.length >= maxFiles) limitReached = true;
+    return cancelled || limitReached;
+  }
+
+  async function walk(dir: string, depth: number) {
+    if (depth > maxDepth || stopped()) return;
     if (excludeSet.has(path.resolve(dir))) return;
 
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await fs.readdir(dir, { withFileTypes: true });
     } catch {
       permissionErrors++;
       return;
     }
 
-    progress('scanning', dir);
+    if (Date.now() - lastProgress >= 100) {
+      lastProgress = Date.now();
+      progress('scanning', dir);
+    }
 
     for (const entry of entries) {
-      if (signal?.aborted) { cancelled = true; return; }
-      if (limitReached) return;
-      if (foundPaths.length >= maxFiles) { limitReached = true; return; }
+      if (++visitedEntries % 256 === 0) await yieldToMain();
+      if (stopped()) return;
 
       const fullPath = path.join(dir, entry.name);
 
-      // Resolve symlinks safely
-      let resolvedEntry = entry;
-      let inode = 0;
-      try {
-        const lst = lstatSync(fullPath);
-        inode = lst.ino;
-        if (lst.isSymbolicLink()) {
-          // Dereference to check target type, but guard against loops
-          const real = statSync(fullPath); // follows symlink
-          if (real.isDirectory()) {
-            if (visitedInodes.has(inode)) continue; // loop
-            visitedInodes.add(inode);
-            if (!shouldSkipDir(entry.name, fullPath)) {
-              walk(fullPath, depth + 1);
-            }
-            continue;
-          }
+      if (entry.isSymbolicLink()) {
+        if (shouldSkipDir(entry.name, fullPath)) continue;
+        const inode = await fs.lstat(fullPath).then(stats => stats.ino, () => 0);
+        if (!inode || visitedInodes.has(inode)) continue;
+        const target = await fs.stat(fullPath).catch(() => null);
+        if (target?.isDirectory()) {
+          visitedInodes.add(inode);
+          await walk(fullPath, depth + 1);
         }
-      } catch { continue; }
+        continue;
+      }
 
       if (entry.isDirectory()) {
         // A DAW package project IS the project — record it and do not descend,
@@ -295,10 +299,11 @@ export async function discoverAudioFiles(
         if (shouldSkipDir(entry.name, fullPath)) continue;
         // A derived handoff checkout is not a project. Checked here rather
         // than by name because the user chooses where handoffs are built.
-        if (isPortableHandoffDir(fullPath, (p) => existsSync(p))) continue;
-        if (inode && visitedInodes.has(inode)) continue;
-        if (inode) visitedInodes.add(inode);
-        walk(fullPath, depth + 1);
+        if (await fs.access(portableHandoffMarker(fullPath)).then(() => true, () => false)) continue;
+        const inode = await fs.lstat(fullPath).then(stats => stats.ino, () => 0);
+        if (!inode || visitedInodes.has(inode)) continue;
+        visitedInodes.add(inode);
+        await walk(fullPath, depth + 1);
       } else if (entry.isFile()) {
         scanned++;
         const ext = path.extname(entry.name).toLowerCase();
@@ -310,9 +315,9 @@ export async function discoverAudioFiles(
   }
 
   for (const root of allRoots) {
-    if (cancelled || limitReached) break;
-    try { statSync(root); } catch { continue; }
-    walk(root, 0);
+    if (stopped()) break;
+    try { await fs.stat(root); } catch { continue; }
+    await walk(root, 0);
   }
 
   return {
@@ -324,4 +329,22 @@ export async function discoverAudioFiles(
       permissionErrors,
     },
   };
+}
+
+export async function importDiscoveredFiles(
+  paths: string[],
+  signal: { aborted: boolean },
+  exists: (filePath: string) => unknown,
+  importFile: (filePath: string) => Promise<unknown>,
+) {
+  let duplicates = 0;
+  let imported = 0;
+  for (let index = 0; index < paths.length; index++) {
+    if (index > 0 && index % 100 === 0) await yieldToMain();
+    if (signal.aborted) break;
+    const filePath = paths[index];
+    if (exists(filePath)) duplicates++;
+    else if (await importFile(filePath)) imported++;
+  }
+  return { imported, duplicates };
 }

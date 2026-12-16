@@ -7,8 +7,9 @@ import { SyncAgent } from './syncAgent';
 import * as db from './db';
 
 vi.mock('./config', () => ({ API_BASE: 'https://api.test/api' }));
-vi.mock('./bpmDetector', () => ({ detectBpm: vi.fn(async () => 120) }));
-vi.mock('./audioAnalyzer', () => ({ analyzeAudio: vi.fn(async () => ({ key: 'C', duration: 30 })) }));
+vi.mock('./audioMetadata', () => ({
+  readAudioMetadata: vi.fn(async () => ({ bpm: 120, key_note: 'C', duration: 30 })),
+}));
 vi.mock('./db', () => ({
   getFileById: vi.fn(), getFilesByProject: vi.fn(() => []), getProjectById: vi.fn(),
   updateProjectSyncStatus: vi.fn(), updateFileSyncStatus: vi.fn(), updateSyncItem: vi.fn(), logActivity: vi.fn(),
