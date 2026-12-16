@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { Send, Zap, Trash2, BookOpen, Plus, ScanSearch, Loader2, X, FolderGit2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { copilotHistory } from '../lib/copilotHistory';
+import { Button } from '../components/ui/Button';
 
 interface Msg { id: string; role: 'user'|'assistant'; content: string; ts: string; localOnly?: boolean; }
 
@@ -27,7 +28,7 @@ const PROMPTS = [
 // Human-readable search capability disclaimer shown in empty state
 const SEARCH_NOTE = 'Searches filename, project name, role, BPM, and key — not audio content.';
 
-export function CopilotPage({ visible }: { visible?: boolean }) {
+export function CopilotPage({ visible, draft }: { visible?: boolean; draft?: { projectId: string; prompt: string } | null }) {
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -50,6 +51,12 @@ export function CopilotPage({ visible }: { visible?: boolean }) {
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!draft) return;
+    setSelectedProjectId(draft.projectId);
+    setInput(draft.prompt);
+  }, [draft]);
 
   const loadProjects = useCallback(async () => {
     try {
@@ -249,7 +256,7 @@ export function CopilotPage({ visible }: { visible?: boolean }) {
         <div className="flex-shrink-0 flex items-center justify-between px-6 py-4 border-b border-hairline">
           <div className="flex items-center gap-2">
             <Zap className="w-4 h-4 text-primary" />
-            <h1 className="text-base font-semibold text-white">Wavi Copilot</h1>
+            <h1 className="text-lg font-semibold tracking-tight text-fg">Agent</h1>
             {aiState && (
               <span
                 title={`${aiState.detail ?? ''} Answers come from your local index either way.`.trim()}
@@ -276,6 +283,7 @@ export function CopilotPage({ visible }: { visible?: boolean }) {
             </label>
           </div>
           <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" onClick={() => void api.copilot.toggle()}>Open overlay</Button>
             {discovering ? (
               <div className="flex items-center gap-2">
                 <span className="text-meta text-fg-quaternary max-w-[200px] truncate">{progressLabel}</span>
@@ -289,7 +297,7 @@ export function CopilotPage({ visible }: { visible?: boolean }) {
             ) : (
               <button
                 onClick={handleDiscoverAll}
-                title="Scan Mac for audio files"
+                title="Scan this computer for audio files"
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs border border-hairline-strong text-fg-quaternary hover:text-fg-secondary hover:border-hairline-focus transition-all"
               >
                 <ScanSearch className="w-3.5 h-3.5" />
@@ -323,7 +331,7 @@ export function CopilotPage({ visible }: { visible?: boolean }) {
                 ))}
               </div>
               <p className="text-center text-meta text-fg-quaternary mt-4">
-                Hit <span className="font-mono bg-layer-2 px-1 rounded">Discover</span> to scan your Mac for audio files first
+                Use <span className="font-mono bg-layer-2 px-1 rounded">Discover</span> to scan this computer for audio files.
               </p>
             </div>
           )}

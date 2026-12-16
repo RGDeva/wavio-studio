@@ -9,6 +9,11 @@ declare global {
   }
 }
 
+export interface WatchedFolder {
+  path: string;
+  available: boolean;
+}
+
 export interface FolderClassification {
   path: string;
   audioFileCount: number;
@@ -138,7 +143,7 @@ export interface WaviAPI {
       Promise<{ status: string; message?: string; error?: string; projectId?: string; blockedReason?: string; data?: unknown }>;
   };
   folders: {
-    getAll: () => Promise<string[]>;
+    getAll: () => Promise<WatchedFolder[]>;
     add: () => Promise<string | null | { needsConfirmation: true; classification: FolderClassification } | { needsConfirmation: false; path: string }>;
     remove: (folderPath: string) => Promise<void>;
     discover: () => Promise<string[]>;
@@ -154,6 +159,7 @@ export interface WaviAPI {
   projects: {
     getAll: () => Promise<any[]>;
     getById: (id: string) => Promise<any>;
+    getSessionMetadata: (id: string) => Promise<{ bpm: number | null; key: string | null } | null>;
     /** Adoption state for a restored checkout — drives the "publish back" action. */
     getAdoptionInfo: (id: string) => Promise<{
       isAdopted: boolean;
@@ -442,7 +448,7 @@ const _stub: WaviAPI = {
   auth: { getToken: _noop, setToken: _noop, clearToken: _noop },
   copilot: { toggle: _noop, getContext: _noop, runTool: _noop, chat: _noop, confirmTool: _noop },
   folders: { getAll: () => Promise.resolve([]), add: _noop, remove: _noop, discover: () => Promise.resolve([]), addPath: _noop, confirmAmbiguous: _noop, rescan: _noop, scanMeta: () => Promise.resolve({}), fileCounts: () => Promise.resolve({}), excludePath: _noop, getExcluded: () => Promise.resolve([]), unexcludePath: _noop },
-  projects: { getAll: () => Promise.resolve([]), getById: _noop, getAdoptionInfo: _noop, getDemoStatus: _noop },
+  projects: { getAll: () => Promise.resolve([]), getById: _noop, getSessionMetadata: () => Promise.resolve(null), getAdoptionInfo: _noop, getDemoStatus: _noop },
   daw: {
     // No Electron: the handoff cannot be built from a browser, and saying so
     // is better than a silent empty result.

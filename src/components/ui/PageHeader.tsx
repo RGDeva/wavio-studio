@@ -18,7 +18,7 @@ export function PageHeader({ title, subtitle, status, actions, className }: Page
     <header className={cn('flex items-start justify-between gap-4 px-5 pt-4 pb-3', className)}>
       <div className="min-w-0">
         <div className="flex items-center gap-2.5">
-          <h1 className="font-brand text-lg font-bold text-foreground truncate">{title}</h1>
+          <h1 className="truncate text-2xl font-semibold tracking-tight text-foreground">{title}</h1>
           {status}
         </div>
         {subtitle && <p className="text-xs text-muted-fg mt-0.5 truncate">{subtitle}</p>}

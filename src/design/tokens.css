@@ -14,20 +14,20 @@
   /* ── Core surfaces ──────────────────────────────────────────────── */
   color-scheme: dark;
   --background: 220 14% 6%;
-  --surface: 220 12% 9%;
-  --surface-2: 220 12% 11%;
+  --surface: 220 14% 9%;
+  --surface-2: 220 13% 12%;
   --surface-3: 220 12% 15%;
   --foreground: 220 15% 94%;
   --muted: var(--surface-3);
   --muted-foreground: 220 10% 67%;
-  --border: 220 10% 24%;
-  --border-subtle: 220 10% 18%;
+  --border: 220 12% 22%;
+  --border-subtle: 220 12% 17%;
   --input: var(--border);
   --bg-primary: hsl(var(--background));
   --text-primary: hsl(var(--foreground));
 
   /* ── Brand ──────────────────────────────────────────────────────── */
-  --primary: 189 84% 50%;
+  --primary: 192 79% 63%;
   --primary-foreground: 200 40% 6%;
   --primary-muted: 189 42% 16%;
   --accent: 258 90% 66%;          /* #8B5CF6 — reserved brand accent */
@@ -77,7 +77,7 @@
   --text-body: 0.75rem;     /* 12px — default application text */
   --text-title: 0.875rem;   /* 14px — row and section titles */
   --text-heading: 1rem;     /* 16px — panel headings */
-  --font-mono: 'JetBrains Mono', 'Fira Code', monospace;
+  --font-mono: 'JetBrains Mono Variable', monospace;
   --audio-numerals: tabular-nums;
 
   /* ── Radius scale ───────────────────────────────────────────────── */

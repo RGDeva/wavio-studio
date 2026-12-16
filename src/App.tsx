@@ -1,11 +1,6 @@
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { isUiPreviewEnabled } from './dev/uiPreview/isPreviewEnabled';
-
-// Dev-only UI preview harness. In a production build `import.meta.env.DEV` is a
-// static false, so this ternary is `null` and the dynamic import lives in a dead
-// branch — Rollup omits the harness chunk from production entirely.
-const UiPreview = import.meta.env.DEV ? lazy(() => import('./dev/uiPreview/UiPreview')) : null;
 import { TitleBar } from './components/TitleBar';
 import { Dashboard } from './pages/Dashboard';
 import { LibraryPage } from './pages/LibraryPage';
@@ -21,13 +16,23 @@ import { CopilotPage } from './pages/CopilotPage';
 import { AbletonPage } from './pages/AbletonPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { api } from './lib/api';
+import { studioSection } from './lib/studioNavigation';
+import { cn } from './lib/utils';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { BounceConfirmModal } from './components/BounceConfirmModal';
 import RestoreWindow from './components/RestoreWindow';
 import type { Page, SyncProgress } from './types';
 
+const UiPreview = import.meta.env.DEV ? lazy(() => import('./dev/uiPreview/UiPreview')) : null;
+
 export default function App() {
-  const [page, setPage] = useState<Page>('dashboard');
+  const [page, setPage] = useState<Page>('library');
+  const section = studioSection(page);
+  const [openProjectId, setOpenProjectId] = useState<string | null>(null);
+  const [agentDraft, setAgentDraft] = useState<{ projectId: string; prompt: string } | null>(null);
+  const navigate = (destination: Page) => {
+    if (destination === 'dashboard') setOpenProjectId(null);
+    setPage(destination);
+  };
   // tri-state: null = loading, false = logged out, true = authed
   const [authed, setAuthed] = useState<boolean | null>(null);
   const [syncProgresses, setSyncProgresses] = useState<Record<string, SyncProgress>>({});
@@ -161,14 +166,30 @@ export default function App() {
         </div>
       )}
       <div className="flex flex-1 overflow-hidden">
-        <Sidebar currentPage={page} onNavigate={setPage} pendingAssociations={pendingAssociations} />
-        <main className="flex-1 overflow-hidden bg-surface relative">
-          <BounceConfirmModal />
+        <Sidebar currentPage={page} onNavigate={navigate} pendingAssociations={pendingAssociations} />
+        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-surface">
           {restoreToken && (
             <RestoreWindow token={restoreToken} onClose={() => setRestoreToken(null)} />
           )}
-          <div className={page === 'dashboard' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Dashboard error"><Dashboard syncProgresses={syncProgresses} visible={page === 'dashboard'} onNavigate={setPage} /></ErrorBoundary></div>
-          <div className={page === 'library' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Library error"><LibraryPage visible={page === 'library'} /></ErrorBoundary></div>
+          {section.pages.length > 1 && (
+            <nav aria-label={`${section.label} sections`} className="flex shrink-0 items-center gap-5 overflow-x-auto border-b border-border-subtle bg-surface px-5">
+              {section.pages.map(item => (
+                <button key={item.id} type="button" aria-current={page === item.id ? 'page' : undefined}
+                  onClick={() => navigate(item.id)}
+                  className={cn('h-10 shrink-0 border-b-2 px-0.5 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring',
+                    page === item.id ? 'border-primary text-fg' : 'border-transparent text-fg-tertiary hover:text-fg')}>
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+          )}
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+          <div className={page === 'dashboard' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Projects error"><Dashboard syncProgresses={syncProgresses} visible={page === 'dashboard'} onNavigate={setPage}
+            openProjectId={openProjectId} onProjectChange={setOpenProjectId} onAskAgent={(projectId, prompt) => {
+              setAgentDraft({ projectId, prompt });
+              setPage('copilot');
+            }} /></ErrorBoundary></div>
+          <div className={page === 'library' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Library error"><LibraryPage visible={page === 'library'} onNavigate={setPage} onOpenProject={projectId => { setOpenProjectId(projectId); setPage('dashboard'); }} /></ErrorBoundary></div>
           <div className={page === 'links' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Links error"><LinksPage visible={page === 'links'} /></ErrorBoundary></div>
           <div className={page === 'folders' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Folders error"><FoldersPage visible={page === 'folders'} /></ErrorBoundary></div>
           <div className={page === 'studio' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Studio Sync error"><StudioSyncPage syncProgresses={syncProgresses} visible={page === 'studio'} /></ErrorBoundary></div>
@@ -176,9 +197,10 @@ export default function App() {
           <div className={page === 'activity' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Activity error"><ActivityPage visible={page === 'activity'} /></ErrorBoundary></div>
           <div className={page === 'settings' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Settings error"><SettingsPage onLogout={() => setAuthed(false)} visible={page === 'settings'} /></ErrorBoundary></div>
           <div className={page === 'search' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Search error"><SearchPage visible={page === 'search'} /></ErrorBoundary></div>
-          <div className={page === 'copilot' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Copilot error"><CopilotPage visible={page === 'copilot'} /></ErrorBoundary></div>
+          <div className={page === 'copilot' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Agent error"><CopilotPage visible={page === 'copilot'} draft={agentDraft} /></ErrorBoundary></div>
           <div className={page === 'ableton' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="DAW Sync error"><AbletonPage visible={page === 'ableton'} /></ErrorBoundary></div>
           <div className={page === 'diagnostics' ? 'h-full' : 'hidden'}><ErrorBoundary fallbackLabel="Diagnostics error"><DiagnosticsPage visible={page === 'diagnostics'} /></ErrorBoundary></div>
+          </div>
         </main>
       </div>
     </div>

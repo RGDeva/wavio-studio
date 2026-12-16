@@ -21,7 +21,7 @@ const ROLE_COLORS: Record<string, string> = {
   bounce:  'text-info bg-info/15 border-info/30',
 };
 
-export function BounceConfirmModal() {
+export function BounceReview() {
   const [candidates, setCandidates] = useState<BounceCandidate[]>([]);
   const [resolving, setResolving] = useState<Record<string, boolean>>({});
 
@@ -52,14 +52,15 @@ export function BounceConfirmModal() {
   if (candidates.length === 0) return null;
 
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full">
+    <section aria-label="Detected exports" className="space-y-2">
+      <h2 className="text-sm font-semibold text-fg-secondary">Detected exports</h2>
       {candidates.map((c) => {
         const roleClass = ROLE_COLORS[c.role] ?? 'text-fg-tertiary bg-layer-2 border-hairline-strong';
         const busy = resolving[c.id];
         return (
           <div
             key={c.id}
-            className="bg-[#111] border border-[#2a2a2a] rounded-xl shadow-2xl overflow-hidden animate-in slide-in-from-bottom-2 fade-in"
+            className="overflow-hidden rounded-lg border border-border-subtle bg-layer-1"
           >
             <div className="flex items-start gap-3 p-4">
               <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0 mt-0.5">
@@ -87,7 +88,7 @@ export function BounceConfirmModal() {
               </button>
             </div>
 
-            <div className="border-t border-[#1a1a1a] grid grid-cols-3 divide-x divide-[#1a1a1a]">
+            <div className="grid grid-cols-3 divide-x divide-border-subtle border-t border-border-subtle">
               <button
                 onClick={() => resolve(c.id, 'confirmed')}
                 disabled={busy}
@@ -116,6 +117,6 @@ export function BounceConfirmModal() {
           </div>
         );
       })}
-    </div>
+    </section>
   );
 }

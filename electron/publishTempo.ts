@@ -7,27 +7,31 @@ function validTempo(value: number | null | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : null;
 }
 
-export async function resolvePublishTempo(
-  projectPath: string, daw: string | null, includedPaths: readonly string[], detectedBpm?: number | null,
-): Promise<number | null> {
+export async function readDawSessionMetadata(projectPath: string, daw: string | null) {
   try {
-    const adapter = getAdapterForProject(daw, projectPath);
     if (path.extname(projectPath).toLowerCase() === '.rpp') {
       const fd = await open(projectPath, 'r');
       try {
         const header = Buffer.alloc(64 * 1024);
         const { bytesRead } = await fd.read(header);
         const tempo = header.toString('utf8', 0, bytesRead).match(/^ {2}TEMPO[ \t]+(\d+(?:\.\d+)?)[ \t]+\d+[ \t]+\d+/m);
-        const bpm = validTempo(Number(tempo?.[1]));
-        if (bpm) return bpm;
+        return { bpm: validTempo(Number(tempo?.[1])), key: null };
       } finally {
         await fd.close();
       }
-    } else {
-      const bpm = validTempo((await adapter.extractMetadata(projectPath)).bpm);
-      if (bpm) return bpm;
     }
-  } catch { /* No readable native tempo. */ }
+    const { bpm, key } = await getAdapterForProject(daw, projectPath).extractMetadata(projectPath);
+    return { bpm: validTempo(bpm), key: key || null };
+  } catch {
+    return { bpm: null, key: null };
+  }
+}
+
+export async function resolvePublishTempo(
+  projectPath: string, daw: string | null, includedPaths: readonly string[], detectedBpm?: number | null,
+): Promise<number | null> {
+  const { bpm } = await readDawSessionMetadata(projectPath, daw);
+  if (bpm) return bpm;
 
   const midiTempos = new Set<number>();
   for (const file of includedPaths) {

@@ -136,7 +136,7 @@ export function authorizeAsset(
   if (!row) return { ok: false, status: 404, reason: 'unknown-asset' };
 
   // 3. Must belong to the requested project (blocks cross-project + stale association).
-  if (!row.project_id || row.project_id !== projectId) {
+  if ((row.project_id ?? 'standalone') !== projectId) {
     return { ok: false, status: 403, reason: 'cross-project' };
   }
 

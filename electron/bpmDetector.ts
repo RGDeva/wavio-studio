@@ -1,7 +1,7 @@
 /**
  * Lightweight BPM detector for WAV/AIFF files.
- * Reads raw PCM samples from the file header, downsamples to ~4kHz,
- * computes an onset envelope, then finds the dominant inter-onset interval
+ * Reads raw PCM samples and computes a short-window onset envelope,
+ * then finds the dominant inter-onset interval
  * via autocorrelation. Works without any native binaries.
  */
 import fs from 'fs';
@@ -129,45 +129,61 @@ function extractSamples(buf: Buffer, info: WavInfo, maxSamples = 44100 * 30): Fl
 
 // ─── BPM estimation ──────────────────────────────────────────────────────────
 
-const TARGET_RATE = 4000; // downsample to 4kHz for speed
-const WINDOW_MS = 10;     // onset envelope window
+const WINDOW_MS = 5;      // onset envelope window
+const MAX_REPORTED_BPM = 180;
+
+function hasComparableHalfBeat(env: number[], length: number, period: number, halfLag: number) {
+  const profile = new Array<number>(period).fill(0);
+  const completeLength = length - length % period;
+  for (let i = 0; i < completeLength; i++) profile[i % period] += env[i];
+  let peak = 0;
+  for (let phase = 1; phase < period; phase++) {
+    if (profile[phase] > profile[peak]) peak = phase;
+  }
+  const offbeat = (peak + halfLag) % period;
+  const offbeatStrength = Math.max(
+    profile[(offbeat + period - 1) % period],
+    profile[offbeat],
+    profile[(offbeat + 1) % period],
+  );
+  return offbeatStrength >= profile[peak] * 0.9;
+}
 
 function estimateBpm(samples: Float32Array, originalRate: number): number | null {
-  // 1. Downsample
-  const step = Math.max(1, Math.round(originalRate / TARGET_RATE));
-  const ds: number[] = [];
-  for (let i = 0; i < samples.length; i += step) {
-    ds.push(Math.abs(samples[i]));
-  }
-  const dsRate = originalRate / step;
-
-  // 2. Onset envelope: HWR of first-order difference
-  const winSize = Math.max(1, Math.round(dsRate * WINDOW_MS / 1000));
-  const env: number[] = new Array(ds.length).fill(0);
-  for (let i = 1; i < ds.length; i++) {
-    const diff = ds[i] - ds[i - 1];
-    env[i] = diff > 0 ? diff : 0;
+  // 1. Track increases in short-window RMS rather than individual waveform cycles.
+  const windowSize = Math.max(1, Math.round(originalRate * WINDOW_MS / 1000));
+  const envelopeRate = originalRate / windowSize;
+  const env: number[] = [];
+  let previous = 0;
+  for (let offset = 0; offset + windowSize <= samples.length; offset += windowSize) {
+    let energy = 0;
+    for (let i = offset; i < offset + windowSize; i++) energy += samples[i] * samples[i];
+    const rms = Math.sqrt(energy / windowSize);
+    env.push(Math.max(0, rms - previous));
+    previous = rms;
   }
 
-  // 3. Mean-normalize envelope
+  // 2. Mean-normalize envelope
   let mean = 0;
   for (const v of env) mean += v;
   mean /= env.length || 1;
   for (let i = 0; i < env.length; i++) env[i] -= mean;
 
-  // 4. Autocorrelation over BPM range 60–200
-  const minLag = Math.round(dsRate * 60 / 200); // 200 BPM
-  const maxLag = Math.round(dsRate * 60 / 60);  // 60 BPM
-  const useLen = Math.min(env.length, Math.round(dsRate * 15)); // use 15s max
+  // 3. Autocorrelation over BPM range 60–200
+  const minLag = Math.round(envelopeRate * 60 / 200); // 200 BPM
+  const maxLag = Math.round(envelopeRate * 60 / 60);  // 60 BPM
+  const useLen = Math.min(env.length, Math.round(envelopeRate * 15)); // use 15s max
 
   let bestLag = -1;
   let bestCorr = -Infinity;
+  const correlations: number[] = [];
 
   for (let lag = minLag; lag <= maxLag; lag++) {
     let corr = 0;
     for (let i = 0; i < useLen - lag; i++) {
       corr += env[i] * env[i + lag];
     }
+    correlations[lag] = corr;
     if (corr > bestCorr) {
       bestCorr = corr;
       bestLag = lag;
@@ -176,10 +192,31 @@ function estimateBpm(samples: Float32Array, originalRate: number): number | null
 
   if (bestLag < 1) return null;
 
-  const bpm = Math.round(dsRate * 60 / bestLag);
+  // Prefer the beat over every other beat when both have nearly equal support.
+  if (bestCorr > 0) {
+    const period = bestLag;
+    const halfLag = period / 2;
+    const minOctaveLag = Math.ceil(envelopeRate * 60 / MAX_REPORTED_BPM);
+    let threshold = bestCorr * 0.97;
+    for (let lag = Math.max(minOctaveLag, Math.floor(halfLag)); lag <= Math.ceil(halfLag); lag++) {
+      if (correlations[lag] >= threshold && hasComparableHalfBeat(env, useLen, period, lag)) {
+        bestLag = lag;
+        threshold = correlations[lag];
+      }
+    }
+  }
+
+  let offset = 0;
+  if (bestLag > minLag && bestLag < maxLag) {
+    const left = correlations[bestLag - 1];
+    const right = correlations[bestLag + 1];
+    const curvature = left - 2 * correlations[bestLag] + right;
+    if (curvature < 0) offset = Math.max(-0.5, Math.min(0.5, (left - right) / (2 * curvature)));
+  }
+  const bpm = Math.round(envelopeRate * 60 / (bestLag + offset));
   // Fold into 60–180 range
   let b = bpm;
-  while (b > 180) b = Math.round(b / 2);
+  while (b > MAX_REPORTED_BPM) b = Math.round(b / 2);
   while (b < 60) b = Math.round(b * 2);
   return b;
 }

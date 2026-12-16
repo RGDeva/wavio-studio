@@ -49,6 +49,7 @@ contextBridge.exposeInMainWorld('waviAPI', {
   projects: {
     getAll: () => ipcRenderer.invoke('projects:getAll'),
     getById: (id: string) => ipcRenderer.invoke('projects:getById', id),
+    getSessionMetadata: (id: string) => ipcRenderer.invoke('projects:getSessionMetadata', id),
     getAdoptionInfo: (id: string) => ipcRenderer.invoke('projects:getAdoptionInfo', id),
     getDemoStatus: (projectId: string) => ipcRenderer.invoke('projects:getDemoStatus', projectId),
   },

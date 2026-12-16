@@ -48,14 +48,26 @@ export type RoleSignal =
 
 // ── Role signal patterns ────────────────────────────────────────────────────
 
+const MASTER_TOKENS = 'master|mastered|mastering|mast';
+const BOUNCE_TOKENS = 'bounce|bounced';
+const MIX_TOKENS = String.raw`mix|mixed|mixdown|mix[_\-]?down`;
+const STEM_TOKENS = 'stem|stems';
+
+function tokenPattern(tokens: string): RegExp {
+  return new RegExp(`\\b(?:${tokens})\\b`, 'i');
+}
+
+const EXPLICIT_STEM = tokenPattern(STEM_TOKENS);
+const EXPLICIT_BOUNCE = tokenPattern(`${MASTER_TOKENS}|premaster|${BOUNCE_TOKENS}|${MIX_TOKENS}`);
+
 const ROLE_PATTERNS: Array<{ signal: RoleSignal; re: RegExp }> = [
-  { signal: 'master',      re: /\b(master|mastered|mastering|mast)\b/i },
-  { signal: 'bounce',      re: /\b(bounce|bounced|export|render|rendered)\b/i },
+  { signal: 'master',      re: tokenPattern(MASTER_TOKENS) },
+  { signal: 'bounce',      re: tokenPattern(`${BOUNCE_TOKENS}|export|render|rendered`) },
   { signal: 'lyrics',      re: /\b(lyric|lyrics|song[_\-]?words)\b/i },
-  { signal: 'mix',         re: /\b(mix|mixed|mixdown|mix[_\-]?down|rough[_\-]?mix|rough|wip|demo|revision|rev\d*)\b/i },
+  { signal: 'mix',         re: tokenPattern(String.raw`${MIX_TOKENS}|rough[_\-]?mix|rough|wip|demo|revision|rev\d*`) },
   { signal: 'reference',   re: /\b(ref(?!rain)|reference|references|inspo|inspiration|inspired|sample[_\-]?ref)\b/i },
   { signal: 'vocal_take',  re: /\b(vox|vocal|vocals|take(?:\s*\d+)?|comp|adlib|ad[_\-]?lib|harmony|harmonies|bgv|bg[_\-]?vox|acapella|acappella|a[_\-]?cap)\b/i },
-  { signal: 'stem',        re: /\b(stem|stems|kick|snare|hi[_\-]?hat|hihat|hi\s+hat|clap|cymbal|perc|percussion|bass|sub|808|lead|pad|synth|keys|piano|guitar|strings|brass|fx|drums?|drum[_\-]?bus|melody|melodies)\b/i },
+  { signal: 'stem',        re: tokenPattern(String.raw`${STEM_TOKENS}|kick|snare|hi[_\-]?hat|hihat|hi\s+hat|clap|cymbal|perc|percussion|bass|sub|808|lead|pad|synth|keys|piano|guitar|strings|brass|fx|drums?|drum[_\-]?bus|melody|melodies`) },
   { signal: 'midi',        re: /\b(midi|mid)\b/i },
   { signal: 'artwork',     re: /\b(cover|art|artwork|coverart|thumb|thumbnail|artwork|visual)\b/i },
   { signal: 'plugin_preset', re: /\b(preset|patch|bank|program|fxp|nki|nkm)\b/i },
@@ -91,6 +103,11 @@ function normalise(name: string): string {
     .replace(/[_\-]+/g, ' ')       // underscores/dashes → space
     .replace(/\s+/g, ' ')          // collapse whitespace
     .trim();
+}
+
+export function hasExplicitBounceName(name: string): boolean {
+  const normalized = normalise(name);
+  return !EXPLICIT_STEM.test(normalized) && EXPLICIT_BOUNCE.test(normalized);
 }
 
 // ── Artist/song hint heuristic ──────────────────────────────────────────────

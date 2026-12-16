@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import type { AssociationQueueItem } from '../types';
+import { BounceReview } from '../components/BounceReview';
 
 interface FileReviewPageProps {
   visible?: boolean;
@@ -259,7 +260,7 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
               File Review
             </h1>
             <p className="text-xs text-fg-quaternary mt-0.5">
-              Review suggested file groupings — nothing moves without your confirmation
+              Review detected exports and suggested file groupings.
             </p>
           </div>
           <button
@@ -270,6 +271,8 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
+
+        <BounceReview />
 
         {/* Toast */}
         {toast && (

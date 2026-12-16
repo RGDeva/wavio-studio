@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { FolderPlus, Trash2, FolderOpen, ExternalLink, Sparkles, Plus, RefreshCw, Clock, FileAudio, ChevronDown, ChevronRight, Ban, Loader2, X, AlertTriangle } from 'lucide-react';
-import { api, FolderClassification } from '../lib/api';
+import { api, FolderClassification, type WatchedFolder } from '../lib/api';
 import { interpretFolderAddResult, confirmationCopy, completeAmbiguousAdd } from '../lib/folderAddFlow';
 import { DawLogo } from '../components/DawLogo';
 
@@ -40,7 +40,7 @@ interface DiscoveryProgress {
 }
 
 export function FoldersPage({ visible }: { visible?: boolean }) {
-  const [folders, setFolders] = useState<string[]>([]);
+  const [folders, setFolders] = useState<WatchedFolder[]>([]);
   const [discovered, setDiscovered] = useState<string[]>([]);
   const [scanMeta, setScanMeta] = useState<Record<string, ScanMeta>>({});
   const [fileCounts, setFileCounts] = useState<Record<string, number>>({});
@@ -188,7 +188,7 @@ export function FoldersPage({ visible }: { visible?: boolean }) {
     });
   };
 
-  const unaddedDiscovered = discovered.filter(d => !folders.includes(d));
+  const unaddedDiscovered = discovered.filter(d => !folders.some(folder => folder.path === d));
   const progressLabel = (() => {
     if (!progress) return '';
     if (progress.phase === 'scanning') return `Scanning… ${(progress.scanned ?? 0).toLocaleString()} checked, ${progress.found ?? 0} found`;
@@ -345,7 +345,7 @@ export function FoldersPage({ visible }: { visible?: boolean }) {
           <>
             <p className="text-xs font-semibold text-fg-quaternary uppercase tracking-wider">Indexed</p>
             <div className="space-y-3">
-              {folders.map((folder) => {
+              {folders.map(({ path: folder, available }) => {
                 const daw = guessDaw(folder);
                 const meta = scanMeta[folder];
                 const count = fileCounts[folder] ?? 0;
@@ -363,6 +363,7 @@ export function FoldersPage({ visible }: { visible?: boolean }) {
                         </p>
                         <p className="text-meta text-fg-quaternary font-mono truncate">{folder}</p>
                         <div className="flex items-center gap-3 mt-1">
+                          {!available && <span className="text-meta text-warning">Unavailable</span>}
                           <span className="flex items-center gap-1 text-meta text-fg-quaternary">
                             <FileAudio className="w-3 h-3" />
                             {count.toLocaleString()} files
@@ -389,7 +390,7 @@ export function FoldersPage({ visible }: { visible?: boolean }) {
                         {/* Rescan */}
                         <button
                           onClick={() => handleRescan(folder)}
-                          disabled={!!rescanning}
+                          disabled={!available || !!rescanning}
                           title="Rescan this folder"
                           className="p-1.5 rounded-lg hover:bg-layer-2 text-fg-quaternary hover:text-fg-tertiary transition-colors disabled:opacity-30"
                         >
@@ -400,6 +401,7 @@ export function FoldersPage({ visible }: { visible?: boolean }) {
                         {/* Reveal */}
                         <button
                           onClick={() => api.shell.openPath(folder)}
+                          disabled={!available}
                           title="Open in Finder"
                           className="p-1.5 rounded-lg hover:bg-layer-2 text-fg-quaternary hover:text-fg-tertiary transition-colors"
                         >
