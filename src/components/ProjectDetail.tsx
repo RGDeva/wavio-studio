@@ -515,8 +515,8 @@ export function ProjectDetail({ project, onClose, onNavigate }: ProjectDetailPro
             </Button>
           </div>
           <details className="text-xs text-foreground/70">
-            <summary className="cursor-pointer">Project Link files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
-            <p className="my-2">Uncheck files to keep them out of the new Project Link. This does not change existing links.</p>
+            <summary className="cursor-pointer">Shared files{selectionReady ? ` · ${excludedFileIds.length} excluded` : ''}</summary>
+            <p className="my-2">Unchecked files stay out of new Project Links, published versions and contributions. Include at least one synced file. Existing links stay unchanged.</p>
             <div className="max-h-36 overflow-y-auto space-y-1">
               {files.filter(file => file.role !== 'project').map(file => (
                 <label key={file.id} className="flex gap-2 items-center" title={file.file_path}>
