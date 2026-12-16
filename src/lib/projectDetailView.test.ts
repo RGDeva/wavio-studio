@@ -149,6 +149,13 @@ describe('listComparisonBounces', () => {
 });
 
 describe('deriveRole', () => {
+  it.each(['Kick Stem Export Final.wav', 'Kick_Export_Final.wav'])('keeps %s under Stems despite a master classification', file_name => {
+    const stem = f({ file_name, file_path: `/p/Stems/${file_name}`, classifier_role: 'master' });
+    expect(groupFilesByRole([stem])).toEqual([{ role: 'stem', files: [stem] }]);
+    expect(listComparisonBounces('project', [stem], [])).toEqual([]);
+    expect(deriveRole({ ...stem, file_path: `/p/Exports/${file_name}` })).toBe('audio');
+  });
+
   it('groups the three Glass Harbor audio stems together without reclassifying the MIDI', () => {
     const lead = f({ file_name: '01 Lead.wav', file_path: '/p/Stems/01 Lead.wav', role: 'stem', classifier_role: 'stem' });
     const harmony = f({ file_name: '02 Harmony.wav', file_path: 'C:\\p\\Stems\\02 Harmony.wav', role: 'stem', classifier_role: 'vocal_take' });

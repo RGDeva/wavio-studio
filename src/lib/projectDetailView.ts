@@ -3,6 +3,8 @@
  * it is unit-testable under node vitest (no renderer test environment).
  */
 
+import { hasStemName } from '../../electron/projectAssociation/namingParser';
+
 export interface DetailFile {
   id: string;
   file_name: string;
@@ -65,8 +67,8 @@ export function deriveRole(file: DetailFile): string {
   if (file.local_status === 'missing') return 'missing';
   if (PROJECT_EXTS.includes(ext)) return 'project';
   const cr = file.classifier_role ?? file.role ?? 'misc';
-  if (AUDIO_EXTS.includes(ext) && isBounceRole(cr)) return 'audio';
-  if (cr === 'stem' || (AUDIO_EXTS.includes(ext) && /(?:^|[/\\])stems?[/\\]/i.test(file.file_path))) return 'stem';
+  const inStems = AUDIO_EXTS.includes(ext) && /(?:^|[/\\])stems?[/\\]/i.test(file.file_path);
+  if (cr === 'stem' || (inStems && (!isBounceRole(cr) || hasStemName(file.file_name)))) return 'stem';
   if (cr === 'sample') return 'sample';
   if (AUDIO_EXTS.includes(ext)) return 'audio';
   if (ext === '.mid' || ext === '.midi') return 'midi';
