@@ -145,3 +145,21 @@ it('reconnects after an offline restart without publishing the release draft', a
     agent.stop();
   }
 });
+
+it('cannot retry an older failed save after the newer receipt is pruned', async () => {
+  await save();
+  const older = latestCheckpoint(db, 'song')!;
+  updateSyncItem(older.id, {status:'failed'});
+  writeFileSync(source, 'second');
+  await save();
+  const newer = latestCheckpoint(db, 'song')!;
+  updateSyncItem(newer.id, {status:'completed'});
+  db.prepare('DELETE FROM sync_queue WHERE id=?').run(newer.id);
+  updateSyncItem(older.id, {status:'pending'});
+  const agent = new SyncAgent(db, () => {});
+  const request = vi.fn();
+  vi.stubGlobal('fetch', request);
+  await agent['processItem'](getPendingSyncItems()[0], new AbortController().signal);
+  expect(request).not.toHaveBeenCalled();
+  expect(getSyncQueue()).toMatchObject([{id:older.id, status:'cancelled'}]);
+});

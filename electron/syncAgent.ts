@@ -278,7 +278,11 @@ export class SyncAgent {
     try {
       // A manual retry of an older failed snapshot must not rewind the cloud parent.
       if (item.type === 'checkpoint' && this.db.prepare(
-        "SELECT 1 FROM sync_queue WHERE project_id=? AND type='checkpoint' AND status='completed' AND rowid > (SELECT rowid FROM sync_queue WHERE id=?)"
+        `SELECT 1 FROM private_checkpoints newer
+          LEFT JOIN sync_queue q ON q.id = newer.id
+          WHERE newer.project_id = ?
+            AND newer.rowid > (SELECT rowid FROM private_checkpoints WHERE id = ?)
+            AND (q.id IS NULL OR q.status IN ('completed','uploading'))`
       ).get(item.project_id, item.id)) {
         updateSyncItem(item.id, {status:'cancelled', completed_at:new Date().toISOString()});
         return;
