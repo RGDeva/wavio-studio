@@ -450,16 +450,22 @@ describe('responsive library discovery', () => {
     writeFileSync(file, wav);
     const metadata = createRequire(import.meta.url)(join(root, 'audioMetadata.js')) as typeof import('./audioMetadata');
     const order: string[] = [];
-    const first = metadata.analyzeImportedAudio(file).then(result => { order.push('active'); return result; });
-    const backlog = metadata.analyzeImportedAudio(join(root, 'missing.wav')).then(result => { order.push('bulk'); return result; });
+    const first = metadata.analyzeImportedAudio(file, 'first').then(result => { order.push('active'); return result; });
+    const missing = join(root, 'missing.wav');
+    const backlog = metadata.analyzeImportedAudio(missing, 'bulk').then(result => { order.push('bulk'); return result; });
     const exportAnalysis = metadata.readAudioMetadata(file).then(result => { order.push('export'); return result; });
-    const results = Promise.all([first, backlog, exportAnalysis]);
+    const upload = metadata.analyzeImportedAudio(file, 'upload');
+    expect(metadata.pendingImportedAudio(file, 'other-revision')).toBeUndefined();
+    expect(metadata.pendingImportedAudio(file, 'upload')).toBe(upload);
+    const uploadAnalysis = upload.then(result => { order.push('upload'); return result; });
+    const results = Promise.all([first, backlog, exportAnalysis, uploadAnalysis]);
     expect(await Promise.race([results, new Promise(resolve => setImmediate(() => resolve('IPC turn')))])).toBe('IPC turn');
     expect(await results).toEqual([
       { bpm: null, key_note: null, duration: 1 },
       { bpm: null, key_note: null, duration: null },
       { bpm: null, key_note: null, duration: 1 },
+      { bpm: null, key_note: null, duration: 1 },
     ]);
-    expect(order).toEqual(['active', 'export', 'bulk']);
+    expect(order).toEqual(['active', 'export', 'upload', 'bulk']);
   });
 });

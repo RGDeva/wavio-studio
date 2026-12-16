@@ -5,9 +5,12 @@ import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SyncAgent } from './syncAgent';
 import * as db from './db';
+import { pendingImportedAudio, readAudioMetadata } from './audioMetadata';
 
 vi.mock('./config', () => ({ API_BASE: 'https://api.test/api' }));
-vi.mock('./audioMetadata', () => ({
+vi.mock('./audioMetadata', async (importOriginal) => ({
+  ...await importOriginal<typeof import('./audioMetadata')>(),
+  pendingImportedAudio: vi.fn(),
   readAudioMetadata: vi.fn(async () => ({ bpm: 120, key_note: 'C', duration: 30 })),
 }));
 vi.mock('./db', () => ({
@@ -24,6 +27,41 @@ vi.mock('./watcher', () => ({
 }));
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it('waits for the matching import analysis before registering a standalone asset', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-sync-metadata-'));
+  const filePath = join(root, 'take.wav');
+  const contents = 'fresh import';
+  const checksum = createHash('sha256').update(contents).digest('hex');
+  let entered!: () => void;
+  let finish!: (metadata: Awaited<ReturnType<typeof readAudioMetadata>>) => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  const metadata = new Promise<Awaited<ReturnType<typeof readAudioMetadata>>>(resolve => { finish = resolve; });
+  const register = vi.fn();
+  const fetchStub = vi.fn(async (url: string, opts: RequestInit) => {
+    if (url.endsWith('/storage/presign')) return Response.json({ storageKey: 'owner/take', deduplicated: true });
+    register(JSON.parse(opts.body as string));
+    return Response.json({ assetId: 'asset' });
+  });
+  vi.stubGlobal('fetch', fetchStub);
+  vi.mocked(pendingImportedAudio).mockImplementationOnce(() => { entered(); return metadata; });
+  try {
+    writeFileSync(filePath, contents);
+    vi.mocked(db.getFileById).mockReturnValue({ id: 'take', file_path: filePath, file_name: 'take.wav', checksum });
+    const agent = new SyncAgent({} as never, () => {});
+    agent.setAuthToken('test-token');
+    const syncing = agent['syncFile']({ id: 'queue', file_id: 'take', project_id: '__standalone__' }, new AbortController().signal);
+    await waiting;
+    expect(pendingImportedAudio).toHaveBeenCalledWith(filePath, checksum);
+    expect(fetchStub).not.toHaveBeenCalled();
+    finish({ bpm: 123, key_note: 'A minor', duration: 28 });
+    await syncing;
+    expect(readAudioMetadata).not.toHaveBeenCalled();
+    expect(register).toHaveBeenCalledWith(expect.objectContaining({ bpm: 123, keyNote: 'A minor', duration: 28 }));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it('does not move the publish parent back when the older bounce registers last', async () => {
   const root = mkdtempSync(join(tmpdir(), 'wavi-bounce-order-'));

@@ -12,10 +12,11 @@ export function needsAudioMetadata(filePath: string, metadata: Partial<AudioMeta
 }
 let worker: Worker | undefined;
 let nextId = 0;
-type Job = { id: number; filePath: string; resolve: (metadata: AudioMetadata) => void };
+type Job = { id: number; filePath: string; result: Promise<AudioMetadata>; resolve: (metadata: AudioMetadata) => void };
 let activeJob: Job | undefined;
 const foreground = new Map<number, Job>();
 const background = new Map<number, Job>();
+const importedJobs = new Map<string, Job>();
 
 function dispatch() {
   if (activeJob) return;
@@ -61,19 +62,34 @@ function getWorker() {
   return started;
 }
 
-function queueAnalysis(filePath: string, queue: Map<number, Job>): Promise<AudioMetadata> {
-  return new Promise(resolve => {
-    const id = nextId++;
-    queue.set(id, { id, filePath, resolve });
-    dispatch();
-  });
+function queueAnalysis(filePath: string, queue: Map<number, Job>): Job {
+  let resolve!: Job['resolve'];
+  const result = new Promise<AudioMetadata>(done => { resolve = done; });
+  const id = nextId++;
+  const job = { id, filePath, result, resolve };
+  queue.set(id, job);
+  dispatch();
+  return job;
 }
 
-export function analyzeImportedAudio(filePath: string): Promise<AudioMetadata> {
-  return queueAnalysis(filePath, background);
+export function analyzeImportedAudio(filePath: string, checksum: string): Promise<AudioMetadata> {
+  const key = JSON.stringify([filePath, checksum]);
+  const job = importedJobs.get(key);
+  if (job) return job.result;
+  const queued = queueAnalysis(filePath, background);
+  importedJobs.set(key, queued);
+  void queued.result.then(() => importedJobs.delete(key));
+  return queued.result;
+}
+
+export function pendingImportedAudio(filePath: string, checksum: string): Promise<AudioMetadata> | undefined {
+  const job = importedJobs.get(JSON.stringify([filePath, checksum]));
+  if (!job) return undefined;
+  if (background.delete(job.id)) foreground.set(job.id, job);
+  return job.result;
 }
 
 export async function readAudioMetadata(filePath: string) {
   if (!BPM_EXTENSIONS.has(path.extname(filePath).toLowerCase())) return emptyMetadata;
-  return queueAnalysis(filePath, foreground);
+  return queueAnalysis(filePath, foreground).result;
 }
