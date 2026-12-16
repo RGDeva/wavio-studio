@@ -88,6 +88,14 @@ describe('latest author comment', () => {
     expect(await withoutExact.service.execute(typedCommentAction('Take me to Maya’s latest comment', projectId)))
       .toMatchObject({ status: 'opened_player', note: { commentId: 'newer' } });
   });
+
+  it('matches a multi-word display-name prefix at a word boundary', async () => {
+    const { service } = setup(async () => Response.json({ versions: [
+      { ...v1, notes: [{ ...older, author: 'Maya Anne Chen' }, { ...newer, author: 'Maya Annette Garcia' }] },
+    ] }));
+    expect(await service.execute(typedCommentAction('Take me to Maya Anne’s latest note', projectId)))
+      .toMatchObject({ status: 'opened_player', note: { commentId: 'older' } });
+  });
 });
 
 function setup(
