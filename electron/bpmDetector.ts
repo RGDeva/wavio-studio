@@ -129,7 +129,8 @@ function extractSamples(buf: Buffer, info: WavInfo, maxSamples = 44100 * 30): Fl
 
 // ─── BPM estimation ──────────────────────────────────────────────────────────
 
-const WINDOW_MS = 10;     // onset envelope window
+const WINDOW_MS = 5;      // onset envelope window
+const MAX_REPORTED_BPM = 180;
 
 function estimateBpm(samples: Float32Array, originalRate: number): number | null {
   // 1. Track increases in short-window RMS rather than individual waveform cycles.
@@ -158,12 +159,14 @@ function estimateBpm(samples: Float32Array, originalRate: number): number | null
 
   let bestLag = -1;
   let bestCorr = -Infinity;
+  const correlations: number[] = [];
 
   for (let lag = minLag; lag <= maxLag; lag++) {
     let corr = 0;
     for (let i = 0; i < useLen - lag; i++) {
       corr += env[i] * env[i + lag];
     }
+    correlations[lag] = corr;
     if (corr > bestCorr) {
       bestCorr = corr;
       bestLag = lag;
@@ -172,10 +175,30 @@ function estimateBpm(samples: Float32Array, originalRate: number): number | null
 
   if (bestLag < 1) return null;
 
-  const bpm = Math.round(envelopeRate * 60 / bestLag);
+  // Prefer the beat over every other beat when both have nearly equal support.
+  if (bestCorr > 0) {
+    const halfLag = bestLag / 2;
+    const minOctaveLag = Math.ceil(envelopeRate * 60 / MAX_REPORTED_BPM);
+    let threshold = bestCorr * 0.97;
+    for (let lag = Math.max(minOctaveLag, Math.floor(halfLag)); lag <= Math.ceil(halfLag); lag++) {
+      if (correlations[lag] >= threshold) {
+        bestLag = lag;
+        threshold = correlations[lag];
+      }
+    }
+  }
+
+  let offset = 0;
+  if (bestLag > minLag && bestLag < maxLag) {
+    const left = correlations[bestLag - 1];
+    const right = correlations[bestLag + 1];
+    const curvature = left - 2 * correlations[bestLag] + right;
+    if (curvature < 0) offset = Math.max(-0.5, Math.min(0.5, (left - right) / (2 * curvature)));
+  }
+  const bpm = Math.round(envelopeRate * 60 / (bestLag + offset));
   // Fold into 60–180 range
   let b = bpm;
-  while (b > 180) b = Math.round(b / 2);
+  while (b > MAX_REPORTED_BPM) b = Math.round(b / 2);
   while (b < 60) b = Math.round(b * 2);
   return b;
 }

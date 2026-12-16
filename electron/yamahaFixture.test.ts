@@ -1,11 +1,43 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { detectBpm } from './bpmDetector';
 import { scanAbletonFolder } from './adapters/ableton';
+
+it.each([80, 106, 120, 160])('detects a steady %i BPM kick at its played tempo', async bpm => {
+  const root = mkdtempSync(join(tmpdir(), 'wavi-kick-tempo-'));
+  try {
+    const rate = 48_000;
+    const frames = 12 * rate;
+    const beatFrames = rate * 60 / bpm;
+    const wav = Buffer.alloc(44 + frames * 2);
+    wav.write('RIFF', 0);
+    wav.writeUInt32LE(wav.length - 8, 4);
+    wav.write('WAVEfmt ', 8);
+    wav.writeUInt32LE(16, 16);
+    wav.writeUInt16LE(1, 20);
+    wav.writeUInt16LE(1, 22);
+    wav.writeUInt32LE(rate, 24);
+    wav.writeUInt32LE(rate * 2, 28);
+    wav.writeUInt16LE(2, 32);
+    wav.writeUInt16LE(16, 34);
+    wav.write('data', 36);
+    wav.writeUInt32LE(frames * 2, 40);
+    for (let frame = 0; frame < frames; frame++) {
+      const phase = (frame - Math.floor(frame / beatFrames) * beatFrames) / rate;
+      const kick = Math.exp(-60 * phase) * Math.sin(2 * Math.PI * 60 * phase);
+      wav.writeInt16LE(Math.round(kick * 32767), 44 + frame * 2);
+    }
+    const file = join(root, 'kick.wav');
+    writeFileSync(file, wav);
+    expect(await detectBpm(file)).toBe(bpm);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it('creates a watched-folder-ready original library with distinct builds and project references', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'wavi-studio-library-'));
@@ -32,6 +64,13 @@ it('creates a watched-folder-ready original library with distinct builds and pro
     expect(session).toEqual({ bpm: 120, key: null });
     expect(await detectBpm(join(glassHarbor, 'Exports', 'Mix.wav'))).toBe(session.bpm);
     expect(await detectBpm(join(glassHarbor, 'Exports', 'Mix v2.wav'))).toBe(session.bpm);
+    const blueMeridian = join(root, 'Blue Meridian');
+    for (const folder of ['Exports', 'Stems', 'Recordings']) {
+      for (const file of readdirSync(join(blueMeridian, folder))) {
+        expect(await detectBpm(join(blueMeridian, folder, file)), file).toBe(106);
+      }
+    }
+    expect(await detectBpm(join(root, 'References', 'Blue Meridian Reference.wav'))).toBe(106);
     const v1 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v1.wav');
     const v2 = read('Blue Meridian', 'Exports', 'Blue Meridian Mix v2.wav');
     expect(v1.toString('ascii', 0, 4)).toBe('RIFF');
