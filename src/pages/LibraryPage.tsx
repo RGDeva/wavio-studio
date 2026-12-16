@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Cloud, File as FileIcon, Folder, HardDrive, Music2, Pause, Play, Plus, RefreshCw, Search, Star, TriangleAlert } from 'lucide-react';
+import { AlertTriangle, AudioLines, Cloud, File as FileIcon, Folder, HardDrive, Music2, Pause, Play, Plus, RefreshCw, Search, Star } from 'lucide-react';
 import { api } from '../lib/api';
 import { cn, formatBytes, formatRelativeTime, truncatePath } from '../lib/utils';
 import { fileAvailability, isInWatchedFolder, LIBRARY_FILTERS, localAudioUrl, matchesLibraryFilter, type IndexedFile, type LibraryFilter } from '../lib/studioLibrary';
@@ -193,7 +193,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
                     <span className="block truncate text-sm font-medium text-fg">{project.project_name}</span>
                     <span className="block truncate text-meta text-fg-tertiary">{project.daw_type} · {formatRelativeTime(project.modified_at)}</span>
                   </span>
-                  {dependencyWarnings.has(project.id) && <TriangleAlert size={14} className="shrink-0 text-warning" aria-label="Missing dependencies" />}
+                  {dependencyWarnings.has(project.id) && <AlertTriangle size={14} className="shrink-0 text-warning" aria-label="Missing dependencies" />}
                 </button>
               ))}
             </div>

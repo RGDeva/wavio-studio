@@ -31,8 +31,8 @@ export function localAudioUrl(file: IndexedFile) {
 }
 
 export function isInWatchedFolder(filePath: string, root: string) {
-  const normalized = root.replaceAll('\\', '/').replace(/\/+$/, '');
-  return filePath.replaceAll('\\', '/').startsWith(`${normalized}/`);
+  const normalized = root.replace(/\\/g, '/').replace(/\/+$/, '');
+  return filePath.replace(/\\/g, '/').startsWith(`${normalized}/`);
 }
 
 export function matchesLibraryFilter(file: IndexedFile, filter: LibraryFilter, favorites: ReadonlySet<string>) {
