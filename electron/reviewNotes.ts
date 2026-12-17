@@ -175,6 +175,19 @@ export function createReviewNotesService(deps: {
   }
 
   return {
+    /**
+     * Published notes for a project, read-only. Player URLs stay inside this service;
+     * callers get authors, text, timestamps and version numbers only.
+     */
+    async publishedNotes(projectId: string): Promise<ReviewVersion[] | { status: 'denied' | 'unavailable' | 'not_found'; reason: string }> {
+      const { result, current } = await list(projectId);
+      if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+      if (result.status !== 'ok') {
+        return { status: result.status, reason: result.status === 'denied' ? 'Sign in to read published review notes.'
+          : result.status === 'not_found' ? 'This project has no published versions.' : 'Published review notes are unavailable right now.' };
+      }
+      return result.versions.map(({ versionId, versionNumber, notes }) => ({ versionId, versionNumber, notes }));
+    },
     async playSection(projectId: string, position: string, pinnedVersionId?: string): Promise<PlayLatestMixResult> {
       const timestamp = /^(\d{1,3}):([0-5]\d)$/.exec(position);
       if (!timestamp) return { status: 'denied', reason: 'Provide a timestamp in minutes:seconds.' };

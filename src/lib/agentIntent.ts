@@ -18,7 +18,7 @@ export type AgentIntent = {
   tool: string;
   project?: string;
   fields?: Record<string, string>;
-  context?: 'versionPair' | 'note';
+  context?: 'versionPair' | 'note' | 'collaborator';
   topic?: string;
 };
 
@@ -31,7 +31,7 @@ const reviewWords = new Set(['note', 'notes', 'comment', 'comments', 'feedback',
 // Mirrors WaviAgentCommand.swift: "Find the harmony Maya sent" can mean Maya's review note
 // Outside a bound Room, local stem files lack an authenticated sender.
 function senderPhraseChoice(command: string): MeaningChoice | null {
-  const m = /^(?:find|get|show(?: me)?) (?:the |that )?(\p{L}[\p{L}\p{N}-]*(?: \p{L}[\p{L}\p{N}-]*)??)(?: stems?| files?)? (?:that )?(\p{L}[\p{L}\p{M}.-]*) (?:sent|shared|uploaded)(?: (?:me|us))?$/iu.exec(command);
+  const m = /^(?:find|get|show(?: me)?) (?:the |that )?(\p{L}[\p{L}\p{N}-]*(?: \p{L}[\p{L}\p{N}-]*)??)(?: stems?| files?)? (?:that )?(\p{L}[\p{L}\p{M}.-]*) (?:sent|shared|uploaded|returned|sent back)(?: (?:me|us))?$/iu.exec(command);
   if (!m) return null;
   const role = m[1].toLowerCase();
   const sender = m[2];
@@ -63,7 +63,51 @@ export function resolveMeaningAnswer(raw: string, options: MeaningOption[]): Mea
   return options.find(option => option.aliases?.includes(answer)) ?? null;
 }
 
-export function matchAgentIntent(raw: string, pinnedRoom = false): AgentIntent | MeaningChoice | { clarify: string } | null {
+/** Project DAW names a producer says, mapped to Studio adapter ids. */
+const DAW_NAMES: Array<[RegExp, string]> = [
+  [/^ableton(?: live)?$/i, 'ableton'],
+  [/^(?:fl|fl studio|fruity ?loops)$/i, 'fl-studio'],
+  [/^reaper$/i, 'reaper'],
+  [/^logic(?: pro)?$/i, 'logic'],
+  [/^pro ?tools$/i, 'pro-tools'],
+];
+
+export function dawIdFromName(name: string): string | undefined {
+  return DAW_NAMES.find(([pattern]) => pattern.test(name.trim()))?.[1];
+}
+
+const PRONOUNS = /^(?:she|he|they|her|him|them)$/i;
+
+/**
+ * "What changed since yesterday?" needs a timestamp. Local calendar days, because that is
+ * what a producer means by yesterday. Returns null for a period Wavi doesn't interpret.
+ */
+export function sinceCutoff(period: string, now: Date): string | null {
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const normalized = period.toLowerCase();
+  if (normalized === 'today' || normalized === 'this morning') return start.toISOString();
+  if (normalized === 'yesterday') { start.setDate(start.getDate() - 1); return start.toISOString(); }
+  if (normalized === 'last week') { start.setDate(start.getDate() - 7); return start.toISOString(); }
+  return null;
+}
+
+/**
+ * Resolves "she", "her" or "they" to the collaborator the conversation last verified in the
+ * same project. Anything else asks: a guessed person would put words in someone's mouth.
+ */
+export function resolveCollaboratorReference(
+  lastCollaborator: { projectId: string; name: string } | null,
+  projectId: string,
+): { author: string } | { failure: string } {
+  if (!lastCollaborator) return { failure: 'Who do you mean? Name the collaborator, for example “What did Maya change?”.' };
+  if (lastCollaborator.projectId !== projectId) {
+    return { failure: `${lastCollaborator.name} was in a different project. Name the collaborator for this one.` };
+  }
+  return { author: lastCollaborator.name };
+}
+
+export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const text = raw.trim().replace(/\s+/g, ' ').replace(/^please /i, '');
   if (!text || text.length > 500) return null;
   const command = text.replace(/[.!?]+$/, '');
@@ -72,6 +116,46 @@ export function matchAgentIntent(raw: string, pinnedRoom = false): AgentIntent |
   let m: RegExpExecArray | null;
   if ((m = /^(?:find|show(?: me)?|what is) (?:the )?(?:latest|newest|most recent) (?:version|revision)(?: (?:of|for|in) (.+))?$/i.exec(command))) {
     return { tool: 'find_latest_version', project: project(m[1]) };
+  }
+  // ── Project intelligence (read-only) ──
+  if ((m = /^what(?:['’]s| has| have)? changed since (yesterday|today|this morning|last week)$/i.exec(command))) {
+    const since = sinceCutoff(m[1], now);
+    if (since) return { tool: 'diff_versions', fields: { since } };
+  }
+  if (/^compare (?:this|the current|the latest) version (?:with|to|against) the (?:previous|last|prior|older) (?:one|version)$/i.test(command)
+      || /^compare the (?:last|latest) two versions$/i.test(command)) {
+    return { tool: 'diff_versions' };
+  }
+  if (/^(?:which|what) plugins (?:am i|are we|is this project|is this session) missing$/i.test(command)
+      || /^(?:am i|are we) missing any (?:plugins|plug-ins|samples|files)$/i.test(command)
+      || /^what(?:['’]s| is) missing (?:in|from) (?:this|the|my) (?:project|session)$/i.test(command)
+      || /^(?:which|what) (?:files|samples|plugins|plug-ins|dependencies) are missing$/i.test(command)) {
+    return { tool: 'missing_dependencies' };
+  }
+  if ((m = /^what(?:['’]s| is) (?:preventing|stopping|keeping|blocking) (?:this|the|my) (?:project|session) from opening in (.+)$/i.exec(command))
+      || (m = /^can (?:i|we|someone) open (?:this|the|my) (?:project|session) in (.+)$/i.exec(command))
+      || (m = /^why can(?:['’]t|not) (.+?) open (?:this|the|my) (?:project|session)$/i.exec(command))) {
+    const target = m[1].replace(/^(?:an?|the) /i, '');
+    if (/^(?:another|a different|other) daw$/i.test(target)) return { tool: 'cross_daw_blockers' };
+    const targetDaw = dawIdFromName(target);
+    return targetDaw ? { tool: 'cross_daw_blockers', fields: { targetDaw } }
+      : { clarify: 'Which DAW? Wavi knows Ableton Live, FL Studio, REAPER, Logic Pro and Pro Tools.' };
+  }
+  if (/^(?:summari[sz]e|give me a summary of|catch me up on) (?:this|the|my) (?:session|project)$/i.test(command)
+      || /^what(?:['’]s| is) in this (?:project|session)$/i.test(command)
+      || /^(?:session|project) summary$/i.test(command)) {
+    return { tool: 'project_summary' };
+  }
+  if ((m = /^what (?:did|has) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?) (?:change|changed|do|done|say|said|note|noted|leave|left)(?: (?:on|in|to) (?:this|the) (?:project|version|mix|session))?$/iu.exec(command))
+      && !/^(?:you|i|we|it|this|that)$/i.test(m[1])) {
+    return PRONOUNS.test(m[1]) ? { tool: 'collaborator_activity', context: 'collaborator' }
+      : { tool: 'collaborator_activity', fields: { author: m[1] } };
+  }
+  // "Find the harmony she returned" only resolves inside a bound Room, where Studio can
+  // verify the sender. Elsewhere Wavi needs the name to offer the note-or-stem choice.
+  if ((m = /^(?:find|get|show(?: me)?) (?:the |that )?(\p{L}[\p{L}\p{N}-]*) (?:she|he|they) (?:sent|returned|sent back|shared|uploaded)$/iu.exec(command))) {
+    return pinnedRoom ? { tool: 'find_room_contribution', context: 'collaborator', fields: { track: m[1].toLowerCase() } }
+      : { clarify: `Whose ${m[1].toLowerCase()}? Say the collaborator’s name, or open the pinned Room so Studio can verify who sent it.` };
   }
   const contribution = pinnedRoom ? typedRoomContribution(command, null) : null;
   if (contribution) return { tool: contribution.tool, fields: {

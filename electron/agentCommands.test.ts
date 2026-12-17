@@ -1,7 +1,8 @@
 import { basename } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { createAgentCommandExecutor, type AgentCommand } from './agentCommands';
-import { studioCapabilities } from './studioActions';
+import { createStudioActionExecutor, studioCapabilities, typedStudioAction } from './studioActions';
+import { buildProjectManifest } from './projectManifest';
 
 const projectId = 'afterglow';
 const old = { id: 'old', label: 'Version 1', created_at: '2026-12-01', file_size: 10,
@@ -137,5 +138,103 @@ describe('Studio agent commands', () => {
     expect(create).toHaveBeenCalledWith(projectId, { allowDownload: true, expiresAt: '2030-01-01T00:00:00.000Z' }, 'mix+stems');
     expect(await execute('create_private_link', { approvalToken })).toMatchObject({ status: 'expired' });
     expect(await execute('link_listener_analytics')).toMatchObject({ status: 'verified', receipt: { summary: expect.stringContaining('identities unavailable') } });
+  });
+});
+
+describe('project intelligence commands', () => {
+  const manifest = buildProjectManifest({ dawId: 'fl-studio', projectName: 'Beat', inspection: null,
+    indexedFiles: [{ fileName: 'Vox.wav', role: 'stem', status: 'missing' }], installedPlugins: null, generatedAt: '2026-12-17T00:00:00Z' });
+  const reviewVersions = [{ versionId: 'v2', versionNumber: 2, notes: [
+    { commentId: 'c1', author: 'Maya Chen', text: 'Lift the harmony', timestampSeconds: 30, createdAt: '2026-12-16T10:00:00Z' },
+  ] }];
+  function intelligence(overrides: Partial<Parameters<typeof createAgentCommandExecutor>[0]> = {}) {
+    const session = vi.fn(() => 'session' as string | null);
+    const execute = createAgentCommandExecutor({ session, now: () => Date.parse('2026-12-17T12:00:00Z'),
+      versions: () => [latest, old], files: () => [indexedFile('bass', '/P/Stems/Bass.wav')], package: async () => null,
+      project: id => id === projectId ? { name: 'Beat', source: 'Beat.flp' } : null,
+      manifest: async () => manifest, reviewVersions: async () => reviewVersions, ...overrides });
+    return { session, execute: (tool: AgentCommand, args = {}) => execute(tool, { projectId, ...args }) };
+  }
+
+  it('reports collaborator activity with the verified author for follow-up pronouns', async () => {
+    const { execute } = intelligence();
+    expect(await execute('collaborator_activity', { author: 'maya' })).toMatchObject({ status: 'verified',
+      receipt: { tool: 'collaborator_activity', collaborator: 'Maya Chen', evidence: ['c1'] } });
+    expect(await execute('collaborator_activity', { author: 'Priya' })).toMatchObject({ status: 'not_found' });
+  });
+
+  it('passes inspection failures through instead of inventing state', async () => {
+    const { execute } = intelligence({ manifest: async () => ({ status: 'unavailable', reason: 'Project file not found' }) });
+    expect(await execute('missing_dependencies')).toEqual({ status: 'unavailable', reason: 'Project file not found' });
+    const without = intelligence({ manifest: undefined, reviewVersions: undefined });
+    expect(await without.execute('project_summary')).toMatchObject({ status: 'unavailable' });
+    expect(await without.execute('collaborator_activity', { author: 'Maya' })).toMatchObject({ status: 'unavailable' });
+  });
+
+  it('reports a missing indexed file as observed and plugin state as unread for FL Studio', async () => {
+    const { execute } = intelligence();
+    const result = await execute('missing_dependencies');
+    expect(result).toMatchObject({ status: 'verified', receipt: { summary: expect.stringContaining('Missing files: Vox.wav.') } });
+    expect(result.status === 'verified' && result.receipt.summary).toContain('Plugins weren’t read');
+  });
+
+  it('explains why another DAW cannot open the project', async () => {
+    const { execute } = intelligence();
+    expect(await execute('cross_daw_blockers', { targetDaw: 'reaper' })).toMatchObject({ status: 'verified',
+      receipt: { summary: expect.stringContaining('Another DAW can’t open the FL Studio file'), evidence: expect.arrayContaining(['reaper:none']) } });
+    // The only indexed stem is missing on disk, so there is nothing to hand off yet.
+    expect(await execute('cross_daw_blockers', { targetDaw: 'reaper' })).toMatchObject({ receipt: { summary: expect.stringContaining('REAPER: nothing usable') } });
+  });
+
+  it('denies a result when the Studio session changes during inspection', async () => {
+    let release = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const { execute, session } = intelligence({ manifest: async () => { await gate; return manifest; } });
+    const pending = execute('missing_dependencies');
+    session.mockReturnValue('other-session');
+    release();
+    expect(await pending).toMatchObject({ status: 'denied' });
+  });
+
+  it('summarizes the project with the last verified action this Studio session produced', async () => {
+    const { execute } = intelligence();
+    await execute('find_stem', { role: 'bass' });
+    const summary = await execute('project_summary');
+    expect(summary).toMatchObject({ status: 'verified', receipt: { summary: expect.stringContaining('Last verified action: Found Bass.wav') } });
+    expect(summary.status === 'verified' && summary.receipt.summary).toContain('Review notes from Maya Chen (1).');
+    // A summary is not itself an action worth reporting as "last".
+    const again = await execute('project_summary');
+    expect(again.status === 'verified' && again.receipt.summary).toContain('Last verified action: Found Bass.wav');
+  });
+
+  it('compares the newest version with the newest one before a cutoff', async () => {
+    const day = (id: string, created_at: string) => ({ ...latest, id, label: id, created_at, checksum: id });
+    const history = vi.fn(() => [day('v3', '2026-12-17T09:00:00Z'), day('v2', '2026-12-15T09:00:00Z'), day('v1', '2026-12-01T09:00:00Z')]);
+    const { execute } = intelligence({ versionHistory: history });
+    expect(await execute('diff_versions', { since: '2026-12-16T00:00:00Z' })).toMatchObject({ status: 'verified', receipt: { evidence: ['v2', 'v3'] } });
+    expect(await execute('diff_versions', { since: '2026-12-17T10:00:00Z' })).toMatchObject({ status: 'not_found', reason: expect.stringContaining('No new confirmed version') });
+    expect(await execute('diff_versions', { since: '2026-11-01T00:00:00Z' })).toMatchObject({ status: 'not_found', reason: expect.stringContaining('from before') });
+    expect(await execute('diff_versions', { since: '2027-01-01T00:00:00Z' })).toMatchObject({ status: 'denied' });
+    expect(await intelligence().execute('diff_versions', { since: '2026-12-16T00:00:00Z' })).toMatchObject({ status: 'unavailable' });
+  });
+
+  it('validates the new tool arguments at the action boundary', async () => {
+    const agentCommand = vi.fn(async () => ({ status: 'verified' as const, receipt: { tool: 'project_summary' as const, projectId, summary: '', evidence: [] } }));
+    const execute = createStudioActionExecutor({ navigateToComment: vi.fn(), playLatestMix: vi.fn(), runSavedSkill: vi.fn(), agentCommand });
+    const action = (tool: string, args: Record<string, unknown>) => execute({ version: 1, tool, arguments: { projectId, ...args } });
+    await expect(action('cross_daw_blockers', { targetDaw: 'reaper' })).resolves.toMatchObject({ status: 'verified' });
+    await expect(action('diff_versions', { since: '2026-12-16T00:00:00Z' })).resolves.toMatchObject({ status: 'verified' });
+    await expect(action('collaborator_activity', {})).resolves.toMatchObject({ status: 'denied' });
+    await expect(action('missing_dependencies', { path: '/etc/passwd' })).resolves.toMatchObject({ status: 'denied' });
+    expect(agentCommand).toHaveBeenCalledTimes(2);
+    for (const tool of ['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']) {
+      const entry = studioCapabilities([]).tools.find(candidate => candidate.tool === tool);
+      expect(entry?.permissions.length, tool).toBeGreaterThan(0);
+    }
+  });
+
+  it('routes “Find the harmony Maya returned” in a pinned Room like “sent”', () => {
+    expect(typedStudioAction('Find the harmony Maya returned', 'local')).toMatchObject({ tool: 'find_room_contribution',
+      arguments: { projectId: 'local', author: 'Maya', track: 'harmony' } });
   });
 });

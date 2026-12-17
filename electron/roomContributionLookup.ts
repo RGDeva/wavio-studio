@@ -76,7 +76,7 @@ export async function findRoomContribution(
       const filePath = await save((safeName || 'Contribution') + '.wav', bytes);
       if (!current()) return denied;
       return { summary: `Found ${event.fileName || event.track} from ${event.author} in pinned mix v${room.versionNumber}. WAV checksum verified.`,
-        evidence: [binding.versionId, event.id, event.sha256], filePath };
+        evidence: [binding.versionId, event.id, event.sha256], filePath, collaborator: event.author };
     }
     return current() ? unavailable : denied;
   } catch {

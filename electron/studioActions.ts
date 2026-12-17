@@ -83,6 +83,10 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   find_latest_version: object({ projectId }),
   find_stem: object({ projectId, role: text(128) }),
   find_room_contribution: object({ projectId, author: text(128), track: text(120) }),
+  project_summary: object({ projectId }),
+  missing_dependencies: object({ projectId }),
+  cross_daw_blockers: object({ projectId, targetDaw: text(32) }, ['projectId']),
+  collaborator_activity: object({ projectId, author: text(128) }),
   create_private_link: { oneOf: [
     object({ projectId, allowDownload: text(5), allowStream: text(5), allowComment: text(5), expiresAt: text(40) }, ['projectId']),
     object({ projectId, approvalToken: text(128) }),
@@ -92,7 +96,8 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
     object({ projectId, author: text(128), commentId: text(128) }, ['projectId', 'author']),
     object({ projectId, position: text(32), versionId: text(128) }, ['projectId', 'position']),
   ] },
-  diff_versions: { oneOf: [object({ projectId }), object({ projectId, firstVersionId: text(128), secondVersionId: text(128) })] },
+  diff_versions: { oneOf: [object({ projectId }), object({ projectId, firstVersionId: text(128), secondVersionId: text(128) }),
+    object({ projectId, since: text(40) })] },
   prepare_fl_studio_package: object({ projectId, approvalToken: text(128) }, ['projectId']),
   link_listener_analytics: object({ projectId, linkId: text(128) }, ['projectId']),
   list_stems: object({ projectId, role: text(128) }),
@@ -115,6 +120,10 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
           : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
           : tool === 'link_listener_analytics' || tool === 'download_activity' ? ['read_link_analytics']
           : tool === 'find_room_contribution' ? ['read_room_contribution', 'cache_verified_audio']
+          : tool === 'missing_dependencies' ? ['read_project_file', 'read_installed_plugin_names']
+          : tool === 'project_summary' ? ['read_project_file', 'read_installed_plugin_names', 'read_review_notes']
+          : tool === 'cross_daw_blockers' ? ['read_project_file']
+          : tool === 'collaborator_activity' ? ['read_review_notes']
           : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
         return { tool, argumentSchema, available: true,
           permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
@@ -139,7 +148,7 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
 }
 
 export function typedRoomContribution(text: string, projectId: string | null): ActionProposalV1 | null {
-  const match = /^(?:please\s+)?find (?:the )?(harmony) (.+?) sent[.!?]*$/iu.exec(text.trim());
+  const match = /^(?:please\s+)?find (?:the )?(harmony) (.+?) (?:sent|returned|sent back)[.!?]*$/iu.exec(text.trim());
   return match ? { version: 1, tool: 'find_room_contribution', arguments: { projectId, track: match[1], author: match[2] } } : null;
 }
 

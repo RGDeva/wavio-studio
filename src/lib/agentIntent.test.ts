@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchAgentIntent, resolveMeaningAnswer, playerHandoffReceipt, resolveAgentProject, resolveAgentProjectId } from './agentIntent';
+import { dawIdFromName, matchAgentIntent, resolveCollaboratorReference, resolveMeaningAnswer, playerHandoffReceipt, resolveAgentProject, resolveAgentProjectId, sinceCutoff } from './agentIntent';
 
 describe('browser handoff receipt', () => {
   it('reports the pinned note without claiming verified playback when Live quits', () => {
@@ -128,5 +128,54 @@ describe('version-scoped requests', () => {
     expect(resolveMeaningAnswer('C', options)).toBe(options[2]);
     expect(resolveMeaningAnswer('the third one', options)).toBe(options[2]);
     expect(resolveMeaningAnswer('the stems', options)).toBeNull();
+  });
+});
+
+describe('project intelligence follow-ups', () => {
+  const now = new Date(2026, 11, 17, 15, 30);
+  it.each([
+    ['Which plugins am I missing?', { tool: 'missing_dependencies' }],
+    ['am I missing any samples', { tool: 'missing_dependencies' }],
+    ['What is preventing this project from opening in another DAW?', { tool: 'cross_daw_blockers' }],
+    ['What’s stopping this project from opening in FL Studio?', { tool: 'cross_daw_blockers', fields: { targetDaw: 'fl-studio' } }],
+    ['Can I open this project in Logic?', { tool: 'cross_daw_blockers', fields: { targetDaw: 'logic' } }],
+    ['Why can’t Pro Tools open this session?', { tool: 'cross_daw_blockers', fields: { targetDaw: 'pro-tools' } }],
+    ['Summarize this session.', { tool: 'project_summary' }],
+    ['catch me up on this project', { tool: 'project_summary' }],
+    ['Compare this version with the previous one.', { tool: 'diff_versions' }],
+    ['What did Maya change?', { tool: 'collaborator_activity', fields: { author: 'Maya' } }],
+    ['what did Maya Chen say on this version', { tool: 'collaborator_activity', fields: { author: 'Maya Chen' } }],
+    ['What did she change?', { tool: 'collaborator_activity', context: 'collaborator' }],
+  ])('routes %s', (utterance, expected) => {
+    expect(matchAgentIntent(utterance, false, now)).toEqual(expected);
+  });
+
+  it('turns “since yesterday” into the start of the previous local day', () => {
+    const intent = matchAgentIntent('What changed since yesterday?', false, now);
+    expect(intent).toEqual({ tool: 'diff_versions', fields: { since: new Date(2026, 11, 16).toISOString() } });
+    expect(sinceCutoff('today', now)).toBe(new Date(2026, 11, 17).toISOString());
+    expect(sinceCutoff('last month', now)).toBeNull();
+    // Named versions keep the existing route.
+    expect(matchAgentIntent('What changed since V1?', false, now)).toEqual({ tool: 'diff_versions' });
+  });
+
+  it('asks which DAW instead of guessing an unknown one, and does not treat “you” as a collaborator', () => {
+    expect(matchAgentIntent('Can I open this project in GarageBand?')).toHaveProperty('clarify');
+    expect(matchAgentIntent('What did you change?')).not.toMatchObject({ tool: 'collaborator_activity' });
+    expect(dawIdFromName('Ableton Live')).toBe('ableton');
+    expect(dawIdFromName('Cubase')).toBeUndefined();
+  });
+
+  it('resolves “the harmony she returned” only inside a pinned Room', () => {
+    expect(matchAgentIntent('Find the harmony she returned', true)).toEqual({ tool: 'find_room_contribution', context: 'collaborator', fields: { track: 'harmony' } });
+    expect(matchAgentIntent('Find the harmony she returned', false)).toHaveProperty('clarify');
+    expect(matchAgentIntent('Find the harmony Maya returned', true)).toMatchObject({ tool: 'find_room_contribution', fields: { author: 'Maya', track: 'harmony' } });
+    expect(matchAgentIntent('Find the harmony Maya returned', false)).toHaveProperty('chooseMeaning');
+  });
+
+  it('binds a pronoun only to a verified collaborator in the same project', () => {
+    expect(resolveCollaboratorReference(null, 'p')).toHaveProperty('failure', expect.stringContaining('Who do you mean?'));
+    expect(resolveCollaboratorReference({ projectId: 'other', name: 'Maya Chen' }, 'p')).toHaveProperty('failure');
+    expect(resolveCollaboratorReference({ projectId: 'p', name: 'Maya Chen' }, 'p')).toEqual({ author: 'Maya Chen' });
   });
 });

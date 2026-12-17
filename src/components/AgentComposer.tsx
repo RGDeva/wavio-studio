@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Mic, Square } from 'lucide-react';
 import { api } from '../lib/api';
-import { matchAgentIntent, playerHandoffReceipt, resolveAgentProjectId, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
+import { matchAgentIntent, playerHandoffReceipt, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
@@ -36,6 +36,8 @@ export function AgentComposer() {
   const sequence = useRef(0);
   const running = useRef(false);
   const lastNote = useRef<{ projectId: string; commentId: string; text: string; author: string } | null>(null);
+  // Only names Studio verified (a note author or a Room sender) ever become the referent of “she” or “they”.
+  const lastCollaborator = useRef<{ projectId: string; name: string } | null>(null);
   const recentProject = useRef('');
   const answeredChoices = useRef(new Set<number>());
   const target = project || active;
@@ -62,6 +64,7 @@ export function AgentComposer() {
       recorder.current = null;
       running.current = false;
       lastNote.current = null;
+      lastCollaborator.current = null;
       recentProject.current = '';
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
@@ -124,6 +127,10 @@ export function AgentComposer() {
       }
       if ('note' in result && result.note && (result.status === 'opened_player' || result.status === 'seek_verified')) {
         lastNote.current = result.note;
+        if (typeof projectId === 'string') lastCollaborator.current = { projectId, name: result.note.author.trim() };
+      }
+      if (result.status === 'verified' && 'receipt' in result && result.receipt.collaborator && typeof projectId === 'string') {
+        lastCollaborator.current = { projectId, name: result.receipt.collaborator };
       }
       const handoff = playerHandoffReceipt(result, action.arguments.position);
       if (result.status === 'verified' && 'receipt' in result) {
@@ -209,6 +216,14 @@ export function AgentComposer() {
         return;
       }
       fields.commentId = note.commentId;
+    }
+    if (intent.context === 'collaborator' && projectId) {
+      const reference = resolveCollaboratorReference(lastCollaborator.current, projectId);
+      if ('failure' in reference) {
+        update(id, 'Failed', reference.failure);
+        return;
+      }
+      fields.author = reference.author;
     }
     if (intent.context === 'versionPair') {
       if (projectId !== target || !pair[0] || !pair[1] || pair[0] === pair[1]) {

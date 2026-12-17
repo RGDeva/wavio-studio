@@ -332,9 +332,13 @@ describe('GET /v1/capabilities', () => {
       find_latest_version: [{ projectId }],
       find_stem: [{ projectId, role: 'bass' }],
       find_room_contribution: [{ projectId, author: 'Maya', track: 'harmony' }],
+      project_summary: [{ projectId }],
+      missing_dependencies: [{ projectId }],
+      cross_daw_blockers: [{ projectId }, { projectId, targetDaw: 'reaper' }],
+      collaborator_activity: [{ projectId, author: 'Maya' }],
       create_private_link: [{ projectId }, { projectId, allowDownload: 'true', allowStream: 'true', allowComment: 'true', expiresAt: '2030-01-01T00:00:00Z' }, { projectId, approvalToken: 'approval-1' }],
       play_section: [{ projectId }, { projectId, commentId: 'note-1' }, { projectId, author: 'Maya' }, { projectId, author: 'Maya', commentId: 'note-1' }, { projectId, position: '1:02' }, { projectId, position: '1:02', versionId: 'v1' }],
-      diff_versions: [{ projectId }, { projectId, firstVersionId: 'v1', secondVersionId: 'v2' }],
+      diff_versions: [{ projectId }, { projectId, firstVersionId: 'v1', secondVersionId: 'v2' }, { projectId, since: '2026-12-16T00:00:00Z' }],
       prepare_fl_studio_package: [{ projectId }, { projectId, approvalToken: 'approval-1' }],
       link_listener_analytics: [{ projectId }, { projectId, linkId: 'example' }],
       list_stems: [{ projectId, role: 'vocal' }],
@@ -362,7 +366,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
-    expect(handlers.agentCommand).toHaveBeenCalledTimes(18);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(24);
   });
 });
 
