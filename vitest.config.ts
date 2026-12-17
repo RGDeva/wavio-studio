@@ -18,6 +18,7 @@ export default defineConfig({
       'electron/agentCommands.test.ts',
       'src/lib/agentIntent.test.ts',
       'electron/reviewNotes.test.ts',
+      'electron/remoteReceiver.test.ts',
       'electron/abletonNoteSeek.test.ts',
       'electron/savedSkills.test.ts',
       'src/components/PublishedReviewNotes.test.tsx',

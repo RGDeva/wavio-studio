@@ -66,6 +66,25 @@ export function RemotePage() {
     loadAll();
   }, [loadAll]);
 
+  const [checking, setChecking] = useState(false);
+  const checkCommands = async () => {
+    setChecking(true);
+    setBusy(true);
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      const { processed } = await api.remote.pollNow();
+      setStatusMsg(processed
+        ? `Checked ${processed} pending command${processed === 1 ? '' : 's'}. See the paired device for outcomes.`
+        : 'No pending commands.');
+    } catch {
+      setErrorMsg('Could not confirm command results. Check the paired device.');
+    } finally {
+      setChecking(false);
+      setBusy(false);
+    }
+  };
+
   const handleGenerateCode = async () => {
     setBusy(true);
     setErrorMsg(null);
@@ -133,6 +152,14 @@ export function RemotePage() {
           <RefreshCw className="w-3.5 h-3.5" />
           Refresh
         </button>
+      </div>
+
+      <div className="flex items-center gap-3">
+        <button onClick={checkCommands} disabled={busy} aria-busy={checking}
+          className="shrink-0 rounded-lg bg-layer-2 px-3 py-1.5 text-xs text-fg hover:bg-layer-3 disabled:opacity-50">
+          {checking ? 'Checking commands…' : 'Check pending commands'}
+        </button>
+        <p className="text-xs text-fg-tertiary">Runs queued commands from paired devices and may start playback.</p>
       </div>
 
       {statusMsg && (
