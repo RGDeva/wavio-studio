@@ -113,3 +113,20 @@ describe('sender phrase meaning choice', () => {
     expect(resolveMeaningAnswer('play the latest mix', intent.chooseMeaning.options)).toBeNull();
   });
 });
+
+describe('version-scoped requests', () => {
+  it('finds a stem on the current version and diffs since a named version', () => {
+    expect(matchAgentIntent('Find the harmony on this version.')).toEqual({ tool: 'find_stem', fields: { role: 'harmony' } });
+    expect(matchAgentIntent('find the lead vocal stem in the current version')).toEqual({ tool: 'find_stem', fields: { role: 'lead vocal' } });
+    expect(matchAgentIntent('Find the note on this version')).not.toHaveProperty('tool', 'find_stem');
+    expect(matchAgentIntent('What changed since V1?')).toEqual({ tool: 'diff_versions' });
+    expect(matchAgentIntent("what's changed since version 2")).toEqual({ tool: 'diff_versions' });
+  });
+
+  it('resolves letters beyond B for longer stem lists', () => {
+    const options = ['a', 'b', 'c'].map(name => ({ label: `${name}.wav`, detail: 'Indexed stem', command: `Find the ${name} stem` }));
+    expect(resolveMeaningAnswer('C', options)).toBe(options[2]);
+    expect(resolveMeaningAnswer('the third one', options)).toBe(options[2]);
+    expect(resolveMeaningAnswer('the stems', options)).toBeNull();
+  });
+});
