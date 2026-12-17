@@ -21,7 +21,44 @@ export type AgentIntent = {
   topic?: string;
 };
 
-export function matchAgentIntent(raw: string): AgentIntent | { clarify: string } | null {
+export type MeaningOption = { label: string; detail: string; command: string; receiptCaveat?: string };
+export type MeaningChoice = { chooseMeaning: { question: string; options: [MeaningOption, MeaningOption] } };
+
+const reviewWords = new Set(['note', 'notes', 'comment', 'comments', 'feedback', 'message', 'messages', 'version', 'link']);
+
+// Mirrors WaviAgentCommand.swift: "Find the harmony Maya sent" can mean Maya's review note
+// about the harmony or a harmony stem file. Studio records note authors but not who sent a
+// file, so ask which one and never attribute the file to that person.
+function senderPhraseChoice(command: string): MeaningChoice | null {
+  const m = /^(?:find|get|show(?: me)?) (?:the |that )?(\p{L}[\p{L}\p{N}-]*(?: \p{L}[\p{L}\p{N}-]*)??)(?: stems?| files?)? (?:that )?(\p{L}[\p{L}\p{M}.-]*) (?:sent|shared|uploaded)(?: (?:me|us))?$/iu.exec(command);
+  if (!m) return null;
+  const role = m[1].toLowerCase();
+  const sender = m[2];
+  if (role.split(' ').some(word => reviewWords.has(word))) return null;
+  return { chooseMeaning: {
+    question: `Did you mean ${sender}’s note about the ${role}, or ${role} stem files?`,
+    options: [
+      { label: `${sender}’s note about the ${role}`, detail: 'Author is verified', command: `Take me to ${sender}’s note about the ${role}` },
+      { label: `${role.charAt(0).toUpperCase()}${role.slice(1)} stem files`, detail: 'Wavi doesn’t track who sent a file',
+        command: `Find the ${role} stem`, receiptCaveat: `Wavi doesn’t record who sent a file, so this isn’t confirmed as ${sender}’s.` },
+    ],
+  } };
+}
+
+// Resolves a typed or spoken answer to a pending sender-phrase choice. Mirrors
+// WaviAgentCommand.resolveMeaningAnswer in Swift so "B", "the stems" and a click pick the same option.
+export function resolveMeaningAnswer(raw: string, options: MeaningOption[]): MeaningOption | null {
+  const answer = raw.trim().toLowerCase().replace(/’/g, "'").replace(/[.!?]+$/, '').replace(/\s+/g, ' ')
+    .replace(/^(?:option|choice|choose|pick) /, '').replace(/^the /, '').replace(/ one$/, '');
+  const normalized = (value: string) => value.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ');
+  const exact = options.find(option => normalized(option.command) === answer || normalized(option.label) === answer);
+  if (exact) return exact;
+  if (/^(?:a|first|1|note|comment|review note)$/.test(answer)) return options[0] ?? null;
+  if (/^(?:b|second|2|stems?|stem files?|files?)$/.test(answer)) return options[1] ?? null;
+  return null;
+}
+
+export function matchAgentIntent(raw: string): AgentIntent | MeaningChoice | { clarify: string } | null {
   const text = raw.trim().replace(/\s+/g, ' ').replace(/^please /i, '');
   if (!text || text.length > 500) return null;
   const command = text.replace(/[.!?]+$/, '');
@@ -31,6 +68,8 @@ export function matchAgentIntent(raw: string): AgentIntent | { clarify: string }
   if ((m = /^(?:find|show(?: me)?|what is) (?:the )?(?:latest|newest|most recent) (?:version|revision)(?: (?:of|for|in) (.+))?$/i.exec(command))) {
     return { tool: 'find_latest_version', project: project(m[1]) };
   }
+  const choice = senderPhraseChoice(command);
+  if (choice) return choice;
   if (/^(?:find|show(?: me)?|locate|list) (?:(?:all(?: the)?|the|an?) )?stems?(?: (?:from|in|for) .+)?$/i.test(command)) return { clarify: 'Which stem role? Try “Show me all the vocal stems.”' };
   if ((m = /^(?:find|show(?: me)?|locate|list) (?:(?:all(?: the)?|the|an?) )?(.+?) (stems?)(?: (?:from|in|for) (.+))?$/i.exec(command))) {
     return { tool: m[2].toLowerCase() === 'stems' ? 'list_stems' : 'find_stem', project: project(m[3]), fields: { role: m[1] } };
@@ -46,6 +85,12 @@ export function matchAgentIntent(raw: string): AgentIntent | { clarify: string }
   }
   if ((m = /^(?:take me to|go to|jump to|open|show(?: me)?) (.+?)(?:['’]s|s) (?:(?:latest|newest|most recent) )?(?:comment|note)$/i.exec(command))) {
     return { tool: 'navigate_to_comment', fields: { author: m[1] } };
+  }
+  // The note option of the sender-phrase choice. Like the Swift typed route, send the whole
+  // request as a note query so Studio matches the author and topic together.
+  // "Maya's note about the bass" keeps the author pattern above from reading "Maya's bas" + "s note".
+  if (/^(?:take me to|go to|jump to) \p{L}[\p{L}\p{M}.-]*['’]s note about (?:the )?\p{L}[\p{L}\p{N} -]*$/iu.test(command)) {
+    return { tool: 'navigate_to_comment', fields: { query: command } };
   }
   if ((m = /^where did ([\p{L}]+) want (?:the )?(.+?) (louder|quieter|softer)$/iu.exec(command))) {
     return { tool: 'navigate_to_comment', fields: { query: `Jump to ${m[1]}'s note about ${m[2]} ${m[3]}` } };
