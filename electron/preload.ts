@@ -21,6 +21,12 @@ const ALLOWED_CHANNELS = new Set(['watcher:event', 'sync:progress', 'auth:token-
 const ALLOWED_SETTINGS_KEYS = new Set(['theme', 'autoSync', 'syncInterval', 'serverUrl', 'autoStart', 'syncOnSave', 'chunkSizeMB', 'maxConcurrent', 'dawPaths', 'folderScanMeta']);
 
 contextBridge.exposeInMainWorld('waviAPI', {
+  room: {
+    size: (mode: string) => ipcRenderer.invoke('room:size', mode),
+    request: (body: unknown) => ipcRenderer.invoke('room:request', body),
+    seek: (projectId: string, versionId: string, commentId: string, confirmed?: number) =>
+      ipcRenderer.invoke('room:seek', projectId, versionId, commentId, confirmed),
+  },
   readMediaBuffer: (mediaUrl: string) => ipcRenderer.invoke('media:readBuffer', mediaUrl),
   // Auth
   auth: {

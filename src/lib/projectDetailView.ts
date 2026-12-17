@@ -5,6 +5,11 @@
 
 import { hasExplicitBounceName } from '../../electron/projectAssociation/namingParser';
 
+export function rosterProjectId(project: Pick<import('../types').Project, 'cloud_id'>) {
+  const id = project.cloud_id;
+  return id && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id) ? id : null;
+}
+
 export interface DetailFile {
   id: string;
   file_name: string;
