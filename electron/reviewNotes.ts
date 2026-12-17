@@ -228,7 +228,7 @@ export function createReviewNotesService(deps: {
       if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
         return { status: 'denied', reason: 'Unsupported action.' };
       }
-      const { projectId, query, commentId, author, ...extra } = proposal.value.arguments;
+      const { projectId, versionId, query, commentId, author, ...extra } = proposal.value.arguments;
       if (!isText(projectId) || projectId.length > 128) {
         return { status: 'denied', reason: 'Select the Studio project first.' };
       }
@@ -237,14 +237,16 @@ export function createReviewNotesService(deps: {
       const byAuthor = query === undefined && (commentId === undefined || preferred !== undefined) && isText(author) && author.length <= 128;
       const selector = author === undefined && commentId === undefined && isText(query) && query.length <= 500
         ? parseNoteSelector(query) : null;
-      if (Object.keys(extra).length || (!byId && !byAuthor && !selector)) {
+      if (Object.keys(extra).length || (versionId !== undefined && (!isText(versionId) || versionId.length > 128)) ||
+          (!byId && !byAuthor && !selector)) {
         return { status: 'denied', reason: 'Provide one note command, comment ID, or author.' };
       }
       const { result, current: accountCurrent } = await list(projectId);
       const current = () => accountCurrent() && authorized();
       if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
       if (result.status !== 'ok') return { status: result.status };
-      const candidates = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
+      const candidates = result.versions.filter(version => versionId === undefined || version.versionId === versionId)
+        .flatMap(version => version.notes.map(note => ({ note, version })));
       const name = byAuthor ? normalizedName(author) : selector?.author ?? '';
       let matches = byId ? candidates.filter(({ note }) => note.commentId === commentId) : candidates;
       if (name) {
