@@ -66,7 +66,7 @@ interface ReceiverOptions {
   getToken: () => string | null;
   getServerUrl: () => string;
   generation: () => number;
-  navigate: (input: unknown) => Promise<NavigateToCommentResult>;
+  navigate: (input: unknown, requireUniqueAuthor: boolean, authorized: () => boolean) => Promise<NavigateToCommentResult>;
 }
 
 export class StudioRemoteReceiver {
@@ -185,9 +185,10 @@ export class StudioRemoteReceiver {
     const matches = (getProjects() as { id: string; cloud_id?: string }[])
       .filter(project => project.cloud_id === projectId);
     if (matches.length !== 1) throw new Error('No unique local project for this comment.');
+    const expiresAt = Date.parse(session.expires_at);
     const result = await this.opts.navigate({
       version: 1, tool: 'navigate_to_comment', arguments: { projectId: matches[0].id, commentId },
-    });
+    }, false, () => current() && Date.now() < expiresAt);
     if (result.status !== 'seek_verified' && result.status !== 'opened_player') {
       throw new Error('Comment navigation was not confirmed.');
     }

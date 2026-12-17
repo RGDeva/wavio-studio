@@ -223,7 +223,7 @@ export function createReviewNotesService(deps: {
         return current() ? { status: 'unavailable', reason: 'Could not open the version player.' } : { status: 'denied' };
       }
     },
-    async execute(input: unknown, requireUniqueAuthor = false): Promise<NavigateToCommentResult> {
+    async execute(input: unknown, requireUniqueAuthor = false, authorized = () => true): Promise<NavigateToCommentResult> {
       const proposal = parseActionProposal(input);
       if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
         return { status: 'denied', reason: 'Unsupported action.' };
@@ -240,7 +240,8 @@ export function createReviewNotesService(deps: {
       if (Object.keys(extra).length || (!byId && !byAuthor && !selector)) {
         return { status: 'denied', reason: 'Provide one note command, comment ID, or author.' };
       }
-      const { result, current } = await list(projectId);
+      const { result, current: accountCurrent } = await list(projectId);
+      const current = () => accountCurrent() && authorized();
       if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
       if (result.status !== 'ok') return { status: result.status };
       const candidates = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
