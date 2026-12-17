@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchAgentIntent, playerHandoffReceipt, resolveAgentProject, resolveAgentProjectId } from './agentIntent';
+import { matchAgentIntent, resolveMeaningAnswer, playerHandoffReceipt, resolveAgentProject, resolveAgentProjectId } from './agentIntent';
 
 describe('browser handoff receipt', () => {
   it('reports the pinned note without claiming verified playback when Live quits', () => {
@@ -63,10 +63,53 @@ describe('Studio agent intent', () => {
   });
   it.each(['Go to that feedback.', 'Play this section.'])('revalidates the note project for %s', utterance => {
     const intent = matchAgentIntent(utterance);
-    if (!intent || 'clarify' in intent) throw new Error('Expected a note reference');
+    if (!intent || !('tool' in intent)) throw new Error('Expected a note reference');
     const selected = { id: 'selected', project_name: 'Selected project' };
     const note = { id: 'note', project_name: 'Note project' };
     expect(resolveAgentProjectId(intent, [selected, note], selected.id, note.id, note.id)).toBe(note.id);
     expect(resolveAgentProjectId(intent, [selected], selected.id, note.id, note.id)).toBeUndefined();
+  });
+});
+
+describe('sender phrase meaning choice', () => {
+  it('asks whether a sender phrase means a review note or stem files', () => {
+    const intent = matchAgentIntent('Find the harmony Maya sent.');
+    if (!intent || !('chooseMeaning' in intent)) throw new Error('Expected a meaning choice');
+    expect(intent.chooseMeaning.question).toBe('Did you mean Maya’s note about the harmony, or harmony stem files?');
+    expect(intent.chooseMeaning.options.map(option => option.command)).toEqual([
+      'Take me to Maya’s note about the harmony', 'Find the harmony stem',
+    ]);
+    expect(intent.chooseMeaning.options[0].receiptCaveat).toBeUndefined();
+    expect(intent.chooseMeaning.options[1].receiptCaveat).toBe('Wavi doesn’t record who sent a file, so this isn’t confirmed as Maya’s.');
+    expect(matchAgentIntent('find the lead vocal that Maya shared')).toHaveProperty('chooseMeaning');
+    expect(matchAgentIntent('Find the bass stems Maya uploaded')).toHaveProperty('chooseMeaning');
+  });
+
+  it('leaves note, version and link wording to the existing patterns', () => {
+    expect(matchAgentIntent('Find the note Maya sent.')).toHaveProperty('clarify');
+    expect(matchAgentIntent('Find the latest version Maya sent')).not.toHaveProperty('chooseMeaning');
+    expect(matchAgentIntent('Find the harmony stem')).toMatchObject({ tool: 'find_stem', fields: { role: 'harmony' } });
+  });
+
+  it('routes each option command to a typed Studio action', () => {
+    expect(matchAgentIntent('Take me to Maya’s note about the harmony')).toEqual({
+      tool: 'navigate_to_comment', fields: { query: 'Take me to Maya’s note about the harmony' },
+    });
+    // "bass note" must not be read as author "Maya's bas" by the possessive pattern.
+    expect(matchAgentIntent("Take me to Maya's note about the bass")).toMatchObject({ fields: { query: "Take me to Maya's note about the bass" } });
+    expect(matchAgentIntent("Take me to Maya's latest comment")).toEqual({ tool: 'navigate_to_comment', fields: { author: 'Maya' } });
+  });
+
+  it('resolves a typed or spoken answer to the same option as a click', () => {
+    const intent = matchAgentIntent('Find the harmony Maya sent');
+    if (!intent || !('chooseMeaning' in intent)) throw new Error('Expected a meaning choice');
+    const [note, stems] = intent.chooseMeaning.options;
+    for (const answer of ['A', 'a.', 'option A', 'the first one', 'the note', "Take me to Maya's note about the harmony"]) {
+      expect(resolveMeaningAnswer(answer, intent.chooseMeaning.options)).toBe(note);
+    }
+    for (const answer of ['B', 'second', 'the stems', 'stem files', 'Find the harmony stem.', 'Harmony stem files']) {
+      expect(resolveMeaningAnswer(answer, intent.chooseMeaning.options)).toBe(stems);
+    }
+    expect(resolveMeaningAnswer('play the latest mix', intent.chooseMeaning.options)).toBeNull();
   });
 });
