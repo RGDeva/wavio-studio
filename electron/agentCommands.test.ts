@@ -181,7 +181,7 @@ describe('project intelligence commands', () => {
   it('explains why another DAW cannot open the project', async () => {
     const { execute } = intelligence();
     expect(await execute('cross_daw_blockers', { targetDaw: 'reaper' })).toMatchObject({ status: 'verified',
-      receipt: { summary: expect.stringContaining('Another DAW can’t open the FL Studio file'), evidence: expect.arrayContaining(['reaper:none']) } });
+      receipt: { summary: expect.stringContaining('Beat is an FL Studio project. Another DAW can’t open the FL Studio file'), evidence: expect.arrayContaining(['reaper:none']) } });
     // The only indexed stem is missing on disk, so there is nothing to hand off yet.
     expect(await execute('cross_daw_blockers', { targetDaw: 'reaper' })).toMatchObject({ receipt: { summary: expect.stringContaining('REAPER: nothing usable') } });
   });

@@ -320,6 +320,7 @@ describe('GET /v1/capabilities', () => {
       playLatestMix: vi.fn(async () => ({ status: 'not_found' as const })),
       runSavedSkill: vi.fn(() => ({ status: 'not_found' as const, reason: 'Not found' })),
       agentCommand: vi.fn(async () => ({ status: 'not_found' as const, reason: 'Not found' })),
+      runWorkflow: vi.fn(async () => ({ status: 'not_found' as const, reason: 'Not found' })),
     };
     const execute = createStudioActionExecutor(handlers);
     const projectId = project.id;
@@ -346,6 +347,8 @@ describe('GET /v1/capabilities', () => {
       list_unresolved_comments: [{ projectId }],
       list_recent_projects: [{}],
       download_activity: [{ projectId }, { projectId, linkId: 'example' }],
+      run_workflow: [{ projectId, workflow: 'session_preparation' }, { projectId, workflow: 'collaborator_handoff', targetDaw: 'fl-studio', author: 'Maya' },
+        { projectId, runId: 'run-1', decision: 'start' }, { projectId, runId: 'run-1', decision: 'approve', approvalToken: 'approval-1' }],
     };
     const { tools } = studioCapabilities([project]);
     expect(tools.map(tool => tool.tool)).toEqual(Object.keys(cases));
@@ -367,6 +370,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
     expect(handlers.agentCommand).toHaveBeenCalledTimes(24);
+    expect(handlers.runWorkflow).toHaveBeenCalledTimes(4);
   });
 });
 

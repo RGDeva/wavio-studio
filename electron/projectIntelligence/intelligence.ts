@@ -83,13 +83,13 @@ export function crossDawBlockers(manifest: ProjectManifest, targetDawId?: string
   const targets = manifest.compatibility.filter((entry) =>
     targetDawId ? entry.targetDawId === targetDawId : entry.targetDawId !== daw.value.id);
   if (targetDawId === daw.value.id) {
-    return { status: 'verified', summary: `${manifest.projectName} is a ${sourceName} project, so it opens natively there.`, evidence: [`daw:${targetDawId}`] };
+    return { status: 'verified', summary: `${manifest.projectName} is ${/^(?:[aeiou]|FL\b)/i.test(sourceName) ? 'an' : 'a'} ${sourceName} project, so it opens natively there.`, evidence: [`daw:${targetDawId}`] };
   }
   const lines = targets.map((entry) => `${entry.targetDisplayName}: ${entry.tier === 'stems' ? 'stems, MIDI and tempo only' : entry.tier === 'render' ? 'a single mixdown only' : entry.tier === 'none' ? 'nothing usable' : entry.tier}`);
   const missing = manifest.missingResources.map((resource) => resource.name);
   const losses = targets[0]?.losses ?? [];
   const summary = [
-    `${manifest.projectName} is a ${sourceName} project. Another DAW can’t open the ${sourceName} file; Wavi hands off stems instead of converting it.`,
+    `${manifest.projectName} is ${/^(?:[aeiou]|FL\b)/i.test(sourceName) ? 'an' : 'a'} ${sourceName} project. Another DAW can’t open the ${sourceName} file; Wavi hands off stems instead of converting it.`,
     lines.length ? `${lines.join('. ')}.` : '',
     losses.length ? `Lost in a handoff: ${list(losses.map((loss) => loss.replace(/\.$/, '').toLowerCase()))}.` : '',
     missing.length ? `Fix first: ${list(missing)} ${missing.length === 1 ? 'is' : 'are'} missing.` : '',

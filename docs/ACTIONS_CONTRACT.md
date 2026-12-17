@@ -176,6 +176,13 @@ requested project is open. With Live disconnected, the response is:
       "available": true,
       "permissions": ["read_project","read_link_analytics"],
       "resultStatuses": ["denied","not_found","unavailable","ambiguous","unsupported"]
+    },
+    {
+      "tool": "run_workflow",
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"workflow":{"type":"string","maxLength":40,"pattern":"\\S"},"targetDaw":{"type":"string","maxLength":32,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","workflow"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"runId":{"type":"string","maxLength":64,"pattern":"\\S"},"decision":{"type":"string","maxLength":10,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","runId","decision"],"additionalProperties":false}]},
+      "available": true,
+      "permissions": ["read_project","read_project_file","read_installed_plugin_names","read_review_notes","open_player","write_package","publish_scoped_version","create_project_link"],
+      "resultStatuses": ["workflow","denied","not_found","expired","unavailable"]
     }
   ],
   "host": {
@@ -271,6 +278,24 @@ from the observed state. An error or preview is not a receipt.
 | `collaborator_activity` | `author` | Lists that author's published review notes, newest first. Exact or first-name match; more than one matching author returns `ambiguous`. Studio cannot see edits made inside the DAW session and says so. The receipt carries `collaborator` (the verified author) so a client can resolve a follow-up “she” or “they”. |
 
 A `find_room_contribution` or `collaborator_activity` receipt may include `collaborator`, the author Studio verified (a published note author or a checksum-verified Room sender). Clients must only bind pronouns to this value, never to a name parsed from a file or track.
+
+### Workflows (`run_workflow`)
+
+A workflow is a fixed list of the typed commands above. It accepts no free-text commands and never approves anything itself.
+
+| Workflow | Steps (effect) | Needs |
+| --- | --- | --- |
+| `session_preparation` | latest version (required), project summary, missing dependencies, a collaborator's notes when `author` is given. All read-only. | — |
+| `review_note_resolution` | `collaborator_activity` (required), open that author's note in the player, "mark resolved" (reported `unavailable`: no resolution field). All read-only. | `author` |
+| `collaborator_handoff` | missing dependencies (required), cross-DAW blockers, FL Studio package (local mutation, only for `targetDaw: "fl-studio"`), private review link (externally visible). | optional `targetDaw` |
+| `release_preparation` | latest version (required), diff, missing dependencies, summary. Read-only; publishes nothing. Release composition is separate. | — |
+| `missing_dependency_inspection` | missing dependencies (required), cross-DAW blockers. Read-only. | optional `targetDaw` |
+
+Start: `{projectId, workflow, targetDaw?, author?}`. A workflow with only read-only steps runs at once; any other is returned as `proposed` and runs only after `{projectId, runId, decision: "start"}`.
+
+Response `{"status":"workflow","run":{runId, workflow, title, projectId, status, note?, steps[], recovery[]}}`. Run `status` is `proposed`, `running`, `awaiting_approval`, `failed`, `completed` or `cancelled`. Each step has `id`, `title`, `tool`, `effect` (`read_only`, `local_mutation`, `externally_visible`), `approval` (`none`/`required`), `required`, `status` (`pending`, `running`, `verified`, `awaiting_approval`, `failed`, `unavailable`, `skipped`, `cancelled`), and the step's own `summary` and `evidence` (its receipt) or `reason`. `retryable: false` marks an `unsupported` answer.
+
+`recovery` lists the only decisions accepted next: `start`, `approve`, `skip`, `retry`, `cancel`. A step needing approval carries the executor's own `approvalSummary` and `approvalToken`; `approve` must echo that token, which keeps the two-minute, single-use, session-bound rules of a single command. `skip` applies to the awaiting step. A failed required step stops the run (`retry`, `cancel`); a failed optional step is recorded and the run continues. A second decision while a step runs is `denied`. Runs are bound to the session and project, expire after 15 idle minutes, and are dropped on a session change.
 
 ### Studio Agent composer
 

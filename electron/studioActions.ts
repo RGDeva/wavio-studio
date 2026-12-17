@@ -2,8 +2,9 @@ import { parseActionProposal, type ActionProposalV1 } from './brain/actionSchema
 import { typedCommentAction, type NavigateToCommentResult, type PlayLatestMixResult } from './reviewNotes';
 import { typedSavedSkillAction, type SavedSkillResult } from './savedSkills';
 import type { AgentCommand, AgentCommandResult } from './agentCommands';
+import { WORKFLOW_TOOLS, type WorkflowResult } from './workflows/workflows';
 
-export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult | AgentCommandResult;
+export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult | AgentCommandResult | WorkflowResult;
 export type ExecuteStudioAction = (input: unknown) => Promise<StudioActionResult>;
 
 type ArgumentSchema =
@@ -34,10 +35,11 @@ interface ActionHandlers {
   runSavedSkill: (input: unknown) => SavedSkillResult;
   agentCommand?: (tool: AgentCommand, args: Record<string, unknown>) => Promise<AgentCommandResult>;
   pinnedReviewVersion?: (projectId: string) => string | undefined;
+  runWorkflow?: (args: Record<string, unknown>) => Promise<WorkflowResult>;
 }
 
 type ActionDefinition = {
-  handler: Exclude<keyof ActionHandlers, 'agentCommand' | 'playSection' | 'pinnedReviewVersion'>;
+  handler: Exclude<keyof ActionHandlers, 'agentCommand' | 'playSection' | 'pinnedReviewVersion' | 'runWorkflow'>;
   argumentSchema: ArgumentSchema;
   permissions: string[];
   resultStatuses: Array<StudioActionResult['status']>;
@@ -107,6 +109,33 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   download_activity: object({ projectId, linkId: text(128) }, ['projectId']),
 };
 
+function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
+  const permissions = tool === 'prepare_fl_studio_package' ? ['write_package']
+    : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
+    : tool === 'link_listener_analytics' || tool === 'download_activity' ? ['read_link_analytics']
+    : tool === 'find_room_contribution' ? ['read_room_contribution', 'cache_verified_audio']
+    : tool === 'missing_dependencies' ? ['read_project_file', 'read_installed_plugin_names']
+    : tool === 'project_summary' ? ['read_project_file', 'read_installed_plugin_names', 'read_review_notes']
+    : tool === 'cross_daw_blockers' ? ['read_project_file']
+    : tool === 'collaborator_activity' ? ['read_review_notes']
+    : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
+  return { tool, argumentSchema, available: true,
+    permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
+      ...(tool === 'play_section' && abletonConnected ? ['seek_daw'] : [])],
+    resultStatuses: ['denied', 'not_found', 'unavailable', 'ambiguous',
+      ...(tool === 'play_section' ? ['opened_player']
+        : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
+      ...(tool === 'open_in_ableton' ? ['failed', 'unsupported'] : []),
+      ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
+      ...(['prepare_fl_studio_package', 'create_private_link'].includes(tool) ? ['preview', 'expired'] : [])] };
+}
+
+/** Start a workflow, or answer the decision its last state offered (start, approve with the step's token, skip, retry, cancel). */
+const workflowSchema: ArgumentSchema = { oneOf: [
+  object({ projectId, workflow: text(40), targetDaw: text(32), author: text(128) }, ['projectId', 'workflow']),
+  object({ projectId, runId: text(64), decision: text(10), approvalToken: text(128) }, ['projectId', 'runId', 'decision']),
+] };
+
 export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false, selectedProjectId: string | null = null) {
   return {
     version: 1,
@@ -115,26 +144,13 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
         abletonConnected && tool === 'navigate_to_comment'
           ? { tool, argumentSchema, permissions: [...permissions, 'seek_daw'], resultStatuses: [...resultStatuses, 'seek_verified'] }
           : { tool, argumentSchema, permissions, resultStatuses }),
-      ...Object.entries(agentCommandSchemas).map(([tool, argumentSchema]) => {
-        const permissions = tool === 'prepare_fl_studio_package' ? ['write_package']
-          : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
-          : tool === 'link_listener_analytics' || tool === 'download_activity' ? ['read_link_analytics']
-          : tool === 'find_room_contribution' ? ['read_room_contribution', 'cache_verified_audio']
-          : tool === 'missing_dependencies' ? ['read_project_file', 'read_installed_plugin_names']
-          : tool === 'project_summary' ? ['read_project_file', 'read_installed_plugin_names', 'read_review_notes']
-          : tool === 'cross_daw_blockers' ? ['read_project_file']
-          : tool === 'collaborator_activity' ? ['read_review_notes']
-          : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
-        return { tool, argumentSchema, available: true,
-          permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
-            ...(tool === 'play_section' && abletonConnected ? ['seek_daw'] : [])],
-          resultStatuses: ['denied', 'not_found', 'unavailable', 'ambiguous',
-            ...(tool === 'play_section' ? ['opened_player']
-              : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
-            ...(tool === 'open_in_ableton' ? ['failed', 'unsupported'] : []),
-            ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
-            ...(['prepare_fl_studio_package', 'create_private_link'].includes(tool) ? ['preview', 'expired'] : [])] };
-      }),
+      ...Object.entries(agentCommandSchemas).map(([tool, argumentSchema]) => agentToolEntry(tool, argumentSchema, abletonConnected)),
+      {
+        tool: 'run_workflow', argumentSchema: workflowSchema, available: true,
+        // A workflow can do no more than its steps: the union of their permissions. Approval-bound steps still preview first.
+        permissions: [...new Set([...WORKFLOW_TOOLS].flatMap(tool => agentToolEntry(tool, agentCommandSchemas[tool], false).permissions))],
+        resultStatuses: ['workflow', 'denied', 'not_found', 'expired', 'unavailable'],
+      },
     ],
     host: {
       dawSeek: abletonConnected
@@ -206,6 +222,10 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
         return { status: 'unavailable', reason: 'No section context. Open a review note first or specify a timestamp.' };
       }
       return deps.agentCommand ? deps.agentCommand(command, args) : { status: 'unavailable', reason: 'Studio command engine is unavailable.' };
+    }
+    if (tool === 'run_workflow') {
+      if (!matchesArguments(workflowSchema, args)) return { status: 'denied', reason: 'Invalid action arguments.' };
+      return deps.runWorkflow ? deps.runWorkflow(args) : { status: 'unavailable', reason: 'Studio workflows are unavailable.' };
     }
     if (!hasOwn(studioActions, tool)) return { status: 'denied', reason: 'Unsupported action.' };
     const definition = studioActions[tool];

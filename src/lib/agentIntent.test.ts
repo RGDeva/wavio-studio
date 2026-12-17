@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dawIdFromName, matchAgentIntent, resolveCollaboratorReference, resolveMeaningAnswer, playerHandoffReceipt, resolveAgentProject, resolveAgentProjectId, sinceCutoff } from './agentIntent';
+import { dawIdFromName, matchAgentIntent, presentWorkflow, resolveCollaboratorReference, resolveMeaningAnswer, playerHandoffReceipt, resolveAgentProject, resolveAgentProjectId, sinceCutoff } from './agentIntent';
 
 describe('browser handoff receipt', () => {
   it('reports the pinned note without claiming verified playback when Live quits', () => {
@@ -177,5 +177,50 @@ describe('project intelligence follow-ups', () => {
     expect(resolveCollaboratorReference(null, 'p')).toHaveProperty('failure', expect.stringContaining('Who do you mean?'));
     expect(resolveCollaboratorReference({ projectId: 'other', name: 'Maya Chen' }, 'p')).toHaveProperty('failure');
     expect(resolveCollaboratorReference({ projectId: 'p', name: 'Maya Chen' }, 'p')).toEqual({ author: 'Maya Chen' });
+  });
+});
+
+describe('workflow requests', () => {
+  it.each([
+    ['Prepare this session.', { workflow: 'session_preparation' }],
+    ['get my session ready', { workflow: 'session_preparation' }],
+    ['Work through Maya’s notes', { workflow: 'review_note_resolution', author: 'Maya' }],
+    ['Prepare a handoff for FL Studio', { workflow: 'collaborator_handoff', targetDaw: 'fl-studio' }],
+    ['Hand this off to a REAPER user', { workflow: 'collaborator_handoff', targetDaw: 'reaper' }],
+    ['set up a collaborator handoff', { workflow: 'collaborator_handoff' }],
+    ['Is this ready for release?', { workflow: 'release_preparation' }],
+    ['check the missing dependencies', { workflow: 'missing_dependency_inspection' }],
+  ])('routes %s', (utterance, fields) => {
+    expect(matchAgentIntent(utterance)).toEqual({ tool: 'run_workflow', fields });
+  });
+
+  it('asks whose notes or which DAW instead of guessing, and resolves “her notes” from context', () => {
+    expect(matchAgentIntent('Resolve the review notes')).toHaveProperty('clarify');
+    expect(matchAgentIntent('Prepare a handoff for GarageBand')).toHaveProperty('clarify');
+    expect(matchAgentIntent('Work through her notes')).toEqual({ tool: 'run_workflow', context: 'collaborator', fields: { workflow: 'review_note_resolution' } });
+  });
+});
+
+describe('workflow presentation', () => {
+  const step = (id: string, effect: 'read_only' | 'local_mutation' | 'externally_visible', status: string, extra = {}) =>
+    ({ id, title: id, tool: 'find_latest_version' as const, effect, approval: effect === 'read_only' ? 'none' as const : 'required' as const, required: id === 'latest', status: status as never, ...extra });
+  const base = { runId: 'r', workflow: 'collaborator_handoff' as const, title: 'Prepare a collaborator handoff', projectId: 'p' };
+
+  it('states the plan and the number of approvals before anything runs', () => {
+    const view = presentWorkflow({ ...base, status: 'proposed', recovery: ['start', 'cancel'],
+      steps: [step('missing', 'read_only', 'pending'), step('package', 'local_mutation', 'pending'), step('link', 'externally_visible', 'pending')] });
+    expect(view).toMatchObject({ stage: 'Proposed', headline: 'Prepare a collaborator handoff: 3 steps, 2 need your approval. Start?' });
+    expect(view.steps.map(entry => entry.effect)).toEqual(['Read-only', 'Writes on this Mac', 'Visible to others']);
+    expect(view.decisions.map(entry => entry.label)).toEqual(['Start', 'Cancel workflow']);
+  });
+
+  it('carries the pending step’s token only for approval, and explains a stop', () => {
+    const awaiting = presentWorkflow({ ...base, status: 'awaiting_approval', recovery: ['approve', 'skip', 'cancel'],
+      steps: [step('missing', 'read_only', 'verified', { summary: 'Nothing missing.' }), step('link', 'externally_visible', 'awaiting_approval', { approvalSummary: 'Mix and stems, no downloads.', approvalToken: 't-1' })] });
+    expect(awaiting).toMatchObject({ stage: 'Awaiting approval', approvalToken: 't-1', headline: 'Prepare a collaborator handoff: approve “link”? Mix and stems, no downloads.' });
+    expect(awaiting.steps[0].detail).toBe('Nothing missing.');
+    const failed = presentWorkflow({ ...base, title: 'Check release readiness', status: 'failed', recovery: ['retry', 'cancel'],
+      steps: [step('latest', 'read_only', 'failed', { reason: 'No confirmed project version is indexed.' })] });
+    expect(failed).toMatchObject({ stage: 'Failed', approvalToken: undefined, headline: 'Check release readiness stopped at “latest”: No confirmed project version is indexed.' });
   });
 });
