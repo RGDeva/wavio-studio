@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 
 const actions = new Set(['create', 'sync', 'note', 'reply', 'resolve', 'revoke', 'media', 'variation',
-  'accept', 'preview', 'approve', 'release', 'stats', 'revoke-release']);
+  'accept', 'preview', 'approve', 'release', 'stats', 'revoke-release', 'contribute']);
 
 export async function roomRequest(base: string, token: string, input: Record<string, unknown>, send = fetch) {
   if (!input || typeof input.action !== 'string') return { status: 400 };
