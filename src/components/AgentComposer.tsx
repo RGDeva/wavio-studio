@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Mic, Square } from 'lucide-react';
 import { api } from '../lib/api';
-import { matchAgentIntent, playerHandoffReceipt, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
+import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
+import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
-type Stage = 'Requested' | 'Needs choice' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Failed' | 'Unsupported';
+type Stage = 'Requested' | 'Needs choice' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Failed' | 'Unsupported' | 'Cancelled';
 type Receipt = {
   id: number; text: string; stages: Stage[]; message?: string; evidence?: string[]; approval?: ActionProposalV1;
   // Two readings of an ambiguous request. Cleared on the first pick so a choice dispatches once.
@@ -13,6 +14,8 @@ type Receipt = {
   // Shown under the result when the chosen reading cannot be attributed, e.g. who sent a file.
   caveat?: string;
   filePath?: string;
+  // Latest state of a multi-step workflow; its decisions are the only buttons offered.
+  workflow?: WorkflowRun;
 };
 type Project = { id: string; project_name: string };
 type Version = { id: string; label: string; confirmed: number; version_type: string };
@@ -125,6 +128,15 @@ export function AgentComposer() {
         });
         return;
       }
+      if (result.status === 'workflow') {
+        const view = presentWorkflow(result.run);
+        setReceipts(rows => rows.map(row => row.id === id ? {
+          ...row, stages: [...row.stages, view.stage], message: view.headline, workflow: result.run,
+          evidence: result.run.steps.flatMap(step => step.evidence ?? []), approval: undefined,
+        } : row));
+        if (typeof projectId === 'string') recentProject.current = projectId;
+        return;
+      }
       if ('note' in result && result.note && (result.status === 'opened_player' || result.status === 'seek_verified')) {
         lastNote.current = result.note;
         if (typeof projectId === 'string') lastCollaborator.current = { projectId, name: result.note.author.trim() };
@@ -160,6 +172,15 @@ export function AgentComposer() {
         setBusy(false);
       }
     }
+  }
+
+  function decideWorkflow(row: Receipt, decision: Decision) {
+    const run = row.workflow;
+    if (!run || running.current) return;
+    const token = presentWorkflow(run).approvalToken;
+    void execute(row.id, { version: 1, tool: 'run_workflow', arguments: {
+      projectId: run.projectId, runId: run.runId, decision, ...(decision === 'approve' && token ? { approvalToken: token } : {}),
+    } });
   }
 
   function choose(receiptId: number, option: MeaningOption) {
@@ -326,6 +347,26 @@ export function AgentComposer() {
             </button>
           ))}
         </div>}
+        {latest?.workflow && (() => {
+          const view = presentWorkflow(latest.workflow);
+          return <div role="group" aria-label={latest.workflow.title} className="mt-2 rounded-md border border-border p-2 text-xs">
+            <ol className="space-y-1">
+              {view.steps.map(step => <li key={step.id} className="flex flex-wrap gap-x-2">
+                <span className="text-foreground">{step.title}</span>
+                <span className="text-muted-foreground">[{step.effect}]</span>
+                <span className={step.status === 'verified' ? 'text-foreground' : 'text-muted-foreground'}>{step.status.replace('_', ' ')}</span>
+                {step.detail && <span className="w-full text-muted-foreground">{step.detail}</span>}
+              </li>)}
+            </ol>
+            {view.note && <p className="mt-1 text-muted-foreground">{view.note}</p>}
+            {view.decisions.length > 0 && <div className="mt-2 flex flex-wrap gap-2">
+              {view.decisions.map(({ decision, label }) => (
+                <button key={decision} type="button" className={`${control} cursor-pointer`} disabled={busy}
+                  onClick={() => decideWorkflow(latest, decision)}>{label}</button>
+              ))}
+            </div>}
+          </div>;
+        })()}
         {latest?.approval && <div className="mt-2 flex gap-2">
           <button className={control} disabled={busy} onClick={() => void execute(latest.id, latest.approval!)}>Approve</button>
           <button className={control} onClick={() => update(latest.id, 'Failed', 'Cancelled. Nothing was approved.')}>Cancel</button>

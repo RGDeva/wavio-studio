@@ -1,4 +1,5 @@
 import type { StudioActionResult } from '../../electron/studioActions';
+import type { WorkflowRun } from '../../electron/workflows/workflows';
 import { typedRoomContribution } from '../../electron/studioActions';
 
 export function playerHandoffReceipt(result: StudioActionResult, position?: unknown) {
@@ -116,6 +117,36 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   let m: RegExpExecArray | null;
   if ((m = /^(?:find|show(?: me)?|what is) (?:the )?(?:latest|newest|most recent) (?:version|revision)(?: (?:of|for|in) (.+))?$/i.exec(command))) {
     return { tool: 'find_latest_version', project: project(m[1]) };
+  }
+  // ── Workflows: fixed step lists, proposed first when any step writes or publishes ──
+  if (/^(?:prepare|prep|set up|get ready for) (?:this|the|my|today['’]s) session$/i.test(command) || /^get (?:this|the|my) session ready$/i.test(command)) {
+    return { tool: 'run_workflow', fields: { workflow: 'session_preparation' } };
+  }
+  if ((m = /^(?:work|go) through (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?)['’]s (?:review )?notes$/iu.exec(command))
+      || (m = /^(?:resolve|address) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?)['’]s (?:review )?notes$/iu.exec(command))) {
+    return PRONOUNS.test(m[1]) ? { tool: 'run_workflow', context: 'collaborator', fields: { workflow: 'review_note_resolution' } }
+      : { tool: 'run_workflow', fields: { workflow: 'review_note_resolution', author: m[1] } };
+  }
+  if (/^(?:resolve|work through|go through|address) (?:her|his|their) (?:review )?notes$/i.test(command)) {
+    return { tool: 'run_workflow', context: 'collaborator', fields: { workflow: 'review_note_resolution' } };
+  }
+  if (/^(?:resolve|work through|go through|address) (?:the |my |these )?(?:review )?notes$/i.test(command)) {
+    return { clarify: 'Whose notes? For example “Work through Maya’s notes”.' };
+  }
+  if ((m = /^(?:prepare|prep|set up|start) (?:a |the )?(?:collaborator )?handoff(?: (?:to|for|in) (.+))?$/i.exec(command))
+      || (m = /^hand (?:this|the project|it) off(?: (?:to|for|in) (.+))?$/i.exec(command))) {
+    if (!m[1] || /^(?:a |my |the )?(?:collaborator|producer|engineer|mixer)$/i.test(m[1])) return { tool: 'run_workflow', fields: { workflow: 'collaborator_handoff' } };
+    const targetDaw = dawIdFromName(m[1].replace(/^(?:an?|the) /i, '').replace(/ users?$/i, ''));
+    return targetDaw ? { tool: 'run_workflow', fields: { workflow: 'collaborator_handoff', targetDaw } }
+      : { clarify: 'Hand off for which DAW? Wavi knows Ableton Live, FL Studio, REAPER, Logic Pro and Pro Tools.' };
+  }
+  if (/^(?:prepare|prep|get) (?:this|the project|it|this project) (?:ready )?for release$/i.test(command)
+      || /^(?:check|run) (?:the )?release (?:readiness|checks?)$/i.test(command)
+      || /^is (?:this|it|the project) ready (?:to|for) release$/i.test(command)) {
+    return { tool: 'run_workflow', fields: { workflow: 'release_preparation' } };
+  }
+  if (/^(?:inspect|check|audit) (?:the |my |this project['’]s )?(?:missing )?dependencies$/i.test(command)) {
+    return { tool: 'run_workflow', fields: { workflow: 'missing_dependency_inspection' } };
   }
   // ── Project intelligence (read-only) ──
   if ((m = /^what(?:['’]s| has| have)? changed since (yesterday|today|this morning|last week)$/i.exec(command))) {
@@ -247,4 +278,35 @@ export function resolveAgentProjectId(
     : intent.context === 'note' ? noteProjectId
       : selected || recentProjectId || (projects.length === 1 ? projects[0].id : '');
   return projects.some(project => project.id === candidate) ? candidate : undefined;
+}
+
+const EFFECT_LABELS = { read_only: 'Read-only', local_mutation: 'Writes on this Mac', externally_visible: 'Visible to others' } as const;
+
+/** Plain-language rendering of a workflow run for the composer. Pure, so the wording is tested. */
+export function presentWorkflow(run: WorkflowRun) {
+  const done = run.steps.filter(step => step.status === 'verified').length;
+  const awaiting = run.steps.find(step => step.status === 'awaiting_approval');
+  const blocked = run.steps.find(step => step.required && (step.status === 'failed' || step.status === 'unavailable'));
+  const approvals = run.steps.filter(step => step.approval === 'required').length;
+  const headline = run.status === 'proposed'
+    ? `${run.title}: ${run.steps.length} steps, ${approvals} need${approvals === 1 ? 's' : ''} your approval. Start?`
+    : run.status === 'awaiting_approval' && awaiting ? `${run.title}: approve “${awaiting.title}”? ${awaiting.approvalSummary ?? ''}`.trim()
+      : run.status === 'failed' && blocked ? `${run.title} stopped at “${blocked.title}”: ${blocked.reason ?? 'failed'}`
+        : run.status === 'cancelled' ? `${run.title} cancelled. Nothing else ran.`
+          : `${run.title}: ${done} of ${run.steps.length} steps verified.`;
+  const stage = run.status === 'completed' ? 'Verified' as const
+    : run.status === 'proposed' ? 'Proposed' as const
+      : run.status === 'awaiting_approval' ? 'Awaiting approval' as const
+        : run.status === 'cancelled' ? 'Cancelled' as const : run.status === 'running' ? 'Running' as const : 'Failed' as const;
+  const labels: Record<string, string> = { start: 'Start', approve: 'Approve', skip: 'Skip this step', retry: 'Retry', cancel: 'Cancel workflow' };
+  return {
+    stage, headline,
+    steps: run.steps.map(step => ({
+      id: step.id, title: step.title, effect: EFFECT_LABELS[step.effect], status: step.status,
+      detail: step.summary ?? step.reason ?? (step.status === 'awaiting_approval' ? step.approvalSummary : undefined),
+    })),
+    decisions: run.recovery.map(decision => ({ decision, label: labels[decision] })),
+    approvalToken: awaiting?.approvalToken,
+    note: run.note,
+  };
 }

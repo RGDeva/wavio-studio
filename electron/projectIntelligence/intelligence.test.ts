@@ -91,6 +91,7 @@ describe('cross-DAW blockers', () => {
     const result = crossDawBlockers(glassHarbor, 'fl-studio');
     expect(result.status).toBe('verified');
     if (result.status !== 'verified') return;
+    expect(result.summary).toContain('Glass Harbor is an Ableton Live project.');
     expect(result.summary).toContain('Another DAW can’t open the Ableton Live file');
     expect(result.summary).toContain('FL Studio: stems, MIDI and tempo only');
     expect(result.summary).toContain('plugin instances and their settings');

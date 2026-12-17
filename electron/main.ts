@@ -21,6 +21,7 @@ import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createFlRoomSeek } from './flRoomSeek';
 import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
+import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import { StudioRemoteReceiver } from './remoteReceiver';
@@ -32,7 +33,7 @@ import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery
 import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
-import { createAgentCommandExecutor, isIndexedAudioStem, type LinkOptions } from './agentCommands';
+import { createAgentCommandExecutor, isIndexedAudioStem, type AgentCommandResult, type LinkOptions } from './agentCommands';
 import { transcribeAgentVoice } from './agentLocalVoice';
 import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
@@ -2211,17 +2212,12 @@ const savedSkills = createSavedSkillsService({
   uuid: crypto.randomUUID,
   now: Date.now,
 });
-const executeStudioAction = createStudioActionExecutor({
-  navigateToComment: reviewNotes.execute,
-  pinnedReviewVersion: projectId => selectedAgentRoom(projectId)?.versionId,
-  playSection: reviewNotes.playSection,
-  playLatestMix: reviewNotes.playLatestMix,
-  runSavedSkill: savedSkills.execute,
-  agentCommand: createAgentCommandExecutor({
-    session: () => {
-      const token = getDecryptedToken();
-      return token ? `${plCoordinator.generation()}:${token}` : null;
-    },
+const agentSession = () => {
+  const token = getDecryptedToken();
+  return token ? `${plCoordinator.generation()}:${token}` : null;
+};
+const agentCommand = createAgentCommandExecutor({
+    session: agentSession,
     project: id => {
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;
@@ -2296,7 +2292,30 @@ const executeStudioAction = createStudioActionExecutor({
         return null;
       }
     },
-  }),
+});
+// play_section is dispatched through the action executor (it routes authors to review notes), so the
+// workflow runner calls the same entry a single command would.
+let executeStudioAction: ReturnType<typeof createStudioActionExecutor>;
+const runWorkflow = createWorkflowRunner({
+  session: agentSession,
+  execute: async (tool, args) => {
+    const result = await executeStudioAction({ version: 1, tool, arguments: args });
+    return 'receipt' in result || 'approval' in result || 'reason' in result ? result as AgentCommandResult
+      : result.status === 'seek_verified'
+        ? { status: 'verified', receipt: { tool, projectId: args.projectId as string, summary: 'The DAW confirmed playback at the note.', evidence: [] } }
+      : result.status === 'opened_player'
+        ? { status: 'verified', receipt: { tool, projectId: args.projectId as string, summary: 'Sent the note to the browser player. Press Play there; playback isn’t verified.', evidence: [] } }
+        : { status: 'failed', reason: 'Studio could not verify this step.' };
+  },
+});
+executeStudioAction = createStudioActionExecutor({
+  navigateToComment: reviewNotes.execute,
+  pinnedReviewVersion: projectId => selectedAgentRoom(projectId)?.versionId,
+  playSection: reviewNotes.playSection,
+  playLatestMix: reviewNotes.playLatestMix,
+  runSavedSkill: savedSkills.execute,
+  agentCommand,
+  runWorkflow,
 });
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
