@@ -124,6 +124,14 @@ export function matchAgentIntent(raw: string): AgentIntent | MeaningChoice | { c
   if ((m = /^(?:show(?: me)?|list|find) (?:the )?(?:unresolved|open) (?:comments|notes)(?: (?:in|for|on) (.+))?$/i.exec(command))) {
     return { tool: 'list_unresolved_comments', project: project(m[1]) };
   }
+  // Mirrors WaviAgentCommand.swift: the link preview names the pinned version; nothing is
+  // created until the producer confirms.
+  if (/^(?:create|make|generate) (?:a )?private (?:review |share )?lin[kc](?: (?:for|of) (?:this|the latest|the current) (?:version|mix))?$/i.test(command)) {
+    return { tool: 'create_private_link' };
+  }
+  if (/^(?:show me |tell me )?how (?:did |is |has )?(?:this|the|my) (?:review |share )?link (?:performed|perform|doing|done)$/i.test(command)) {
+    return { tool: 'link_listener_analytics' };
+  }
   if ((m = /^(?:create|make|generate) (?:a )?private (?:share )?lin[kc] (?:with|for|including) (?:the )?(?:(?:latest|newest) mix and )?stems(?: (?:from|in|for) (.+))?$/i.exec(command))) {
     return { tool: 'create_private_link', project: project(m[1]) };
   }
