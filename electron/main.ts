@@ -18,6 +18,7 @@ import { SyncAgent } from './syncAgent';
 import { initCopilot, unregisterCopilot, toggleOverlay } from './copilot';
 import { registerAbletonHandlers } from './ableton';
 import { createAbletonNoteSeek } from './abletonNoteSeek';
+import { createFlRoomSeek } from './flRoomSeek';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import { StudioRemoteReceiver } from './remoteReceiver';
@@ -2099,6 +2100,7 @@ ipcMain.handle('links:revoke', async (_e, opts: { trackingId: string }) => {
 const DESKTOP_ENDPOINT = buildDesktopEndpoint(API_BASE);
 const plCoordinator = createLinkOpsCoordinator();
 const abletonNoteSeek = createAbletonNoteSeek();
+const flRoomSeek = createFlRoomSeek();
 const reviewNotes = createReviewNotesService({
   source: createDesktopReviewNotesSource(API_BASE),
   webBase: WEB_BASE,
@@ -2106,6 +2108,11 @@ const reviewNotes = createReviewNotesService({
   getToken: getDecryptedToken,
   generation: plCoordinator.generation,
   openExternal: url => shell.openExternal(url),
+  seekFl: async ({ projectId, versionId, seconds }, current) => {
+    const project = getProjectById(projectId) as { file_path: string; cloud_id?: string } | undefined;
+    if (!project?.cloud_id) return false;
+    return flRoomSeek({ cloudProjectId: project.cloud_id, versionId, seconds, filePath: project.file_path }, current);
+  },
   seekAbleton: async (projectId, seconds, current) => {
     const project = getProjectById(projectId) as { file_path: string } | undefined;
     if (!project || !await abletonNoteSeek.seekAndPlay(project.file_path, seconds, current)) return null;
@@ -2159,8 +2166,10 @@ ipcMain.handle('room:seek', async (event, projectId, versionId, commentId, confi
   const epoch = plCoordinator.generation();
   const project = getProjectById(projectId) as { file_path: string; cloud_id?: string } | undefined;
   const token = getDecryptedToken();
-  if (!project?.cloud_id || !token || !/\.als$/i.test(project.file_path)) return { status: 'unavailable' };
+  if (!project?.cloud_id || !token || !/\.(als|flp)$/i.test(project.file_path)) return { status: 'unavailable' };
   const current = () => epoch === plCoordinator.generation() && getDecryptedToken() === token;
+  const proposal = { version: 1, tool: 'navigate_to_comment', arguments: { projectId, versionId, commentId } };
+  if (/\.flp$/i.test(project.file_path)) return reviewNotes.execute(proposal, false, current);
   const result = await createDesktopReviewNotesSource(API_BASE).list(project.cloud_id, token);
   if (result.status !== 'ok' || !current()) return { status: result.status === 'ok' ? 'denied' : result.status };
   const version = result.versions.find(v => v.versionId === versionId);
@@ -2169,7 +2178,7 @@ ipcMain.handle('room:seek', async (event, projectId, versionId, commentId, confi
   if (modified === null || !current()) return { status: 'unavailable' };
   const published = Date.parse(version.publishedAt ?? '');
   if ((!Number.isFinite(published) || modified > published) && confirmed !== modified) return { status: 'changed', changed: modified };
-  return reviewNotes.execute({ version: 1, tool: 'navigate_to_comment', arguments: {projectId, commentId} });
+  return reviewNotes.execute(proposal, false, current);
 });
 
 let skillsStore: Store<Record<string, SavedSkill[]>> | undefined;

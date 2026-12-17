@@ -29,7 +29,8 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
   const {roomId,versionId,events} = room;
   const seconds = stamp === null ? position : readTime(stamp);
   const { canAccept, canResolve } = roomActions(room, connected);
-  const canSeek = project && room.isHost && room.projectId === project.cloud_id && /[.]als$/i.test(project.file_path);
+  const isFl = !!project && /[.]flp$/i.test(project.file_path);
+  const canSeek = project && room.isHost && room.projectId === project.cloud_id && (isFl || (bpm && /[.]als$/i.test(project.file_path)));
   useEffect(() => {
     let active = true;
     let url = '';
@@ -55,18 +56,23 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
     pending.current = undefined;
   }
   const play = (at:number) => {
-    if (!player.current) return;
+    if (!player.current || !mix) return;
+    if (audition) {
+      setAudition(false);
+      player.current.src = mix;
+    }
     player.current.currentTime = at;
     void player.current.play().catch(() => setNotice('Cannot play this audio.'));
   };
   const seek = (id:string, modified?:number) => run(async () => {
-    if (!project || !canSeek || !bpm) return;
+    if (!project || !canSeek) return;
     setConfirm(undefined);
     player.current?.pause();
     const result = await api.room!.seek(project.id,versionId,id,modified);
     if (result.status === 'changed' && result.changed !== undefined) setConfirm({id,modified:result.changed});
-    else setNotice(result.status === 'seek_verified' ? 'Live confirmed playback' : result.status === 'opened_player' ?
-      'Live not confirmed · opened review player' : 'Live not confirmed · check the Set and connection');
+    else if (result.status === 'seek_verified') setNotice(`${result.target === 'fl_studio' ? 'FL Studio' : 'Live'} confirmed playback`);
+    else setNotice(result.status === 'opened_player' ? 'Opened pinned review player' :
+      result.status === 'denied' ? 'Review access unavailable' : 'DAW playback unconfirmed. Use Play here for the pinned mix.');
   });
   const swap = (next:boolean, url:string) => {
     const el = player.current;
@@ -124,7 +130,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
           <p className="break-words text-sm">{e.text}</p>
           {related.filter(r => r.type === 'reply').map(r => <p key={r.id} className="break-words border-l border-border pl-2 text-xs">{r.author} · {r.text}</p>)}
           <div className="flex flex-wrap gap-1">
-            {canSeek && bpm && <Button size="compact" variant="primary" disabled={busy || !connected} onClick={() => seek(e.id)}>Play in Live</Button>}
+            {canSeek && <Button size="compact" variant="primary" disabled={busy || !connected} onClick={() => seek(e.id)}>{isFl ? 'Play in FL Studio' : 'Play in Live'}</Button>}
             <Button size="compact" variant="ghost" disabled={!mix} onClick={() => play(at)}><Play/>Play here</Button>
             {resolved ? <span className="text-xs text-primary">Resolved</span> : <>
               <Button size="compact" variant="ghost" onClick={() => setReply(e)}><Reply/>Reply</Button>

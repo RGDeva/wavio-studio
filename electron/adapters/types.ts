@@ -38,7 +38,7 @@ export interface DawCapabilities {
   crossDawReconstruct: boolean;
   scanPlugins: boolean;
   fidelityReport: boolean;
-  midiTransport?: { play: true; stop: true; seekTo96Ticks: true };
+  midiTransport?: { play: true; stop: true; seekTo96Ticks?: true };
 }
 
 export interface DawAdapter {

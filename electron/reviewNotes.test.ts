@@ -129,6 +129,7 @@ describe('latest author comment', () => {
 function setup(
   fetcher: typeof fetch = vi.fn(async () => Response.json({ versions: [v2, v1] })),
   seekAbleton?: Parameters<typeof createReviewNotesService>[0]['seekAbleton'],
+  seekFl?: Parameters<typeof createReviewNotesService>[0]['seekFl'],
 ) {
   const openExternal = vi.fn(async (_url: string) => {});
   let generation = 0;
@@ -140,6 +141,7 @@ function setup(
     generation: () => generation,
     openExternal,
     seekAbleton,
+    seekFl,
   });
   return { service, openExternal, changeSession: () => generation++ };
 }
@@ -181,6 +183,28 @@ describe('section playback by author', () => {
     expect(await execute({ version: 1, tool: 'play_section', arguments: { projectId, commentId: note.commentId } }))
       .toMatchObject({ status: 'opened_player', note: { commentId: note.commentId } });
     expect(openExternal.mock.calls).toEqual([['https://review.test/project-link/v1-link?t=12']]);
+  });
+});
+
+describe('FL playback of a pinned Room note', () => {
+  const input = (versionId: string) => ({
+    version: 1, tool: 'navigate_to_comment', arguments: { projectId, versionId, commentId: note.commentId },
+  });
+
+  it('passes the resolved note timestamp to FL only for the pinned version', async () => {
+    const seekFl = vi.fn(async () => true);
+    const { service, openExternal } = setup(undefined, undefined, seekFl);
+    expect(await service.execute(input(v2.versionId))).toMatchObject({ status: 'not_found' });
+    expect(seekFl).not.toHaveBeenCalled();
+    expect(await service.execute(input(v1.versionId))).toMatchObject({ status: 'seek_verified', target: 'fl_studio' });
+    expect(seekFl).toHaveBeenCalledWith({ projectId, versionId: v1.versionId, seconds: note.timestampSeconds }, expect.any(Function));
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+
+  it('opens the pinned player at the original timestamp when FL cannot verify playback', async () => {
+    const { service, openExternal } = setup(undefined, undefined, async () => false);
+    expect(await service.execute(input(v1.versionId))).toMatchObject({ status: 'opened_player', target: 'player' });
+    expect(openExternal).toHaveBeenCalledWith('https://review.test/project-link/v1-link?t=' + note.timestampSeconds);
   });
 });
 

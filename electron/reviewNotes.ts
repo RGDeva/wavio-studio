@@ -148,6 +148,7 @@ export function createReviewNotesService(deps: {
   generation(): number;
   openExternal(url: string): Promise<void>;
   seekAbleton?(projectId: string, seconds: number, current: () => boolean): Promise<{ modifiedAtMs: number | null } | null>;
+  seekFl?(note: { projectId: string; versionId: string; seconds: number }, current: () => boolean): Promise<boolean>;
 }) {
   async function list(projectId: unknown) {
     const token = deps.getToken();
@@ -228,7 +229,7 @@ export function createReviewNotesService(deps: {
       if (!proposal.ok || proposal.value.tool !== 'navigate_to_comment') {
         return { status: 'denied', reason: 'Unsupported action.' };
       }
-      const { projectId, query, commentId, author, ...extra } = proposal.value.arguments;
+      const { projectId, versionId, query, commentId, author, ...extra } = proposal.value.arguments;
       if (!isText(projectId) || projectId.length > 128) {
         return { status: 'denied', reason: 'Select the Studio project first.' };
       }
@@ -237,14 +238,16 @@ export function createReviewNotesService(deps: {
       const byAuthor = query === undefined && (commentId === undefined || preferred !== undefined) && isText(author) && author.length <= 128;
       const selector = author === undefined && commentId === undefined && isText(query) && query.length <= 500
         ? parseNoteSelector(query) : null;
-      if (Object.keys(extra).length || (!byId && !byAuthor && !selector)) {
+      if (Object.keys(extra).length || (versionId !== undefined && (!isText(versionId) || versionId.length > 128)) ||
+          (!byId && !byAuthor && !selector)) {
         return { status: 'denied', reason: 'Provide one note command, comment ID, or author.' };
       }
       const { result, current: accountCurrent } = await list(projectId);
       const current = () => accountCurrent() && authorized();
       if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
       if (result.status !== 'ok') return { status: result.status };
-      const candidates = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
+      const candidates = result.versions.filter(version => versionId === undefined || version.versionId === versionId)
+        .flatMap(version => version.notes.map(note => ({ note, version })));
       const name = byAuthor ? normalizedName(author) : selector?.author ?? '';
       let matches = byId ? candidates.filter(({ note }) => note.commentId === commentId) : candidates;
       if (name) {
@@ -273,6 +276,12 @@ export function createReviewNotesService(deps: {
         : 'More than one review note matched.' };
       const [{ note, version }] = matches;
       const resolved = { ...note, projectId, versionId: version.versionId };
+      if (deps.seekFl) {
+        const verified = await deps.seekFl({ projectId, versionId: version.versionId, seconds: note.timestampSeconds }, current);
+        if (!accountCurrent()) return { status: 'denied', reason: 'The Studio session changed.' };
+        if (verified) return { status: 'seek_verified', target: 'fl_studio', note: resolved };
+        if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+      }
       if (deps.seekAbleton) {
         const verified = await deps.seekAbleton(projectId, note.timestampSeconds, current);
         if (!accountCurrent()) return { status: 'denied', reason: 'The Studio session changed.' };
@@ -302,8 +311,9 @@ export function formatPlayLatestMix(result: PlayLatestMixResult): string {
 
 export function formatNavigateToComment(result: NavigateToCommentResult): string {
   const { note } = result;
-  if (result.status === 'seek_verified' && result.target === 'ableton' && note) {
-    const playback = `Started playback in Ableton Live at ${note.timestampSeconds}s for ${note.author}'s note: “${note.text}”`;
+  if (result.status === 'seek_verified' && (result.target === 'ableton' || result.target === 'fl_studio') && note) {
+    const daw = result.target === 'fl_studio' ? 'FL Studio' : 'Ableton Live';
+    const playback = `Started playback in ${daw} at ${note.timestampSeconds}s for ${note.author}'s note: “${note.text}”`;
     return result.warning ? `${result.warning}. ${playback}` : playback;
   }
   if (result.status === 'opened_player' && note) {
