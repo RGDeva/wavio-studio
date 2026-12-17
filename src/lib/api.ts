@@ -1,3 +1,4 @@
+import type { CheckpointStatus, InviteDraft } from '../../electron/checkpoints';
 import type { ReviewNotesResult } from '../../electron/reviewNotes';
 import type { SavedSkill } from '../../electron/savedSkills';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
@@ -307,6 +308,10 @@ export interface WaviAPI {
       Promise<{ ok?: boolean; contribution?: SafeContribution; alreadyResolved?: boolean; error?: string; reason?: string }>;
   };
   project: {
+    getCheckpoint: (id: string) => Promise<CheckpointStatus>;
+    saveCheckpoint: (id: string) => Promise<CheckpointStatus>;
+    getInviteDraft: (id: string) => Promise<InviteDraft | null>;
+    saveInviteDraft: (id: string, draft: InviteDraft | null) => Promise<void>;
     getShareExclusions: (projectId: string) => Promise<string[]>;
     setShareExclusion: (projectId: string, fileId: string, excluded: boolean) => Promise<string[]>;
     publishVersion: (opts: { localProjectId: string }) => Promise<{ versionId?: string; versionNumber?: number; fileCount?: number; created?: boolean; skipped?: boolean; error?: string }>;
@@ -486,7 +491,7 @@ const _stub: WaviAPI = {
     inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
     publishContribution: _noop, respondContribution: _noop, withdrawContribution: _noop,
   },
-  project: { getShareExclusions: async () => [], setShareExclusion: async () => [], publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, takeOpenLink: _noop, onOpenLink: () => {} },
+  project: { getCheckpoint: _noop, saveCheckpoint: _noop, getInviteDraft: async () => null, saveInviteDraft: _noop, getShareExclusions: async () => [], setShareExclusion: async () => [], publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, takeOpenLink: _noop, onOpenLink: () => {} },
   brain: { modelStatus: _noop, ask: _noop, proposeAction: _noop, confirmAction: _noop, cancelAction: _noop },
   app: { relaunch: _noop },
   bounces: { getPending: () => Promise.resolve([]), resolve: _noop },

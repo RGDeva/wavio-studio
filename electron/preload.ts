@@ -212,6 +212,10 @@ contextBridge.exposeInMainWorld('waviAPI', {
 
   // Project Links
   project: {
+    getCheckpoint: (id: string) => ipcRenderer.invoke('project:getCheckpoint', id),
+    saveCheckpoint: (id: string) => ipcRenderer.invoke('project:saveCheckpoint', id),
+    getInviteDraft: (id: string) => ipcRenderer.invoke('project:getInviteDraft', id),
+    saveInviteDraft: (id: string, draft: import('./checkpoints').InviteDraft | null) => ipcRenderer.invoke('project:saveInviteDraft', id, draft),
     getShareExclusions: (projectId: string) => ipcRenderer.invoke('project:getShareExclusions', projectId),
     setShareExclusion: (projectId: string, fileId: string, excluded: boolean) =>
       ipcRenderer.invoke('project:setShareExclusion', projectId, fileId, excluded),

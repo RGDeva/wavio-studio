@@ -3,7 +3,8 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import Database from 'better-sqlite3';
-import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, createVersion, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, findProjectForDirectory, associateUnclaimedFilesInDirectory, getFileByPath } from './db';
+import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, findProjectForDirectory, associateUnclaimedFilesInDirectory, getFileByPath } from './db';
+import { saveCheckpoint } from './checkpoints';
 import { BPM_EXTENSIONS, readAudioMetadata } from './audioMetadata';
 import { classifyFile as classifyFileLegacy } from './classifier';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
@@ -203,6 +204,8 @@ export class WatcherManager {
   }
 
   async stopAll() {
+    for (const timer of this.pendingVersions.values()) clearTimeout(timer);
+    this.pendingVersions.clear();
     this._stopped = true;
     // Cancel all pending stabilization timers
     for (const timer of this.stabilizationMap.values()) clearTimeout(timer);
@@ -329,43 +332,21 @@ export class WatcherManager {
       metadata: { filePath, fileSize: stats.size },
     });
 
-    if (event === 'change') {
-      // Debounce: only create a version if file is stable for 10s, and checksum actually changed
-      clearTimeout(this.pendingVersions.get(filePath));
-      this.pendingVersions.set(filePath, setTimeout(async () => {
-        this.pendingVersions.delete(filePath);
-        const newChecksum = await fileChecksum(filePath);
-        const lastVersion = this.db
-          .prepare('SELECT checksum FROM versions WHERE project_id = ? ORDER BY created_at DESC LIMIT 1')
-          .get(projectId) as { checksum: string } | undefined;
-        if (lastVersion?.checksum === newChecksum) return;
-        createVersion({
-          id: generateId(),
-          project_id: projectId,
-          file_path: filePath,
-          file_size: stats.size,
-          checksum: newChecksum,
-          created_at: new Date().toISOString(),
-        });
-        enqueueSyncItemIdempotent({
-          id: generateId(),
-          project_id: projectId,
-          file_name: path.basename(filePath),
-          type: 'project_update',
-          priority: 8,
-          created_at: new Date().toISOString(),
-        });
-      }, 10_000));
-    } else if (event === 'add') {
-      enqueueSyncItemIdempotent({
-        id: generateId(),
-        project_id: projectId,
-        file_name: path.basename(filePath),
-        type: 'project_upload',
-        priority: 8,
-        created_at: now,
-      });
-
+    const selected = () => !this._stopped && [...this.watchers.keys()].some(folder =>
+      filePath.startsWith(path.join(folder, path.sep)));
+    clearTimeout(this.pendingVersions.get(filePath));
+    this.pendingVersions.set(filePath, setTimeout(async () => {
+      this.pendingVersions.delete(filePath);
+      if (!selected()) return;
+      try {
+        if (!isSameFileSnapshot(filePath, stats)) return;
+        await saveCheckpoint(this.db, projectId, selected);
+      } catch {
+        if (selected()) logActivity({id: generateId(), type: 'sync_error', project_id: projectId,
+          message: 'Private checkpoint not saved. Use Sync changes to retry.'});
+      }
+    }, 3000));
+    if (event === 'add') {
       // Retroactively claim any audio files already indexed in the same directory
       // (handles the "WAV arrives before DAW project" ordering)
       const dir = path.dirname(filePath);

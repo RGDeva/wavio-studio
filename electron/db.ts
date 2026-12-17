@@ -81,6 +81,15 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
       last_seen_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS private_checkpoints (
+      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      checksum TEXT NOT NULL, modified_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS checkpoint_project ON private_checkpoints(project_id);
+    CREATE TABLE IF NOT EXISTS invite_drafts (
+      owner TEXT NOT NULL, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      draft TEXT NOT NULL, PRIMARY KEY(owner, project_id)
+    );
     CREATE TABLE IF NOT EXISTS sync_queue (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL,
@@ -596,8 +605,8 @@ export function updateProjectSyncStatus(
   cloudVersionId?: string
 ) {
   db.prepare(`
-    UPDATE projects SET sync_status = ?, cloud_id = ?, cloud_version_id = ?, last_synced_at = ? WHERE id = ?
-  `).run(status, cloudId ?? null, cloudVersionId ?? null, new Date().toISOString(), id);
+    UPDATE projects SET sync_status = ?, cloud_id = ?, cloud_version_id = ?, last_synced_at = CASE WHEN ? = 'synced' THEN ? ELSE last_synced_at END WHERE id = ?
+  `).run(status, cloudId ?? null, cloudVersionId ?? null, status, new Date().toISOString(), id);
 }
 
 export function updateProjectShareInfo(id: string, shareUrl: string | null, trackingId: string | null) {
@@ -1102,6 +1111,11 @@ export function getPendingSyncItems(limit = 10) {
     SELECT * FROM sync_queue
     WHERE status IN ('pending', 'retrying')
       AND (next_retry_at IS NULL OR next_retry_at <= ?)
+      AND (type != 'checkpoint' OR NOT EXISTS (
+        SELECT 1 FROM sync_queue earlier WHERE earlier.project_id=sync_queue.project_id
+          AND earlier.type='checkpoint' AND earlier.rowid < sync_queue.rowid
+          AND earlier.status IN ('pending','retrying','uploading')
+      ))
     ORDER BY priority DESC, created_at ASC
     LIMIT ?
   `).all(now, limit);
