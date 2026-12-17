@@ -8,10 +8,13 @@ describe('rosterProjectId', () => {
     expect(rosterProjectId(project)).toBe(project.cloud_id);
     expect(rosterProjectId(project)).not.toBe(project.id);
   });
-  it('never substitutes a local key for a missing or unsynced cloud project', () => {
+  it('never substitutes a local key for a missing or invalid cloud ID', () => {
     expect(rosterProjectId({ ...project, cloud_id: null })).toBeNull();
     expect(rosterProjectId({ ...project, cloud_id: 'unknown' })).toBeNull();
-    expect(rosterProjectId({ ...project, sync_status: 'pending' })).toBeNull();
+  });
+  it('keeps the existing roster accessible while local edits are pending', () => {
+    const edited = { ...project, sync_status: 'pending' as const };
+    expect(rosterProjectId(edited)).toBe(project.cloud_id);
   });
 });
 
