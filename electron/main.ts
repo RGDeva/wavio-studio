@@ -4331,6 +4331,8 @@ ipcMain.handle('activity:getAll', () => getActivityLog(100));
 
 // Studio Remote & Mobile Reference Takes (authenticated outbound HTTPS only; no raw DAW ports exposed)
 const remoteReceiver = new StudioRemoteReceiver({
+  generation: plCoordinator.generation,
+  navigate: reviewNotes.execute,
   getToken: getDecryptedToken,
   getServerUrl: () => WEB_BASE,
 });

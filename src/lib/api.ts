@@ -466,7 +466,12 @@ export interface WaviAPI {
 }
 
 const _noop = () => Promise.resolve(null as any);
+const remoteUnavailable = async (): Promise<never> => { throw new Error('Remote requires Wavi Studio.'); };
 const _stub: WaviAPI = {
+  remote: {
+    createPairing: remoteUnavailable, listSessions: remoteUnavailable, revokeSession: remoteUnavailable,
+    pollNow: remoteUnavailable, listReferenceTakes: remoteUnavailable, reviewReferenceTake: remoteUnavailable,
+  },
   auth: { getToken: _noop, setToken: _noop, clearToken: _noop },
   copilot: { toggle: _noop, getContext: _noop, runTool: _noop, chat: _noop, confirmTool: _noop },
   folders: { getAll: () => Promise.resolve([]), add: _noop, remove: _noop, discover: () => Promise.resolve([]), addPath: _noop, confirmAmbiguous: _noop, rescan: _noop, scanMeta: () => Promise.resolve({}), fileCounts: () => Promise.resolve({}), excludePath: _noop, getExcluded: () => Promise.resolve([]), unexcludePath: _noop },
