@@ -114,6 +114,7 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
         const permissions = tool === 'prepare_fl_studio_package' ? ['write_package']
           : tool === 'create_private_link' ? ['publish_scoped_version', 'create_project_link']
           : tool === 'link_listener_analytics' || tool === 'download_activity' ? ['read_link_analytics']
+          : tool === 'find_room_contribution' ? ['read_room_contribution', 'cache_verified_audio']
           : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
         return { tool, argumentSchema, available: true,
           permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

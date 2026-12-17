@@ -73,6 +73,13 @@ requested project is open. With Live disconnected, the response is:
       "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
     },
     {
+      "tool": "find_room_contribution",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"},"track":{"type":"string","maxLength":120,"pattern":"\\S"}},"required":["projectId","author","track"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_room_contribution","cache_verified_audio"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
       "tool": "create_private_link",
       "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"allowDownload":{"type":"string","maxLength":5,"pattern":"\\S"},"allowStream":{"type":"string","maxLength":5,"pattern":"\\S"},"allowComment":{"type":"string","maxLength":5,"pattern":"\\S"},"expiresAt":{"type":"string","maxLength":40,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","approvalToken"],"additionalProperties":false}]},
       "available": true,
