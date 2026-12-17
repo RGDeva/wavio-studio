@@ -11,7 +11,6 @@
  * A workflow made only of read-only steps runs at once; any other workflow is
  * first returned as a proposal and runs only after an explicit start.
  */
-import { randomUUID } from 'node:crypto';
 import type { AgentCommand, AgentCommandResult } from '../agentCommands';
 import { DAW_CAPABILITIES, isKnownDaw } from '../projectManifest/capabilities';
 
@@ -151,7 +150,9 @@ const DECISIONS: readonly Decision[] = ['start', 'approve', 'skip', 'retry', 'ca
 
 export function createWorkflowRunner(deps: { execute: Execute; session: () => string | null; now?: () => number; newId?: () => string }) {
   const now = deps.now ?? Date.now;
-  const newId = deps.newId ?? randomUUID;
+  // Web Crypto, not node:crypto: the renderer bundles this module through studioActions,
+  // and Vite cannot provide node:crypto in the browser build.
+  const newId = deps.newId ?? (() => globalThis.crypto.randomUUID());
   const runs = new Map<string, StoredRun>();
 
   const snapshot = (stored: StoredRun): WorkflowResult => ({ status: 'workflow', run: {
