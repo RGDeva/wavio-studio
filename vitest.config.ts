@@ -75,6 +75,7 @@ export default defineConfig({
       'electron/packagingHygiene.test.ts',
       'electron/stagingSmoke.test.ts',
       'src/lib/collaborationView.test.ts',
+      'src/lib/roomActions.test.ts',
       'src/lib/designSystem.test.ts',
       'electron/coreWorkflow.integration.test.ts',
       'electron/restoreAdoption.test.ts',
