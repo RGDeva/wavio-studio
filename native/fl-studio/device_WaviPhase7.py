@@ -22,14 +22,15 @@ def OnIdle():
         transport.start()
     elif command == 3:
         transport.stop()
-    elif command == 4:
+    elif command == 4 and not transport.isPlaying():
         transport.setSongPos(96, midi.SONGLENGTH_ABSTICKS)
-    if command == 1:
+    if command in (1, 4):
         playing = int(bool(transport.isPlaying()))
         ticks = transport.getSongPos(midi.SONGLENGTH_ABSTICKS)
-        print('Wavi state playing=%d ticks=%d' % (playing, ticks))
+        print('Wavi CC %d state playing=%d ticks=%d' % (command, playing, ticks))
         if device.isAssigned():
             payload = ('%d:%d' % (playing, ticks)).encode('ascii')
-            device.midiOutSysex(b'\xf0\x7dWR' + payload + b'\xf7')
+            header = b'\xf0\x7dWS' if command == 4 else b'\xf0\x7dWR'
+            device.midiOutSysex(header + payload + b'\xf7')
     else:
         print('Wavi dispatched CC %d' % command)
