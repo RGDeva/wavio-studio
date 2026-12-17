@@ -224,3 +224,29 @@ describe('workflow presentation', () => {
     expect(failed).toMatchObject({ stage: 'Failed', approvalToken: undefined, headline: 'Check release readiness stopped at “latest”: No confirmed project version is indexed.' });
   });
 });
+
+describe('spoken language the producer actually uses', () => {
+  it('ignores lead-in fillers and polite tails', () => {
+    expect(matchAgentIntent('Um, okay, which plugins am I missing?')).toEqual(matchAgentIntent('Which plugins am I missing?'));
+    expect(matchAgentIntent('hey wavi summarize this session thanks')).toEqual({ tool: 'project_summary' });
+  });
+  it('runs nothing when the request changes course partway', () => {
+    for (const text of ['Create a share link, actually never mind', 'Play the hook no wait the bridge', 'Approve the version, scratch that'])
+      expect(matchAgentIntent(text)).toEqual({ clarify: 'You changed course partway through. Say the one request you want.' });
+  });
+  it('asks about one collaborator at a time', () => {
+    expect(matchAgentIntent('What did Maya and Jordan change?')).toEqual({ clarify: 'One collaborator at a time. Ask “What did Maya change?”, then ask about the next person.' });
+  });
+});
+
+describe('cross-DAW and link phrasing parity with Wavi Agent', () => {
+  it('accepts “this” without naming the project, and “why can’t I open…”', () => {
+    expect(matchAgentIntent('What’s stopping this from opening in FL Studio?')).toEqual({ tool: 'cross_daw_blockers', fields: { targetDaw: 'fl-studio' } });
+    expect(matchAgentIntent('Why can’t I open this in REAPER?')).toEqual({ tool: 'cross_daw_blockers', fields: { targetDaw: 'reaper' } });
+    expect(matchAgentIntent('What’s preventing this from opening in another DAW?')).toEqual({ tool: 'cross_daw_blockers' });
+  });
+  it('routes a review link and its performance the same way the Agent does', () => {
+    expect(matchAgentIntent('Make a private review link for this version.')).toEqual({ tool: 'create_private_link' });
+    expect(matchAgentIntent('Show me how this link performed.')).toEqual({ tool: 'link_listener_analytics' });
+  });
+});
