@@ -12,14 +12,15 @@ This is an opt-in Studio main-process adapter; it does not add renderer controls
    swiftc -swift-version 5 native/fl-studio/WaviIAC.swift -o "$HOME/.local/bin/wavi-iac"
    export WAVI_FL_MIDI_HELPER="$HOME/.local/bin/wavi-iac"
    export WAVI_FL_MIDI_DESTINATION='IAC Driver Wavi Requests'
+   export WAVI_FL_MIDI_REPLY_SOURCE='IAC Driver Wavi Replies'
    ```
 
-   Start Studio with these variables. Its FL adapter dispatches `play`, `stop` and `seek-to-96-ticks` when configured. Command completion confirms submission to CoreMIDI, not a reply from FL. Keep other software off the dedicated buses, and use a disposable project for tests.
+   Start Studio with these variables. Its FL adapter dispatches `play` and `stop` once the request bus is configured. With a separate reply bus, `seek-to-96-ticks` requires FL to report a stopped playhead at tick 96. Keep other software off the dedicated buses, and use a disposable project for tests.
 
 To check FL's transport state separately, run:
 
 ```sh
-"$WAVI_FL_MIDI_HELPER" "$WAVI_FL_MIDI_DESTINATION" 1 'IAC Driver Wavi Replies'
+"$WAVI_FL_MIDI_HELPER" "$WAVI_FL_MIDI_DESTINATION" 1 "$WAVI_FL_MIDI_REPLY_SOURCE"
 ```
 
-This sends a CC query and waits for a SysEx reply carrying `playing:ticks`. FL queues CC inside `OnMidiIn`; `OnIdle` performs transport calls and sends the reply on the assigned output. There is no tempo or channel/track-name control.
+CC 1 queries transport state. CC 4 seeks while stopped and reports the resulting state. FL queues the CC in `OnMidiIn` and reads back `playing:ticks` in `OnIdle`. The helper waits up to two seconds for the matching SysEx reply. There is no tempo or channel/track-name control.
