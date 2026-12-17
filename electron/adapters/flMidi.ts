@@ -43,3 +43,15 @@ export const sendFlMidiTransport: NonNullable<DawAdapter['sendMidiTransport']> =
     });
   });
 };
+
+// The helper only emits a reply for the exact protocol operation and nonce.
+export async function requestFlRoomTransport(payload: string): Promise<string | null> {
+  const config = configuration();
+  if (!config?.replySource) return null;
+  const { helper, destination, replySource } = config;
+  return new Promise(resolve => {
+    execFile(helper, [destination, payload, replySource], { timeout: 3000 }, (error, stdout) => {
+      resolve(error ? null : stdout.trim());
+    });
+  });
+}

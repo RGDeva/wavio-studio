@@ -18,13 +18,17 @@ func name(_ endpoint: MIDIEndpointRef) -> String? {
 
 let args = CommandLine.arguments
 guard (args.count == 3 || args.count == 4),
-      args[1].hasPrefix("IAC Driver "), let command = UInt8(args[2])
-else { fail("Expected an IAC destination and a CC number") }
+      args[1].hasPrefix("IAC Driver ")
+else { fail("Expected an IAC destination and a command") }
+let command = UInt8(args[2])
+let room = args[2].split(separator: ":")
+let roomRequest = command == nil && room.count == 6 && ["arm", "go", "state"].contains(String(room[0])) &&
+    args[2].utf8.count <= 96 && args[2].utf8.allSatisfy { $0 >= 32 && $0 < 127 }
 let waitsForReply = args.count == 4
 guard waitsForReply
-    ? (command == 1 || command == 4) && args[3].hasPrefix("IAC Driver ") && args[1] != args[3]
-    : (2...4).contains(command)
-else { fail("Expected CC 2–4, or CC 1 or 4 with a separate IAC reply source") }
+    ? (command == 1 || command == 4 || roomRequest) && args[3].hasPrefix("IAC Driver ") && args[1] != args[3]
+    : command.map { (2...4).contains($0) } == true
+else { fail("Expected CC 2–4, or a query, seek or Room command with a separate IAC reply source") }
 let matches = (0..<MIDIGetNumberOfDestinations()).map { MIDIGetDestination($0) }.filter { name($0) == args[1] }
 guard matches.count == 1 else { fail("IAC destination not found uniquely: \(args[1])") }
 
@@ -33,7 +37,9 @@ var output = MIDIPortRef()
 var input = MIDIPortRef()
 let replied = DispatchSemaphore(value: 0)
 var frame: [UInt8] = []
-let header: [UInt8] = [0xf0, 0x7d, 87, command == 4 ? 83 : 82] // WS for seek, WR for query
+let header: [UInt8] = roomRequest
+    ? [0xf0, 0x7d, 87, 66] + Array("\(room[0]):\(room[1]):".utf8)
+    : [0xf0, 0x7d, 87, command == 4 ? 83 : 82]
 check(MIDIClientCreate("Wavi IAC" as CFString, nil, nil, &client))
 check(MIDIOutputPortCreate(client, "Wavi commands" as CFString, &output))
 if waitsForReply {
@@ -66,7 +72,11 @@ if waitsForReply {
 }
 var packets = MIDIPacketList()
 let first = MIDIPacketListInit(&packets)
-_ = MIDIPacketListAdd(&packets, MemoryLayout<MIDIPacketList>.size, first, 0, 3, [0xbf, 102, command])
+let bytes: [UInt8] = roomRequest
+    ? [0xf0, 0x7d, 87, 65] + Array(args[2].utf8) + [0xf7]
+    : [0xbf, 102, command!]
+guard MIDIPacketListAdd(&packets, MemoryLayout<MIDIPacketList>.size, first, 0, bytes.count, bytes) != nil
+else { fail("Could not construct IAC packet") }
 check(MIDISend(output, matches[0], &packets))
 if waitsForReply && replied.wait(timeout: .now() + .seconds(2)) != .success {
     fail("No SysEx reply from FL Studio")
