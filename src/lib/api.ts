@@ -131,7 +131,7 @@ export interface WaviAPI {
   room?: {
     size(mode: 'studio' | 'compact' | 'expanded'): Promise<void>;
     request(body: Record<string, unknown>): Promise<{ status: number; data?: unknown }>;
-    seek(projectId: string, versionId: string, commentId: string, confirmed?: number): Promise<{status: string; changed?: number}>;
+    seek(projectId: string, versionId: string, commentId: string, confirmed?: number): Promise<{status: string; changed?: number; target?: string}>;
   };
   readMediaBuffer?: (mediaUrl: string) => Promise<ArrayBuffer | null>;
   auth: {
