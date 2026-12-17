@@ -33,10 +33,11 @@ interface ActionHandlers {
   playLatestMix: (input: unknown) => Promise<PlayLatestMixResult>;
   runSavedSkill: (input: unknown) => SavedSkillResult;
   agentCommand?: (tool: AgentCommand, args: Record<string, unknown>) => Promise<AgentCommandResult>;
+  pinnedReviewVersion?: (projectId: string) => string | undefined;
 }
 
 type ActionDefinition = {
-  handler: Exclude<keyof ActionHandlers, 'agentCommand' | 'playSection'>;
+  handler: Exclude<keyof ActionHandlers, 'agentCommand' | 'playSection' | 'pinnedReviewVersion'>;
   argumentSchema: ArgumentSchema;
   permissions: string[];
   resultStatuses: Array<StudioActionResult['status']>;
@@ -81,6 +82,7 @@ const studioActions: Readonly<Record<string, ActionDefinition>> = {
 const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   find_latest_version: object({ projectId }),
   find_stem: object({ projectId, role: text(128) }),
+  find_room_contribution: object({ projectId, author: text(128), track: text(120) }),
   create_private_link: { oneOf: [
     object({ projectId, allowDownload: text(5), allowStream: text(5), allowComment: text(5), expiresAt: text(40) }, ['projectId']),
     object({ projectId, approvalToken: text(128) }),
@@ -135,6 +137,11 @@ export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: s
   };
 }
 
+export function typedRoomContribution(text: string, projectId: string | null): ActionProposalV1 | null {
+  const match = /^(?:please\s+)?find (?:the )?(harmony) (.+?) sent[.!?]*$/iu.exec(text.trim());
+  return match ? { version: 1, tool: 'find_room_contribution', arguments: { projectId, track: match[1], author: match[2] } } : null;
+}
+
 export function typedStudioAction(text: string, projectId: string | null): ActionProposalV1 | null {
   const command = text.trim();
   if (/^(?:please\s+)?play (?:the |my )?(?:latest|newest|most recent)(?: published)? mix[.!?]*$/iu.test(command)) {
@@ -143,7 +150,7 @@ export function typedStudioAction(text: string, projectId: string | null): Actio
   if (/^(?:please\s+)?(?:show(?: me)?|preview) (?:my |the )?export checklist[.!?]*$/iu.test(command)) {
     return { version: 1, tool: 'show_export_checklist', arguments: { projectId } };
   }
-  return typedSavedSkillAction(text, projectId) ?? typedCommentAction(text, projectId);
+  return typedRoomContribution(text, projectId) ?? typedSavedSkillAction(text, projectId) ?? typedCommentAction(text, projectId);
 }
 
 export async function executeTypedStudioAction(text: string, projectId: string | null, deps: {
@@ -196,6 +203,10 @@ export function createStudioActionExecutor(deps: ActionHandlers): ExecuteStudioA
       return { status: 'denied', reason: 'Invalid action arguments.' };
     }
     const handler = deps[definition.handler];
+    if (tool === 'navigate_to_comment') {
+      const versionId = deps.pinnedReviewVersion?.(args.projectId as string);
+      if (versionId) return deps.navigateToComment({ ...proposal.value, arguments: { ...args, versionId } });
+    }
     return handler(proposal.value);
   };
 }

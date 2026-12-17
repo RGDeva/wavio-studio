@@ -1,4 +1,5 @@
 import type { StudioActionResult } from '../../electron/studioActions';
+import { typedRoomContribution } from '../../electron/studioActions';
 
 export function playerHandoffReceipt(result: StudioActionResult, position?: unknown) {
   if (result.status !== 'opened_player') return null;
@@ -27,8 +28,7 @@ export type MeaningChoice = { chooseMeaning: { question: string; options: [Meani
 const reviewWords = new Set(['note', 'notes', 'comment', 'comments', 'feedback', 'message', 'messages', 'version', 'link']);
 
 // Mirrors WaviAgentCommand.swift: "Find the harmony Maya sent" can mean Maya's review note
-// about the harmony or a harmony stem file. Studio records note authors but not who sent a
-// file, so ask which one and never attribute the file to that person.
+// Outside a bound Room, local stem files lack an authenticated sender.
 function senderPhraseChoice(command: string): MeaningChoice | null {
   const m = /^(?:find|get|show(?: me)?) (?:the |that )?(\p{L}[\p{L}\p{N}-]*(?: \p{L}[\p{L}\p{N}-]*)??)(?: stems?| files?)? (?:that )?(\p{L}[\p{L}\p{M}.-]*) (?:sent|shared|uploaded)(?: (?:me|us))?$/iu.exec(command);
   if (!m) return null;
@@ -58,7 +58,7 @@ export function resolveMeaningAnswer(raw: string, options: MeaningOption[]): Mea
   return null;
 }
 
-export function matchAgentIntent(raw: string): AgentIntent | MeaningChoice | { clarify: string } | null {
+export function matchAgentIntent(raw: string, pinnedRoom = false): AgentIntent | MeaningChoice | { clarify: string } | null {
   const text = raw.trim().replace(/\s+/g, ' ').replace(/^please /i, '');
   if (!text || text.length > 500) return null;
   const command = text.replace(/[.!?]+$/, '');
@@ -68,6 +68,10 @@ export function matchAgentIntent(raw: string): AgentIntent | MeaningChoice | { c
   if ((m = /^(?:find|show(?: me)?|what is) (?:the )?(?:latest|newest|most recent) (?:version|revision)(?: (?:of|for|in) (.+))?$/i.exec(command))) {
     return { tool: 'find_latest_version', project: project(m[1]) };
   }
+  const contribution = pinnedRoom ? typedRoomContribution(command, null) : null;
+  if (contribution) return { tool: contribution.tool, fields: {
+    author: String(contribution.arguments.author), track: String(contribution.arguments.track),
+  } };
   const choice = senderPhraseChoice(command);
   if (choice) return choice;
   if (/^(?:find|show(?: me)?|locate|list) (?:(?:all(?: the)?|the|an?) )?stems?(?: (?:from|in|for) .+)?$/i.test(command)) return { clarify: 'Which stem role? Try “Show me all the vocal stems.”' };

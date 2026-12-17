@@ -12,6 +12,7 @@ type Receipt = {
   choices?: MeaningOption[];
   // Shown under the result when the chosen reading cannot be attributed, e.g. who sent a file.
   caveat?: string;
+  filePath?: string;
 };
 type Project = { id: string; project_name: string };
 type Version = { id: string; label: string; confirmed: number; version_type: string };
@@ -21,6 +22,7 @@ export function AgentComposer() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState('');
   const [active, setActive] = useState('');
+  const [roomProject, setRoomProject] = useState('');
   const [versions, setVersions] = useState<Version[]>([]);
   const [pair, setPair] = useState(['', '']);
   const [choosingPair, setChoosingPair] = useState(false);
@@ -47,6 +49,7 @@ export function AgentComposer() {
       }).catch(() => {});
     };
     const focus = () => inputRef.current?.focus();
+    const roomContext = (event: Event) => setRoomProject((event as CustomEvent<string>).detail);
     const activeProject = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
       setActive(id);
@@ -61,7 +64,7 @@ export function AgentComposer() {
       lastNote.current = null;
       recentProject.current = '';
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
-      setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false);
+      setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
       void refresh();
     }
     void refresh();
@@ -69,6 +72,7 @@ export function AgentComposer() {
     api.on('auth:account', clear);
     api.on('watcher:event', refresh);
     window.addEventListener('wavi:active-project', activeProject);
+    window.addEventListener('wavi:room-command-project', roomContext);
     return () => {
       mounted = false;
       epoch.current++;
@@ -78,6 +82,7 @@ export function AgentComposer() {
       api.off('auth:account', clear);
       api.off('watcher:event', refresh);
       window.removeEventListener('wavi:active-project', activeProject);
+      window.removeEventListener('wavi:room-command-project', roomContext);
     };
   }, []);
 
@@ -95,9 +100,9 @@ export function AgentComposer() {
     return () => { current = false; };
   }, [choosingPair, target]);
 
-  function update(id: number, stage: Stage, message?: string, evidence?: string[], approval?: ActionProposalV1) {
+  function update(id: number, stage: Stage, message?: string, evidence?: string[], approval?: ActionProposalV1, filePath?: string) {
     setReceipts(rows => rows.map(row => row.id === id ? {
-      ...row, stages: [...row.stages, stage], message, evidence, approval,
+      ...row, stages: [...row.stages, stage], message, evidence, approval, filePath,
     } : row));
   }
 
@@ -123,10 +128,12 @@ export function AgentComposer() {
       const handoff = playerHandoffReceipt(result, action.arguments.position);
       if (result.status === 'verified' && 'receipt' in result) {
         if (typeof projectId === 'string') recentProject.current = projectId;
-        update(id, 'Verified', result.receipt.summary, result.receipt.evidence);
+        update(id, 'Verified', result.receipt.summary, result.receipt.evidence, undefined, result.receipt.filePath);
       } else if (result.status === 'seek_verified') {
         if (typeof projectId === 'string') recentProject.current = projectId;
-        update(id, 'Verified', `Ableton Live confirmed playback at ${result.note?.timestampSeconds ?? 'the requested'} seconds.${result.warning ? ` ${result.warning}.` : ''}`, result.note ? [result.note.commentId] : undefined);
+        const daw = result.target === 'fl_studio' ? 'FL Studio' : 'Ableton Live';
+        const destination = result.note ? `${result.note.author}’s note at ${result.note.timestampSeconds}s` : 'the requested position';
+        update(id, 'Verified', `${daw} confirmed playback at ${destination}.${result.warning ? ` ${result.warning}.` : ''}`, result.note ? [result.note.versionId, result.note.commentId] : undefined);
       } else if (handoff) {
         if (typeof projectId === 'string') recentProject.current = projectId;
         update(id, handoff.stage, handoff.message, handoff.evidence);
@@ -168,7 +175,7 @@ export function AgentComposer() {
     }
     const id = ++sequence.current;
     setReceipts(rows => [{ id, text, stages: ['Requested'], caveat }, ...rows.map(row => ({ ...row, choices: undefined })).slice(0, 9)]);
-    const intent = matchAgentIntent(text);
+    const intent = matchAgentIntent(text, !!roomProject && target === roomProject);
     if (intent && 'chooseMeaning' in intent) {
       setInput('');
       setReceipts(rows => rows.map(row => row.id === id ? {
@@ -265,6 +272,9 @@ export function AgentComposer() {
         {latest && (
           <div aria-live="polite" className="mb-2 text-xs text-muted-foreground">
             <strong className="text-foreground">{latest.stages.at(-1)}</strong>{latest.message && ` · ${latest.message}`}
+            {latest.filePath && <button type="button" className="ml-2 underline" onClick={() => void api.shell.revealInFinder(latest.filePath!)}>
+              Reveal WAV
+            </button>}
           </div>
         )}
         <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (!latest?.approval) submit(); }}>

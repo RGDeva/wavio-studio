@@ -23,6 +23,7 @@ ALLOWED_CHANNELS.add('agent:focus');
 
 contextBridge.exposeInMainWorld('waviAPI', {
   room: {
+    agentContext: (input: unknown) => ipcRenderer.invoke('room:agentContext', input),
     size: (mode: string) => ipcRenderer.invoke('room:size', mode),
     request: (body: unknown) => ipcRenderer.invoke('room:request', body),
     seek: (projectId: string, versionId: string, commentId: string, confirmed?: number) =>

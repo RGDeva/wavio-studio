@@ -117,6 +117,7 @@ export interface SafeContribution {
 export type CopilotChatReply = string | {
   content: string;
   localOnly: true;
+  filePath?: string;
 } | {
   content: string;
   pendingConfirmation: { tool: string; params: Record<string, unknown>; summary: string };
@@ -129,6 +130,7 @@ export type PrioritizeResult =
 
 export interface WaviAPI {
   room?: {
+    agentContext?(input: { projectId: string; roomId: string; versionId: string } | null): Promise<void>;
     size(mode: 'studio' | 'compact' | 'expanded'): Promise<void>;
     request(body: Record<string, unknown>): Promise<{ status: number; data?: unknown }>;
     seek(projectId: string, versionId: string, commentId: string, confirmed?: number): Promise<{status: string; changed?: number; target?: string}>;
