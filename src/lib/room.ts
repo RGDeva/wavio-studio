@@ -5,9 +5,17 @@ export interface RoomEvent {
 }
 export interface Room {
   roomId: string; projectId: string; versionId: string; versionNumber: number; isHost: boolean;
+  canAccept?: boolean; canResolve?: boolean;
   mix: {assetId: string; sha256: string}; participants: {name: string; isHost: boolean}[];
   events: RoomEvent[]; nextAfter: number;
 }
+export function roomActions(room: Pick<Room, 'canAccept' | 'canResolve'>, connected: boolean) {
+  return {
+    canAccept: connected && room.canAccept === true,
+    canResolve: connected && room.canResolve === true,
+  };
+}
+
 export function roomCode(value: string) {
   return /^(?:wavi:\/\/room\/)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\/?$/i.exec(value.trim())?.[1].toLowerCase();
 }

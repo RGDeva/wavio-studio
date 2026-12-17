@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Send, Play, Check, Reply } from 'lucide-react';
 import { api } from '../lib/api';
-import { bar, clock, readTime, type Room, type RoomEvent } from '../lib/room';
+import { bar, clock, readTime, roomActions, type Room, type RoomEvent } from '../lib/room';
 import { request, audioUrl, type AudioData } from '../lib/roomClient';
 import type { Project } from '../types';
 import { Button } from './ui/Button';
@@ -28,6 +28,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
   const pending = useRef<{key:string;id:string}>();
   const {roomId,versionId,events} = room;
   const seconds = stamp === null ? position : readTime(stamp);
+  const { canAccept, canResolve } = roomActions(room, connected);
   const canSeek = project && room.isHost && room.projectId === project.cloud_id && /[.]als$/i.test(project.file_path);
   useEffect(() => {
     let active = true;
@@ -110,7 +111,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
             })}>{busy ? 'Transferring…' : 'Load preview'}</Button> : <div className="flex flex-wrap gap-1">
               <Button size="compact" onClick={() => swap(false,mix)}>A · Mix</Button>
               <Button size="compact" onClick={() => swap(true,variation.url)}>B · Verified WAV</Button>
-              {!room.isHost && !accepted && <Button size="compact" disabled={!connected || busy || !audition} onClick={() => run(() => post('accept',{targetId:e.id}))}>Accept</Button>}
+              {canAccept && !room.isHost && !accepted && <Button size="compact" disabled={!connected || busy || !audition} onClick={() => run(() => post('accept',{targetId:e.id}))}>Accept</Button>}
               {accepted && <a className="py-1 text-primary" download="Harmony.wav" href={variation.url}>Save WAV · drag from Finder into FL manually</a>}
             </div>}
           </article>;
@@ -127,7 +128,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
             <Button size="compact" variant="ghost" disabled={!mix} onClick={() => play(at)}><Play/>Play here</Button>
             {resolved ? <span className="text-xs text-primary">Resolved</span> : <>
               <Button size="compact" variant="ghost" onClick={() => setReply(e)}><Reply/>Reply</Button>
-              <Button size="compact" variant="ghost" disabled={busy || !connected} onClick={() => run(() => post('resolve',{targetId:e.id}))}><Check/>Resolve</Button>
+              {canResolve && <Button size="compact" variant="ghost" disabled={busy || !connected} onClick={() => run(() => post('resolve',{targetId:e.id}))}><Check/>Resolve</Button>}
             </>}
           </div>
         </article>;
