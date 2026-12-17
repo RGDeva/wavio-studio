@@ -2,17 +2,18 @@ import { randomUUID } from 'node:crypto';
 
 export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private_link'
   | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics'
-  | 'list_stems' | 'open_in_ableton' | 'list_unresolved_comments' | 'list_recent_projects' | 'download_activity';
+  | 'list_stems' | 'open_in_ableton' | 'list_unresolved_comments' | 'list_recent_projects' | 'download_activity'
+  | 'find_room_contribution';
 
 export type AgentCommandResult =
-  | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[] } }
+  | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string } }
   | { status: 'preview'; approval: { token: string; summary: string } }
   | { status: 'denied' | 'unavailable' | 'not_found' | 'ambiguous' | 'expired' | 'failed' | 'unsupported'; reason: string; evidence?: string[] };
 
 export type LinkOptions = { allowDownload: boolean; expiresAt: string | null };
 type Failure = Extract<AgentCommandResult, { reason: string }>;
 type LinkPlan = { fingerprint: string; summary: string };
-type Observed = { summary: string; evidence: string[]; downloads?: number; linkCount?: number };
+type Observed = { summary: string; evidence: string[]; downloads?: number; linkCount?: number; filePath?: string };
 type LinkCommands = {
   preview: (id: string) => Promise<LinkPlan | Failure>;
   create: (id: string, options: LinkOptions, fingerprint: string) => Promise<Observed | Failure>;
@@ -68,6 +69,7 @@ interface CommandDependencies {
   files: (id: string) => IndexedFile[];
   package: (id: string) => Promise<{ root: string; assets: number } | null>;
   links?: LinkCommands;
+  roomContribution?: (projectId: string, author: string, track: string, current: () => boolean) => Promise<Observed | Failure>;
   now?: () => number;
 }
 
@@ -93,6 +95,14 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     if (!project) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
     const receipt = (summary: string, evidence: string[]): AgentCommandResult =>
       ({ status: 'verified', receipt: { tool, projectId, summary, evidence } });
+    if (tool === 'find_room_contribution') {
+      if (!deps.roomContribution) return { status: 'unsupported', reason: 'Room contributions are unavailable.' };
+      const result = await deps.roomContribution(projectId, args.author as string, args.track as string, () => deps.session() === session);
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result : { status: 'verified', receipt: {
+        tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath,
+      } };
+    }
     if (tool === 'list_unresolved_comments') {
       return { status: 'unsupported', reason: 'The desktop review-note contract does not expose whether comments are resolved. Open the project’s review notes instead.' };
     }

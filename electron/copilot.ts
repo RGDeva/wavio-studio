@@ -17,10 +17,10 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 // ── Window management ─────────────────────────────────────────────────────────
 
-export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction, focusAgent: () => void) {
+export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction, focusAgent: () => void, selectedProject: () => string | null = () => null) {
   _store = store;
   registerHotkey(focusAgent);
-  registerIpcHandlers(answerMixQuestion, executeStudioAction);
+  registerIpcHandlers(answerMixQuestion, executeStudioAction, selectedProject);
 }
 
 function createOverlayWindow() {
@@ -222,7 +222,11 @@ export async function buildProjectContext(requestedProjectId?: string | null): P
 
 // ── IPC Handlers ──────────────────────────────────────────────────────────────
 
-function registerIpcHandlers(answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction) {
+function registerIpcHandlers(
+  answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>,
+  executeStudioAction: ExecuteStudioAction,
+  selectedProject: () => string | null,
+) {
   if (_ipcRegistered) return;
   _ipcRegistered = true;
   ipcMain.handle('copilot:close', () => {
@@ -269,12 +273,19 @@ function registerIpcHandlers(answerMixQuestion: (question: string, projectId: st
     const token = getAuthToken();
     const latest = messages.at(-1);
     if (latest?.role === 'user' && typeof latest.content === 'string') {
-      const action = await executeTypedStudioAction(latest.content, context?.projectId ?? null, {
+      const action = await executeTypedStudioAction(latest.content, selectedProject() ?? context?.projectId ?? null, {
         projects: () => token ? (getProjects() as Array<{ id: string; project_name: string }>)
           .map(project => ({ id: project.id, name: project.project_name })) : [],
         execute: executeStudioAction,
       });
       if (action) {
+        if (action.tool === 'find_room_contribution') {
+          return action.result.status === 'verified' ? {
+            localOnly: true, content: action.result.receipt.summary, filePath: action.result.receipt.filePath,
+          } : {
+            localOnly: true, content: 'reason' in action.result ? action.result.reason : 'WAV verification unavailable.',
+          };
+        }
         return {
           localOnly: true,
           content: action.tool === 'run_saved_skill' || action.tool === 'show_export_checklist'

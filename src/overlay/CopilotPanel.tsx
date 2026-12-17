@@ -145,6 +145,7 @@ export function CopilotPanel() {
         );
         if (typeof reply === 'object' && reply !== null && 'localOnly' in reply) {
           localOnly = true;
+          if (reply.filePath) toolOutputs.push({ toolName: 'find_room_contribution', status: 'done', filePath: reply.filePath });
           return reply.content;
         }
         return typeof reply === 'string'

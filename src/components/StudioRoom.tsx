@@ -43,6 +43,17 @@ function Workspace({local}: {local?: Props}) {
   const companion = mode !== 'studio';
   const connected = connection === 'Connected';
   const expand = mode === 'expanded';
+  const commandRoomId = bound && connected && room?.isHost && project?.cloud_id === room.projectId ? room.roomId : null;
+  const commandVersionId = commandRoomId ? room?.versionId : null;
+  useEffect(() => {
+    if (!commandRoomId || !commandVersionId || !project?.id) return;
+    void api.room?.agentContext?.({ projectId: project.id, roomId: commandRoomId, versionId: commandVersionId });
+    window.dispatchEvent(new CustomEvent('wavi:room-command-project', { detail: project.id }));
+    return () => {
+      void api.room?.agentContext?.(null);
+      window.dispatchEvent(new CustomEvent('wavi:room-command-project', { detail: '' }));
+    };
+  }, [commandRoomId, commandVersionId, project?.id]);
   useEffect(() => {
     if (!project || !checkpoints.getCheckpoint) return;
     let active = true;
