@@ -56,7 +56,11 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
     pending.current = undefined;
   }
   const play = (at:number) => {
-    if (!player.current) return;
+    if (!player.current || !mix) return;
+    if (audition) {
+      setAudition(false);
+      player.current.src = mix;
+    }
     player.current.currentTime = at;
     void player.current.play().catch(() => setNotice('Cannot play this audio.'));
   };
