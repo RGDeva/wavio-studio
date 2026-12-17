@@ -108,8 +108,23 @@ export function resolveCollaboratorReference(
   return { author: lastCollaborator.name };
 }
 
+/** Spoken lead-ins and tails that carry no meaning ("um, okay, find…", "…thanks"). Mirrors Wavi Agent's removingSpokenFillers. */
+export function removeSpokenFillers(command: string): string {
+  return command
+    .replace(/^(?:(?:uh+|um+|erm|hmm|so|okay|ok|alright|hey wavi|hey|wavi),?\s+)+/i, '')
+    .replace(/(?:,?\s+(?:uh+|um+|please|thanks|thank you))+$/i, '');
+}
+
+/** "Create a link, actually never mind": the producer changed course, so neither half is safe to run. Mirrors Wavi Agent's containsSelfCorrection. */
+export function containsSelfCorrection(command: string): boolean {
+  return /(?:^|[\s,;])(?:no wait|wait no|actually no|actually,? (?:don['’]?t|never ?mind|cancel)|never ?mind|scratch that|cancel that|forget (?:it|that)|don['’]?t do (?:it|that))(?:$|[\s,.;!?])/i.test(command);
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
-  const text = raw.trim().replace(/\s+/g, ' ').replace(/^please /i, '');
+  const collapsed = raw.trim().replace(/\s+/g, ' ');
+  if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
+  const trailing = /[.!?]*$/.exec(collapsed)?.[0] ?? '';
+  const text = removeSpokenFillers(collapsed.replace(/^please /i, '').replace(/[.!?]+$/, '')) + trailing;
   if (!text || text.length > 500) return null;
   const command = text.replace(/[.!?]+$/, '');
   const project = (value?: string) => value && !/^(?:(?:this|the|my|current) project)$/i.test(value)
@@ -163,8 +178,8 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
       || /^(?:which|what) (?:files|samples|plugins|plug-ins|dependencies) are missing$/i.test(command)) {
     return { tool: 'missing_dependencies' };
   }
-  if ((m = /^what(?:['’]s| is) (?:preventing|stopping|keeping|blocking) (?:this|the|my) (?:project|session) from opening in (.+)$/i.exec(command))
-      || (m = /^can (?:i|we|someone) open (?:this|the|my) (?:project|session) in (.+)$/i.exec(command))
+  if ((m = /^what(?:['’]s| is) (?:preventing|stopping|keeping|blocking) (?:this|the|my)(?: (?:project|session))? from opening in (.+)$/i.exec(command))
+      || (m = /^(?:can|why can(?:['’]t|not)) (?:i|we|someone) open (?:this|the|my)(?: (?:project|session))? in (.+)$/i.exec(command))
       || (m = /^why can(?:['’]t|not) (.+?) open (?:this|the|my) (?:project|session)$/i.exec(command))) {
     const target = m[1].replace(/^(?:an?|the) /i, '');
     if (/^(?:another|a different|other) daw$/i.test(target)) return { tool: 'cross_daw_blockers' };
@@ -176,6 +191,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
       || /^what(?:['’]s| is) in this (?:project|session)$/i.test(command)
       || /^(?:session|project) summary$/i.test(command)) {
     return { tool: 'project_summary' };
+  }
+  if (/^what (?:did|have) \p{L}+ (?:and|&) \p{L}+ (?:change|changed|do|done|say|said)(?: .+)?$/iu.test(command)) {
+    return { clarify: 'One collaborator at a time. Ask “What did Maya change?”, then ask about the next person.' };
   }
   if ((m = /^what (?:did|has) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?) (?:change|changed|do|done|say|said|note|noted|leave|left)(?: (?:on|in|to) (?:this|the) (?:project|version|mix|session))?$/iu.exec(command))
       && !/^(?:you|i|we|it|this|that)$/i.test(m[1])) {
@@ -246,6 +264,12 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   if ((m = /^(?:create|make|generate) (?:a )?private (?:share )?lin[kc] (?:with|for|including) (?:the )?(?:(?:latest|newest) mix and )?stems(?: (?:from|in|for) (.+))?$/i.exec(command))) {
     return { tool: 'create_private_link', project: project(m[1]) };
   }
+  // "Make a private review link for this version": the link preview names the version it pins
+  // and nothing is created until the producer confirms. Mirrors Wavi Agent.
+  if (/^(?:create|make|generate) (?:a )?private (?:review |share )?lin[kc](?: (?:for|of) (?:this|the latest|the current) (?:version|mix))?$/i.test(command)) {
+    return { tool: 'create_private_link' };
+  }
+  if (/^(?:show me |tell me )?how (?:did |is |has )?(?:this|the|my) (?:review |share )?link (?:performed|perform|doing|done)$/i.test(command)) return { tool: 'link_listener_analytics' };
   if ((m = /^(?:prepare|package) (?:(?:this|the|my) project|(.+?)) for (?:an? )?(?:FL|F L) Studio collaborator$/i.exec(command))) {
     return { tool: 'prepare_fl_studio_package', project: m[1] };
   }
