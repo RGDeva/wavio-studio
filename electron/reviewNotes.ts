@@ -275,7 +275,7 @@ export function createReviewNotesService(deps: {
       const resolved = { ...note, projectId, versionId: version.versionId };
       if (deps.seekAbleton) {
         const verified = await deps.seekAbleton(projectId, note.timestampSeconds, current);
-        if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+        if (!accountCurrent()) return { status: 'denied', reason: 'The Studio session changed.' };
         if (verified) {
           const mixTimestamp = Date.parse(version.publishedAt ?? note.createdAt ?? '');
           return {
@@ -285,7 +285,8 @@ export function createReviewNotesService(deps: {
           };
         }
       }
-      const opened = await openPlayer(version.playerUrl, current, note.timestampSeconds);
+      if (!current()) return { status: 'denied', reason: 'The Studio session changed.' };
+      const opened = await openPlayer(version.playerUrl, accountCurrent, note.timestampSeconds);
       return opened.status === 'denied' ? opened : { ...opened, note: resolved };
     },
   };

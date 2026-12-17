@@ -44,6 +44,25 @@ function setup(session = {}, payload: object = { projectId, commentId }, action 
 }
 
 describe('paired Remote command processing', () => {
+  it.each(['seek_verified', 'opened_player', 'failed'])('preserves %s across expiry after dispatch', async status => {
+    const { receiver, seekAbleton, openExternal, acks } = setup();
+    const clock = vi.spyOn(Date, 'now');
+    const expire = () => clock.mockReturnValue(Date.now() + 120000);
+    try {
+      seekAbleton.mockImplementationOnce(async () => {
+        if (status !== 'opened_player') expire();
+        return status === 'seek_verified' ? { modifiedAtMs: null } : null;
+      });
+      openExternal.mockImplementationOnce(async () => { expire(); });
+      await receiver.pollAndExecute();
+      expect(openExternal).toHaveBeenCalledTimes(status === 'opened_player' ? 1 : 0);
+      if (status === 'failed') expect(acks[1].status).toBe('failed');
+      else expect(acks[1]).toMatchObject({ status: 'completed', receipt: { status } });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('blocks seek and fallback when pairing expires while loading notes', async () => {
     const { receiver, list, seekAbleton, openExternal, acks } = setup();
     const clock = vi.spyOn(Date, 'now');
