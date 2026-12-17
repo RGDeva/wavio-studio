@@ -61,6 +61,7 @@ const VALID_ACTIONS = new Set<string>([
 ]);
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const PLAY_REQUEST_MAX_AGE_MS = 120_000;
 
 interface ReceiverOptions {
   getToken: () => string | null;
@@ -170,13 +171,17 @@ export class StudioRemoteReceiver {
   }
 
   private async playComment(cmd: RemoteCommandRecord, current: () => boolean) {
-    const { projectId, commentId } = cmd.payload ?? {};
+    const { projectId, versionId, commentId } = cmd.payload ?? {};
     if (typeof projectId !== 'string' || !uuid.test(projectId) ||
+        (versionId !== undefined && (typeof versionId !== 'string' || !uuid.test(versionId))) ||
         typeof commentId !== 'string' || !uuid.test(commentId)) {
       throw new Error('Select a cloud project and review comment by ID.');
     }
+    const requestTime = Date.parse(cmd.created_at);
+    const fresh = () => Number.isFinite(requestTime) && Date.now() - requestTime < PLAY_REQUEST_MAX_AGE_MS;
+    if (!fresh()) throw new Error('Remote navigation request expired.');
     const session = (await this.listSessions()).find(s => s.id === cmd.session_id);
-    if (!current() || !session || session.desktop_device_id !== this.deviceId ||
+    if (!current() || !fresh() || !session || session.desktop_device_id !== this.deviceId ||
         session.status !== 'active' || session.revoked_at !== null ||
         !(Date.parse(session.expires_at) > Date.now()) || !Array.isArray(session.scopes) ||
         !session.scopes.includes('comments:navigate') || !session.scopes.includes('transport:control')) {
@@ -187,8 +192,10 @@ export class StudioRemoteReceiver {
     if (matches.length !== 1) throw new Error('No unique local project for this comment.');
     const expiresAt = Date.parse(session.expires_at);
     const result = await this.opts.navigate({
-      version: 1, tool: 'navigate_to_comment', arguments: { projectId: matches[0].id, commentId },
-    }, false, () => current() && Date.now() < expiresAt);
+      version: 1, tool: 'navigate_to_comment', arguments: {
+        projectId: matches[0].id, commentId, ...(versionId !== undefined && { versionId }),
+      },
+    }, false, () => current() && fresh() && Date.now() < expiresAt);
     if (result.status !== 'seek_verified' && result.status !== 'opened_player') {
       throw new Error('Comment navigation was not confirmed.');
     }
