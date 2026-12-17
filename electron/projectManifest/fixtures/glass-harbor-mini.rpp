@@ -1,0 +1,39 @@
+<REAPER_PROJECT 0.1 "7.15/macOS-arm64" 1702800000
+  RIPPLE 0
+  TEMPO 92 4 4
+  <TRACK {A1B2C3D4-0000-0000-0000-000000000001}
+    NAME "Lead Vox"
+    <FXCHAIN
+      SHOW 0
+      <VST "VST3: Pro-Q 3 (FabFilter)" "FabFilter Pro-Q 3.vst3" 0 "" 1234<56789> ""
+        ZXE=
+      >
+      <JS "utility/volume" ""
+        0 - - - -
+      >
+    >
+    <ITEM
+      POSITION 0
+      <SOURCE WAVE
+        FILE "Media/Lead Vox-001.wav"
+      >
+    >
+  >
+  <TRACK {A1B2C3D4-0000-0000-0000-000000000002}
+    NAME "Keys"
+    <FXCHAIN
+      <VST "VSTi: Keyscape (Spectrasonics)" "Keyscape.vst" 0 "" 1234 ""
+        ZXE=
+      >
+      <VST "VST: ReaEQ (Cockos)" "reaeq.vst.dylib" 0 "" 1234 ""
+        ZXE=
+      >
+    >
+    <ITEM
+      POSITION 4
+      <SOURCE MIDI
+        HASDATA 1 960 QN
+      >
+    >
+  >
+>

@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Ableton MajorVersion="5" MinorVersion="12.0_12049" Creator="Ableton Live 12.0.5">
+  <LiveSet>
+    <Tracks>
+      <AudioTrack Id="8">
+        <Name><EffectiveName Value="Lead Vox" /><UserName Value="Lead Vox" /></Name>
+        <DeviceChain>
+          <MainSequencer>
+            <Sample><ArrangerAutomation><Events>
+              <AudioClip Id="0" Time="0">
+                <SampleRef><FileRef>
+                  <RelativePathType Value="3" />
+                  <RelativePath Value="Samples/Recorded/Lead Vox 0001.wav" />
+                  <Path Value="/Users/producer/Music/Glass Harbor Project/Samples/Recorded/Lead Vox 0001.wav" />
+                </FileRef></SampleRef>
+              </AudioClip>
+            </Events></ArrangerAutomation></Sample>
+          </MainSequencer>
+          <DeviceChain><Devices>
+            <Eq8 Id="1"><On><Manual Value="true" /></On></Eq8>
+            <PluginDevice Id="2">
+              <PluginDesc><Vst3PluginInfo Id="0">
+                <Name Value="Pro-Q 3" /><DeviceCreator Value="FabFilter" />
+              </Vst3PluginInfo></PluginDesc>
+            </PluginDevice>
+          </Devices></DeviceChain>
+        </DeviceChain>
+      </AudioTrack>
+      <AudioTrack Id="9">
+        <Name><EffectiveName Value="Harmony (Maya)" /><UserName Value="Harmony (Maya)" /></Name>
+        <DeviceChain>
+          <MainSequencer>
+            <Sample><ArrangerAutomation><Events>
+              <AudioClip Id="0" Time="16">
+                <SampleRef><FileRef>
+                  <RelativePathType Value="3" />
+                  <RelativePath Value="Samples/Imported/Harmony_Maya_v2.wav" />
+                  <Path Value="/Users/producer/Music/Glass Harbor Project/Samples/Imported/Harmony_Maya_v2.wav" />
+                </FileRef></SampleRef>
+              </AudioClip>
+            </Events></ArrangerAutomation></Sample>
+          </MainSequencer>
+          <DeviceChain><Devices>
+            <PluginDevice Id="3">
+              <PluginDesc><AuPluginInfo Id="0">
+                <Name Value="Soothe2" /><Manufacturer Value="oeksound" />
+              </AuPluginInfo></PluginDesc>
+            </PluginDevice>
+          </Devices></DeviceChain>
+        </DeviceChain>
+      </AudioTrack>
+      <MidiTrack Id="10">
+        <Name><EffectiveName Value="Drums" /><UserName Value="" /></Name>
+        <DeviceChain>
+          <MainSequencer><ClipTimeable><ArrangerAutomation><Events>
+            <MidiClip Id="0" Time="0" /><MidiClip Id="1" Time="32" />
+          </Events></ArrangerAutomation></ClipTimeable></MainSequencer>
+          <DeviceChain><Devices>
+            <PluginDevice Id="4">
+              <PluginDesc><VstPluginInfo Id="0">
+                <PlugName Value="Battery 4" />
+              </VstPluginInfo></PluginDesc>
+            </PluginDevice>
+          </Devices></DeviceChain>
+        </DeviceChain>
+      </MidiTrack>
+      <ReturnTrack Id="11">
+        <Name><EffectiveName Value="A-Reverb" /><UserName Value="" /></Name>
+        <DeviceChain><DeviceChain><Devices><Reverb Id="5" /></Devices></DeviceChain></DeviceChain>
+      </ReturnTrack>
+    </Tracks>
+    <MasterTrack>
+      <DeviceChain><Mixer>
+        <Tempo><LomId Value="0" /><Manual Value="92" /></Tempo>
+      </Mixer></DeviceChain>
+    </MasterTrack>
+  </LiveSet>
+</Ableton>
