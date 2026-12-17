@@ -85,6 +85,7 @@ export default defineConfig({
       'electron/adapters/flMidi.test.ts',
       'electron/flRoomSeek.test.ts',
       'electron/roomContributionLookup.test.ts', 'electron/projectManifest/projectManifest.test.ts',
+    'electron/projectIntelligence/intelligence.test.ts',
       'electron/crossDaw.test.ts',
       'src/lib/returnAffordance.test.ts',
       'electron/brain/retrieval.test.ts',

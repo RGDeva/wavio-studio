@@ -20,6 +20,7 @@ import { registerAbletonHandlers } from './ableton';
 import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createFlRoomSeek } from './flRoomSeek';
 import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
+import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import { StudioRemoteReceiver } from './remoteReceiver';
@@ -2240,6 +2241,30 @@ const executeStudioAction = createStudioActionExecutor({
         });
     },
     versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
+    versionHistory: id => getVersionsByProject(id, 'history') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
+    reviewVersions: projectId => reviewNotes.publishedNotes(projectId),
+    manifest: async projectId => {
+      // Read-only: the project file is parsed, plug-in folder names are listed, nothing is written.
+      const row = getProjectById(projectId) as { project_name: string; file_path: string; daw_type: string | null } | undefined;
+      if (!row) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
+      const files = getFilesByProject(projectId) as Array<{ file_name: string; file_path: string; role?: string | null; local_status?: string | null }>;
+      const projectFolder = path.dirname(row.file_path);
+      return buildManifestFromDisk({
+        dawId: getAdapterForProject(row.daw_type, row.file_path).id,
+        projectName: row.project_name,
+        projectFilePath: row.file_path,
+        indexedFiles: files.map(file => {
+          const relative = path.relative(projectFolder, file.file_path);
+          return {
+            fileName: file.file_name,
+            ...(relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? { relativePath: relative.split(path.sep).join('/') } : {}),
+            role: file.role ?? null,
+            status: file.local_status ?? null,
+          };
+        }),
+        installedPlugins: await scanMacPluginFolders(),
+      });
+    },
     versionPair: (id, first, second) => getConfirmedProjectVersionPair(id, first, second) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     recentProjects: since => getRecentProjectRowsDb(since) as { id: string; project_name: string }[],
     openAbleton: async (source, current) => {

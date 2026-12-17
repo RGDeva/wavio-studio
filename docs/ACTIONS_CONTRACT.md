@@ -80,6 +80,34 @@ requested project is open. With Live disconnected, the response is:
       "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
     },
     {
+      "tool": "project_summary",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_project_file","read_installed_plugin_names","read_review_notes"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
+      "tool": "missing_dependencies",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_project_file","read_installed_plugin_names"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
+      "tool": "cross_daw_blockers",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"targetDaw":{"type":"string","maxLength":32,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_project_file"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
+      "tool": "collaborator_activity",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","author"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_review_notes"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
       "tool": "create_private_link",
       "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"allowDownload":{"type":"string","maxLength":5,"pattern":"\\S"},"allowStream":{"type":"string","maxLength":5,"pattern":"\\S"},"allowComment":{"type":"string","maxLength":5,"pattern":"\\S"},"expiresAt":{"type":"string","maxLength":40,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","approvalToken"],"additionalProperties":false}]},
       "available": true,
@@ -95,7 +123,7 @@ requested project is open. With Live disconnected, the response is:
     },
     {
       "tool": "diff_versions",
-      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"firstVersionId":{"type":"string","maxLength":128,"pattern":"\\S"},"secondVersionId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","firstVersionId","secondVersionId"],"additionalProperties":false}]},
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"firstVersionId":{"type":"string","maxLength":128,"pattern":"\\S"},"secondVersionId":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","firstVersionId","secondVersionId"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"since":{"type":"string","maxLength":40,"pattern":"\\S"}},"required":["projectId","since"],"additionalProperties":false}]},
       "available": true,
       "permissions": ["read_project"],
       "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
@@ -228,7 +256,7 @@ from the observed state. An error or preview is not a receipt.
 | `find_latest_version` | — | Reads the latest confirmed project revision from Studio's local library. |
 | `find_stem` | `role` | Matches whole words in indexed stem filenames; multiple matches require clarification. |
 | `list_stems` | `role` | Lists matching indexed audio stems by whole words in their filenames. |
-| `diff_versions` | optional pair of `firstVersionId` and `secondVersionId` | Compares the two chosen or latest confirmed local revisions' recorded sizes and checksums, not tracks or plugins. Both explicit IDs must belong to the project. |
+| `diff_versions` | optional pair of `firstVersionId` and `secondVersionId`, or `since` (past timestamp) | Compares the two chosen or latest confirmed local revisions' recorded sizes and checksums, not tracks or plugins. Both explicit IDs must belong to the project. With `since`, compares the newest confirmed revision with the newest one created before that time; `not_found` says whether nothing is new or no older revision exists. |
 | `prepare_fl_studio_package` | optional `approvalToken` | Previews local package creation without writing. Present the preview to the user; only after explicit approval replay with the token (same project and session, single-use, two-minute expiry). Verifies the derived folder and copied assets; does not create a converted FL Studio project or share files. |
 | `create_private_link` | Preview: optional `allowDownload`, `allowStream`, `allowComment` (strings `"true"`/`"false"`), `expiresAt` (future timestamp). Confirm: only `approvalToken`. | Previews a scoped version with the dedicated mix and synced stems, honoring saved share exclusions. Explicit approval binds the files and permissions to the session for two minutes and is single-use. Private review requires streaming and comments; disabling either is explicitly rejected. Downloads default off and there is no default expiry. Studio lists the new link and reads its version files before reporting success. No invitations are sent. |
 | `play_section` | `commentId`, `author` with optional `commentId`, or `position` (`minutes:seconds`) with optional `versionId` | An author must resolve unambiguously before Studio can use a preferred note ID; without one, the author must have exactly one matching note. With a timestamp, opens the authorized version player. `opened_player` does not verify playback. Without context, returns `unavailable`. |
@@ -237,10 +265,16 @@ from the observed state. An error or preview is not a receipt.
 | `open_in_ableton` | — | Opens only an authorized indexed `.als` and verifies the active set through the Wavi control surface. |
 | `list_unresolved_comments` | — | Returns `unsupported`: the desktop review note response has no authoritative resolution field. |
 | `list_recent_projects` | no arguments, including no `projectId` | Lists local projects modified since Monday in the Studio machine's time zone. It does not attribute edits to a particular person. |
+| `project_summary` | — | One read-only summary from the project manifest (DAW, tempo, key, tracks, third-party plugins, indexed stems, missing resources), the authors of published review notes, and the last verified receipt this Studio session produced for the project. Says when notes or the project file could not be read instead of reporting zero. |
+| `missing_dependencies` | — | Missing audio references and indexed files are observed on disk. Missing plugins are inferred from installed bundle names (macOS plug-in folders); when the folders could not be read the plugins are reported as unchecked, not missing. FL Studio, Logic and Pro Tools project files are not read, so their plugins are `unavailable` with the reason. |
+| `cross_daw_blockers` | optional `targetDaw` (`ableton`, `fl-studio`, `reaper`, `logic`, `pro-tools`) | Explains why another DAW cannot open the native file, what a stem handoff keeps and loses, and which missing resources to fix first. Never claims format conversion. An unknown `targetDaw` returns `not_found`. |
+| `collaborator_activity` | `author` | Lists that author's published review notes, newest first. Exact or first-name match; more than one matching author returns `ambiguous`. Studio cannot see edits made inside the DAW session and says so. The receipt carries `collaborator` (the verified author) so a client can resolve a follow-up “she” or “they”. |
+
+A `find_room_contribution` or `collaborator_activity` receipt may include `collaborator`, the author Studio verified (a published note author or a checksum-verified Room sender). Clients must only bind pronouns to this value, never to a name parsed from a file or track.
 
 ### Studio Agent composer
 
-The authenticated desktop shell has a persistent Agent input. Use **Command+Shift+W** on macOS or **Control+Shift+W** elsewhere to focus it. Select a project or open its detail view for context. For “these two versions,” select both versions and submit again. Recent project and review-note references are session-local and are cleared on account changes. Canonical project facts remain in Studio's existing Project Brain store.
+The authenticated desktop shell has a persistent Agent input. Use **Command+Shift+W** on macOS or **Control+Shift+W** elsewhere to focus it. Select a project or open its detail view for context. For “these two versions,” select both versions and submit again. Recent project, review-note and collaborator references are session-local and are cleared on account changes. “What did she change?” resolves only to the last verified collaborator in the same project; otherwise the composer asks who. Canonical project facts remain in Studio's existing Project Brain store.
 
 The microphone button uses local Whisper only. Configure absolute paths with `WAVI_WHISPER_BINARY` and `WAVI_WHISPER_MODEL`, or use the existing `~/.wavi/whisper.cpp` layout (`build/bin/whisper-cli` and `models/ggml-base.en.bin`). The transcript is editable before sending a typed action. Voice does not fall back to cloud recognition; if the local setup is unavailable, type the command.
 

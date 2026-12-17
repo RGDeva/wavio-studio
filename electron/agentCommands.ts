@@ -1,19 +1,27 @@
 import { randomUUID } from 'node:crypto';
+import type { ProjectManifest } from './projectManifest/manifest';
+import type { ReviewVersion } from './reviewNotes';
+import {
+  baselineBefore, collaboratorActivity, crossDawBlockers, missingDependencies, projectSummary, type RecentAction,
+} from './projectIntelligence/intelligence';
 
 export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private_link'
   | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics'
   | 'list_stems' | 'open_in_ableton' | 'list_unresolved_comments' | 'list_recent_projects' | 'download_activity'
-  | 'find_room_contribution';
+  | 'find_room_contribution'
+  | 'project_summary' | 'missing_dependencies' | 'cross_daw_blockers' | 'collaborator_activity';
 
 export type AgentCommandResult =
-  | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string } }
+  | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
+    /** Collaborator the receipt verified, so a follow-up “she” resolves to a real author. */
+    collaborator?: string } }
   | { status: 'preview'; approval: { token: string; summary: string } }
   | { status: 'denied' | 'unavailable' | 'not_found' | 'ambiguous' | 'expired' | 'failed' | 'unsupported'; reason: string; evidence?: string[] };
 
 export type LinkOptions = { allowDownload: boolean; expiresAt: string | null };
 type Failure = Extract<AgentCommandResult, { reason: string }>;
 type LinkPlan = { fingerprint: string; summary: string };
-type Observed = { summary: string; evidence: string[]; downloads?: number; linkCount?: number; filePath?: string };
+type Observed = { summary: string; evidence: string[]; downloads?: number; linkCount?: number; filePath?: string; collaborator?: string };
 type LinkCommands = {
   preview: (id: string) => Promise<LinkPlan | Failure>;
   create: (id: string, options: LinkOptions, fingerprint: string) => Promise<Observed | Failure>;
@@ -64,20 +72,31 @@ interface CommandDependencies {
   project: (id: string) => { name: string; source: string } | null;
   versions: (id: string) => Version[];
   versionPair?: (projectId: string, first: string, second: string) => Version[];
+  /** Up to 50 recent versions, newest first, for "since yesterday" baselines. */
+  versionHistory?: (projectId: string) => Version[];
   recentProjects?: (since: string) => { id: string; project_name: string }[];
   openAbleton?: (source: string, current: () => boolean) => Promise<Observed | Failure>;
   files: (id: string) => IndexedFile[];
   package: (id: string) => Promise<{ root: string; assets: number } | null>;
   links?: LinkCommands;
   roomContribution?: (projectId: string, author: string, track: string, current: () => boolean) => Promise<Observed | Failure>;
+  /** Read-only project manifest (projectManifest/). Never writes the project. */
+  manifest?: (projectId: string) => Promise<ProjectManifest | Failure>;
+  /** Published review notes for the project, from the authenticated notes source. */
+  reviewVersions?: (projectId: string) => Promise<ReviewVersion[] | Failure>;
   now?: () => number;
 }
+
+const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
+/** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
+const RECENT_ACTION_LIMIT = 10;
 
 export function createAgentCommandExecutor(deps: CommandDependencies) {
   const approvals = new Map<string, { tool: AgentCommand; session: string; projectId: string; source: string; expires: number;
     link?: { fingerprint: string; options: LinkOptions } }>();
   const now = deps.now ?? Date.now;
-  return async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
+  const recentActionsByProject = new Map<string, RecentAction[]>();
+  const execute = async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
     const session = deps.session();
     if (!session) return { status: 'denied', reason: 'Sign in to Wavi Studio first.' };
     if (tool === 'list_recent_projects') {
@@ -95,12 +114,39 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     if (!project) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
     const receipt = (summary: string, evidence: string[]): AgentCommandResult =>
       ({ status: 'verified', receipt: { tool, projectId, summary, evidence } });
+    if (INTELLIGENCE_TOOLS.has(tool)) {
+      const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>
+        result.status === 'verified'
+          ? { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
+            ...(result.collaborator ? { collaborator: result.collaborator } : {}) } }
+          : result;
+      if (tool === 'collaborator_activity') {
+        if (!deps.reviewVersions) return { status: 'unavailable', reason: 'Published review notes are unavailable.' };
+        const versions = await deps.reviewVersions(projectId);
+        if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+        return 'status' in versions ? versions : fromIntelligence(collaboratorActivity(args.author as string, versions));
+      }
+      if (!deps.manifest) return { status: 'unavailable', reason: 'Project inspection is unavailable.' };
+      const manifest = await deps.manifest(projectId);
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      if ('status' in manifest) return manifest;
+      if (tool === 'missing_dependencies') return fromIntelligence(missingDependencies(manifest));
+      if (tool === 'cross_daw_blockers') return fromIntelligence(crossDawBlockers(manifest, args.targetDaw as string | undefined));
+      const reviewVersions = deps.reviewVersions ? await deps.reviewVersions(projectId) : null;
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return fromIntelligence(projectSummary({
+        projectName: project.name, manifest,
+        reviewVersions: reviewVersions && !('status' in reviewVersions) ? reviewVersions : null,
+        recentActions: recentActionsByProject.get(projectId) ?? [],
+      }));
+    }
     if (tool === 'find_room_contribution') {
       if (!deps.roomContribution) return { status: 'unsupported', reason: 'Room contributions are unavailable.' };
       const result = await deps.roomContribution(projectId, args.author as string, args.track as string, () => deps.session() === session);
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result : { status: 'verified', receipt: {
         tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath,
+        ...(result.collaborator ? { collaborator: result.collaborator } : {}),
       } };
     }
     if (tool === 'list_unresolved_comments') {
@@ -142,8 +188,24 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const first = args.firstVersionId as string | undefined;
       const second = args.secondVersionId as string | undefined;
       if (first && first === second) return { status: 'denied', reason: 'Choose two different versions.' };
-      const versions = (first && second ? deps.versionPair?.(projectId, first, second) ?? [] : deps.versions(projectId))
+      let versions = (first && second ? deps.versionPair?.(projectId, first, second) ?? [] : deps.versions(projectId))
         .filter(version => version.confirmed && version.version_type === 'project');
+      // "What changed since yesterday?": the newest version made before the cutoff is the baseline.
+      if (tool === 'diff_versions' && args.since !== undefined) {
+        if (!deps.versionHistory) return { status: 'unavailable', reason: 'Version history is unavailable.' };
+        versions = deps.versionHistory(projectId).filter(version => version.confirmed && version.version_type === 'project');
+        const cutoff = new Date(args.since as string);
+        if (!Number.isFinite(cutoff.getTime()) || cutoff.getTime() > now()) return { status: 'denied', reason: 'Provide a past date to compare since.' };
+        const pair = baselineBefore(versions, cutoff);
+        if (!pair) {
+          const day = cutoff.toISOString().slice(0, 10);
+          const newest = versions[0];
+          return { status: 'not_found', reason: newest && Date.parse(newest.created_at) < cutoff.getTime()
+            ? `No new confirmed version of ${project.name} since ${day}. The newest is ${newest.label}.`
+            : `No confirmed version of ${project.name} from before ${day} to compare against.` };
+        }
+        versions = [pair.latest, pair.baseline];
+      }
       const [latest, previous] = versions;
       if (!latest || (tool === 'diff_versions' && !previous)) {
         return { status: 'not_found', reason: tool === 'diff_versions' ? 'Two confirmed project versions are required.' : 'No confirmed project version is indexed.' };
@@ -202,5 +264,14 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     return result && result.assets > 0
       ? receipt(`Verified local FL Studio handoff: ${result.assets} assets in ${result.root}. Nothing was shared.`, [result.root])
       : { status: 'unavailable', reason: 'Studio could not verify a handoff with assets. A partial folder may exist.' };
+  };
+  return async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
+    const result = await execute(tool, args);
+    if (result.status === 'verified' && result.receipt.projectId && !INTELLIGENCE_TOOLS.has(tool)) {
+      const actions = recentActionsByProject.get(result.receipt.projectId) ?? [];
+      actions.unshift({ tool, summary: result.receipt.summary, at: new Date(now()).toISOString() });
+      recentActionsByProject.set(result.receipt.projectId, actions.slice(0, RECENT_ACTION_LIMIT));
+    }
+    return result;
   };
 }
