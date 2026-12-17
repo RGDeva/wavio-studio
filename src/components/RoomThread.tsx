@@ -4,10 +4,13 @@ import { api } from '../lib/api';
 import { bar, clock, readTime, roomActions, type Room, type RoomEvent } from '../lib/room';
 import { request, audioUrl, type AudioData } from '../lib/roomClient';
 import type { Project } from '../types';
+import type { DetailFile } from '../lib/projectDetailView';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 
-export function RoomThread({ room, project, connected }: { room: Room; project?: Project; connected: boolean }) {
+export function RoomThread({ room, project, files = [], connected }: {
+  room: Room; project?: Project; files?: DetailFile[]; connected: boolean;
+}) {
   const [body,setBody] = useState('');
   const [track,setTrack] = useState('Mix');
   const [stamp,setStamp] = useState<string | null>(null);
@@ -22,6 +25,8 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
   const [mix,setMix] = useState('');
   const [variation,setVariation] = useState<{id:string;url:string}>();
   const [audition,setAudition] = useState(false);
+  const [heardVariation,setHeardVariation] = useState('');
+  const [contribution,setContribution] = useState('');
   const [loading,setLoading] = useState(true);
   const player = useRef<HTMLAudioElement>(null);
   const thread = useRef<HTMLDivElement>(null);
@@ -29,7 +34,9 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
   const {roomId,versionId,events} = room;
   const seconds = stamp === null ? position : readTime(stamp);
   const { canAccept, canResolve } = roomActions(room, connected);
-  const canSeek = project && room.isHost && room.projectId === project.cloud_id && /[.]als$/i.test(project.file_path);
+  const returnable = files.filter(file => file.sync_status === 'synced' && file.cloud_asset_id && /[.]wav$/i.test(file.file_name));
+  const isFl = !!project && /[.]flp$/i.test(project.file_path);
+  const canSeek = project && room.isHost && room.projectId === project.cloud_id && (isFl || (bpm && /[.]als$/i.test(project.file_path)));
   useEffect(() => {
     let active = true;
     let url = '';
@@ -55,18 +62,23 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
     pending.current = undefined;
   }
   const play = (at:number) => {
-    if (!player.current) return;
+    if (!player.current || !mix) return;
+    if (audition) {
+      setAudition(false);
+      player.current.src = mix;
+    }
     player.current.currentTime = at;
     void player.current.play().catch(() => setNotice('Cannot play this audio.'));
   };
   const seek = (id:string, modified?:number) => run(async () => {
-    if (!project || !canSeek || !bpm) return;
+    if (!project || !canSeek) return;
     setConfirm(undefined);
     player.current?.pause();
     const result = await api.room!.seek(project.id,versionId,id,modified);
     if (result.status === 'changed' && result.changed !== undefined) setConfirm({id,modified:result.changed});
-    else setNotice(result.status === 'seek_verified' ? 'Live confirmed playback' : result.status === 'opened_player' ?
-      'Live not confirmed · opened review player' : 'Live not confirmed · check the Set and connection');
+    else if (result.status === 'seek_verified') setNotice(`${result.target === 'fl_studio' ? 'FL Studio' : 'Live'} confirmed playback`);
+    else setNotice(result.status === 'opened_player' ? 'Opened pinned review player' :
+      result.status === 'denied' ? 'Review access unavailable' : 'DAW playback unconfirmed. Use Play here for the pinned mix.');
   });
   const swap = (next:boolean, url:string) => {
     const el = player.current;
@@ -81,6 +93,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
     <section className="space-y-1 border-b border-border-subtle px-4 py-2 text-xs text-fg-secondary">
       <div className="truncate">Mix v{room.versionNumber} · {room.participants.map(p => p.name + (p.isHost ? ' (host)' : '')).join(', ')}</div>
       {mix ? <audio className="h-8 w-full" ref={player} src={audition ? variation?.url : mix} controls controlsList="nodownload"
+        onPlaying={e => { if (variation && e.currentTarget.src === variation.url) setHeardVariation(variation.id); }}
         onTimeUpdate={e => setPosition(e.currentTarget.currentTime)} /> : loading ? 'Loading pinned mix…' : 'Mix unavailable'}
       {!project ? <p>Pinned player · No local DAW bound</p> : mapping ? <form onSubmit={e => {
         e.preventDefault(); setBpm(Number(tempo)); setMapping(false);
@@ -102,7 +115,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
           const accepted = related.some(r => r.type === 'accept');
           return <article key={e.id} className="space-y-2 py-3 text-xs">
             <p className="font-medium">{e.track} update {accepted ? 'accepted' : 'available'}</p>
-            <p className="text-fg-secondary" title={e.sha256}>{e.author} · v{e.versionNumber} · {e.origin} · {e.sampleRate} Hz · {e.durationSeconds}s</p>
+            <p className="text-fg-secondary" title={e.sha256}>{e.author} · v{e.contributed ? room.versionNumber : e.versionNumber} · {e.origin} · {e.sampleRate} Hz · {e.durationSeconds}s</p>
             {variation?.id !== e.id ? <Button disabled={!connected || busy || !mix} onClick={() => run(async () => {
               const data = await request<AudioData>('media',{roomId,targetId:e.id});
               const url = audioUrl(data,e.sha256 ?? '');
@@ -111,8 +124,8 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
             })}>{busy ? 'Transferring…' : 'Load preview'}</Button> : <div className="flex flex-wrap gap-1">
               <Button size="compact" onClick={() => swap(false,mix)}>A · Mix</Button>
               <Button size="compact" onClick={() => swap(true,variation.url)}>B · Verified WAV</Button>
-              {canAccept && !room.isHost && !accepted && <Button size="compact" disabled={!connected || busy || !audition} onClick={() => run(() => post('accept',{targetId:e.id}))}>Accept</Button>}
-              {accepted && <a className="py-1 text-primary" download="Harmony.wav" href={variation.url}>Save WAV · drag from Finder into FL manually</a>}
+              {canAccept && room.isHost === (e.contributed === true) && !accepted && <Button size="compact" disabled={busy || heardVariation !== e.id} onClick={() => run(() => post('accept',{targetId:e.id}))}>Accept</Button>}
+              {accepted && <a className="py-1 text-primary" download={e.fileName || 'Harmony.wav'} href={variation.url}>Save WAV for manual placement</a>}
             </div>}
           </article>;
         }
@@ -124,7 +137,7 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
           <p className="break-words text-sm">{e.text}</p>
           {related.filter(r => r.type === 'reply').map(r => <p key={r.id} className="break-words border-l border-border pl-2 text-xs">{r.author} · {r.text}</p>)}
           <div className="flex flex-wrap gap-1">
-            {canSeek && bpm && <Button size="compact" variant="primary" disabled={busy || !connected} onClick={() => seek(e.id)}>Play in Live</Button>}
+            {canSeek && <Button size="compact" variant="primary" disabled={busy || !connected} onClick={() => seek(e.id)}>{isFl ? 'Play in FL Studio' : 'Play in Live'}</Button>}
             <Button size="compact" variant="ghost" disabled={!mix} onClick={() => play(at)}><Play/>Play here</Button>
             {resolved ? <span className="text-xs text-primary">Resolved</span> : <>
               <Button size="compact" variant="ghost" onClick={() => setReply(e)}><Reply/>Reply</Button>
@@ -134,6 +147,18 @@ export function RoomThread({ room, project, connected }: { room: Room; project?:
         </article>;
       })}
     </div>
+    {room.canContribute === true && <div className="flex gap-2 border-t border-border p-3">
+      <select aria-label="Synced harmony WAV" value={contribution} onChange={event => setContribution(event.target.value)}>
+        <option value="">Choose a synced WAV from this local project</option>
+        {returnable.map(file => <option key={file.id} value={file.cloud_asset_id!}>{file.file_name}</option>)}
+      </select>
+      <Button size="compact" disabled={!connected || busy || !returnable.some(file => file.cloud_asset_id === contribution)}
+        onClick={() => void run(async () => {
+          await post('contribute', { versionId, assetId: contribution, track: 'Harmony' });
+          setContribution('');
+          setNotice('Harmony returned to the pinned Room.');
+        })}>Return harmony</Button>
+    </div>}
     <form className="space-y-2 border-t border-border bg-layer-2 p-3 text-xs" onSubmit={event => {
       event.preventDefault();
       const time = stamp === null ? player.current?.currentTime ?? 0 : seconds;

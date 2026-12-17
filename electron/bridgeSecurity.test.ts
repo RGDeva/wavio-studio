@@ -331,6 +331,7 @@ describe('GET /v1/capabilities', () => {
       show_export_checklist: [{ projectId }, { projectId, previewId: 'preview-1' }],
       find_latest_version: [{ projectId }],
       find_stem: [{ projectId, role: 'bass' }],
+      find_room_contribution: [{ projectId, author: 'Maya', track: 'harmony' }],
       create_private_link: [{ projectId }, { projectId, allowDownload: 'true', allowStream: 'true', allowComment: 'true', expiresAt: '2030-01-01T00:00:00Z' }, { projectId, approvalToken: 'approval-1' }],
       play_section: [{ projectId }, { projectId, commentId: 'note-1' }, { projectId, author: 'Maya' }, { projectId, author: 'Maya', commentId: 'note-1' }, { projectId, position: '1:02' }, { projectId, position: '1:02', versionId: 'v1' }],
       diff_versions: [{ projectId }, { projectId, firstVersionId: 'v1', secondVersionId: 'v2' }],
@@ -361,7 +362,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
-    expect(handlers.agentCommand).toHaveBeenCalledTimes(17);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(18);
   });
 });
 

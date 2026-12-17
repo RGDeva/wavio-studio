@@ -43,6 +43,17 @@ function Workspace({local}: {local?: Props}) {
   const companion = mode !== 'studio';
   const connected = connection === 'Connected';
   const expand = mode === 'expanded';
+  const commandRoomId = bound && connected && room?.isHost && project?.cloud_id === room.projectId ? room.roomId : null;
+  const commandVersionId = commandRoomId ? room?.versionId : null;
+  useEffect(() => {
+    if (!commandRoomId || !commandVersionId || !project?.id) return;
+    void api.room?.agentContext?.({ projectId: project.id, roomId: commandRoomId, versionId: commandVersionId });
+    window.dispatchEvent(new CustomEvent('wavi:room-command-project', { detail: project.id }));
+    return () => {
+      void api.room?.agentContext?.(null);
+      window.dispatchEvent(new CustomEvent('wavi:room-command-project', { detail: '' }));
+    };
+  }, [commandRoomId, commandVersionId, project?.id]);
   useEffect(() => {
     if (!project || !checkpoints.getCheckpoint) return;
     let active = true;
@@ -114,7 +125,7 @@ function Workspace({local}: {local?: Props}) {
               <Button size="icon" variant="ghost" className="titlebar-no-drag" aria-label="Return to Studio" onClick={() => resize('studio')}><X/></Button></>}
           </header>
           <div className={expand ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} connected={connected}/> :
+            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} files={local?.files} connected={connected}/> :
               <section className="m-4 space-y-3 text-sm">
                 {!roomId ? <><p>Join with an invite</p><Input aria-label="Room link" className="w-full" placeholder="Paste Room link or ID" value={code} onChange={e => setCode(e.target.value)}/>
                   <Button variant="primary" disabled={!roomCode(code)} onClick={() => join(roomCode(code)!)}>Join Room</Button>

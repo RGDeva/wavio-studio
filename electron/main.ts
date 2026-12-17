@@ -18,6 +18,8 @@ import { SyncAgent } from './syncAgent';
 import { initCopilot, unregisterCopilot, toggleOverlay } from './copilot';
 import { registerAbletonHandlers } from './ableton';
 import { createAbletonNoteSeek } from './abletonNoteSeek';
+import { createFlRoomSeek } from './flRoomSeek';
+import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import { StudioRemoteReceiver } from './remoteReceiver';
@@ -921,7 +923,7 @@ app.whenReady().then(async () => {
     mainWindow.show();
     mainWindow.focus();
     mainWindow.webContents.send('agent:focus');
-  });
+  }, () => agentSelectedProjectId);
   registerAbletonHandlers();
   startBridgeServer(executeStudioAction, () => getDecryptedToken()
     ? (getProjects() as Array<{ id: string; project_name: string }>)
@@ -2098,7 +2100,11 @@ ipcMain.handle('links:revoke', async (_e, opts: { trackingId: string }) => {
 // non-reversible account handle (toRendererAccountHandle) for scoping/epoch.
 const DESKTOP_ENDPOINT = buildDesktopEndpoint(API_BASE);
 const plCoordinator = createLinkOpsCoordinator();
+let agentRoom: (BoundRoom & { projectId: string; generation: number }) | undefined;
+const selectedAgentRoom = (projectId: string) => agentRoom?.projectId === projectId &&
+  agentRoom.generation === plCoordinator.generation() ? agentRoom : undefined;
 const abletonNoteSeek = createAbletonNoteSeek();
+const flRoomSeek = createFlRoomSeek();
 const reviewNotes = createReviewNotesService({
   source: createDesktopReviewNotesSource(API_BASE),
   webBase: WEB_BASE,
@@ -2106,6 +2112,11 @@ const reviewNotes = createReviewNotesService({
   getToken: getDecryptedToken,
   generation: plCoordinator.generation,
   openExternal: url => shell.openExternal(url),
+  seekFl: async ({ projectId, versionId, seconds }, current) => {
+    const project = getProjectById(projectId) as { file_path: string; cloud_id?: string } | undefined;
+    if (!project?.cloud_id) return false;
+    return flRoomSeek({ cloudProjectId: project.cloud_id, versionId, seconds, filePath: project.file_path }, current);
+  },
   seekAbleton: async (projectId, seconds, current) => {
     const project = getProjectById(projectId) as { file_path: string } | undefined;
     if (!project || !await abletonNoteSeek.seekAndPlay(project.file_path, seconds, current)) return null;
@@ -2154,13 +2165,29 @@ ipcMain.handle('room:request', async (event, body) => {
   return result;
 });
 
+ipcMain.handle('room:agentContext', (event, input: unknown) => {
+  const contents = mainWindow?.webContents;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
+  if (input === null) { agentRoom = undefined; return; }
+  if (!input || typeof input !== 'object') return;
+  const { projectId, roomId, versionId } = input as Record<string, unknown>;
+  const isId = (value: unknown): value is string => typeof value === 'string' &&
+    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+  if (typeof projectId !== 'string' || projectId.length > 128 || !isId(roomId) || !isId(versionId)) return;
+  const project = getProjectById(projectId) as { cloud_id?: string } | undefined;
+  if (!isId(project?.cloud_id)) return;
+  agentRoom = { projectId, roomId, versionId, cloudProjectId: project.cloud_id, generation: plCoordinator.generation() };
+});
+
 ipcMain.handle('room:seek', async (event, projectId, versionId, commentId, confirmed) => {
   if (event.sender !== mainWindow?.webContents || ![projectId,versionId,commentId].every(v => typeof v === 'string' && v)) return { status: 'denied' };
   const epoch = plCoordinator.generation();
   const project = getProjectById(projectId) as { file_path: string; cloud_id?: string } | undefined;
   const token = getDecryptedToken();
-  if (!project?.cloud_id || !token || !/\.als$/i.test(project.file_path)) return { status: 'unavailable' };
+  if (!project?.cloud_id || !token || !/\.(als|flp)$/i.test(project.file_path)) return { status: 'unavailable' };
   const current = () => epoch === plCoordinator.generation() && getDecryptedToken() === token;
+  const proposal = { version: 1, tool: 'navigate_to_comment', arguments: { projectId, versionId, commentId } };
+  if (/\.flp$/i.test(project.file_path)) return reviewNotes.execute(proposal, false, current);
   const result = await createDesktopReviewNotesSource(API_BASE).list(project.cloud_id, token);
   if (result.status !== 'ok' || !current()) return { status: result.status === 'ok' ? 'denied' : result.status };
   const version = result.versions.find(v => v.versionId === versionId);
@@ -2169,7 +2196,7 @@ ipcMain.handle('room:seek', async (event, projectId, versionId, commentId, confi
   if (modified === null || !current()) return { status: 'unavailable' };
   const published = Date.parse(version.publishedAt ?? '');
   if ((!Number.isFinite(published) || modified > published) && confirmed !== modified) return { status: 'changed', changed: modified };
-  return reviewNotes.execute({ version: 1, tool: 'navigate_to_comment', arguments: {projectId, commentId} });
+  return reviewNotes.execute(proposal, false, current);
 });
 
 let skillsStore: Store<Record<string, SavedSkill[]>> | undefined;
@@ -2185,6 +2212,7 @@ const savedSkills = createSavedSkillsService({
 });
 const executeStudioAction = createStudioActionExecutor({
   navigateToComment: reviewNotes.execute,
+  pinnedReviewVersion: projectId => selectedAgentRoom(projectId)?.versionId,
   playSection: reviewNotes.playSection,
   playLatestMix: reviewNotes.playLatestMix,
   runSavedSkill: savedSkills.execute,
@@ -2196,6 +2224,20 @@ const executeStudioAction = createStudioActionExecutor({
     project: id => {
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;
+    },
+    roomContribution: async (projectId, author, track, current) => {
+      const room = selectedAgentRoom(projectId);
+      const token = getDecryptedToken();
+      if (!token || !room) return { status: 'unavailable', reason: 'Open and bind the pinned Room first.' };
+      return findRoomContribution(room, author, track, () => current() && selectedAgentRoom(projectId) === room,
+        body => roomRequest(API_BASE, token, body), async (name, bytes) => {
+          const root = path.join(app.getPath('userData'), 'room-receipts');
+          await fs.promises.mkdir(root, { recursive: true, mode: 0o700 });
+          const folder = await fs.promises.mkdtemp(path.join(root, 'wav-'));
+          const filePath = path.join(folder, name);
+          await fs.promises.writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 });
+          return filePath;
+        });
     },
     versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     versionPair: (id, first, second) => getConfirmedProjectVersionPair(id, first, second) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,

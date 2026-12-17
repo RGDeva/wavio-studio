@@ -83,6 +83,8 @@ export default defineConfig({
       'electron/restoreAdoption.test.ts',
       'electron/adapters/daws.test.ts',
       'electron/adapters/flMidi.test.ts',
+      'electron/flRoomSeek.test.ts',
+      'electron/roomContributionLookup.test.ts',
       'electron/crossDaw.test.ts',
       'src/lib/returnAffordance.test.ts',
       'electron/brain/retrieval.test.ts',
