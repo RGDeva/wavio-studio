@@ -21,7 +21,8 @@ export type AgentIntent = {
   topic?: string;
 };
 
-export type MeaningOption = { label: string; detail: string; command: string; receiptCaveat?: string };
+// aliases: extra spoken answers such as "the stems". Letters and ordinals always work.
+export type MeaningOption = { label: string; detail: string; command: string; receiptCaveat?: string; aliases?: string[] };
 export type MeaningChoice = { chooseMeaning: { question: string; options: [MeaningOption, MeaningOption] } };
 
 const reviewWords = new Set(['note', 'notes', 'comment', 'comments', 'feedback', 'message', 'messages', 'version', 'link']);
@@ -38,9 +39,11 @@ function senderPhraseChoice(command: string): MeaningChoice | null {
   return { chooseMeaning: {
     question: `Did you mean ${sender}’s note about the ${role}, or ${role} stem files?`,
     options: [
-      { label: `${sender}’s note about the ${role}`, detail: 'Author is verified', command: `Take me to ${sender}’s note about the ${role}` },
+      { label: `${sender}’s note about the ${role}`, detail: 'Author is verified', command: `Take me to ${sender}’s note about the ${role}`,
+        aliases: ['note', 'comment', 'review note'] },
       { label: `${role.charAt(0).toUpperCase()}${role.slice(1)} stem files`, detail: 'Wavi doesn’t track who sent a file',
-        command: `Find the ${role} stem`, receiptCaveat: `Wavi doesn’t record who sent a file, so this isn’t confirmed as ${sender}’s.` },
+        command: `Find the ${role} stem`, receiptCaveat: `Wavi doesn’t record who sent a file, so this isn’t confirmed as ${sender}’s.`,
+        aliases: ['stem', 'stems', 'stem file', 'stem files', 'file', 'files'] },
     ],
   } };
 }
@@ -53,9 +56,11 @@ export function resolveMeaningAnswer(raw: string, options: MeaningOption[]): Mea
   const normalized = (value: string) => value.toLowerCase().replace(/’/g, "'").replace(/\s+/g, ' ');
   const exact = options.find(option => normalized(option.command) === answer || normalized(option.label) === answer);
   if (exact) return exact;
-  if (/^(?:a|first|1|note|comment|review note)$/.test(answer)) return options[0] ?? null;
-  if (/^(?:b|second|2|stems?|stem files?|files?)$/.test(answer)) return options[1] ?? null;
-  return null;
+  const byIndex = [['a', 'first', '1', 'one'], ['b', 'second', '2', 'two'], ['c', 'third', '3', 'three'],
+    ['d', 'fourth', '4', 'four'], ['e', 'fifth', '5', 'five']];
+  const index = byIndex.findIndex(answers => answers.includes(answer));
+  if (index >= 0 && options[index]) return options[index];
+  return options.find(option => option.aliases?.includes(answer)) ?? null;
 }
 
 export function matchAgentIntent(raw: string): AgentIntent | MeaningChoice | { clarify: string } | null {
@@ -70,6 +75,16 @@ export function matchAgentIntent(raw: string): AgentIntent | MeaningChoice | { c
   }
   const choice = senderPhraseChoice(command);
   if (choice) return choice;
+  // Mirrors WaviAgentCommand.swift. Studio's stem search covers the project index; the
+  // companion says so on the receipt instead of implying a per-version search.
+  if ((m = /^(?:find|show(?: me)?|locate) (?:the )?(\p{L}[\p{L}\p{N}-]*(?: \p{L}[\p{L}\p{N}-]*)??)(?: stems?| files?)? (?:on|in|from|for) (?:this|the current|the latest) version$/iu.exec(command))) {
+    const role = m[1].toLowerCase();
+    if (!role.split(' ').some(word => reviewWords.has(word) || word === 'latest' || word === 'mix')) return { tool: 'find_stem', fields: { role } };
+  }
+  // Studio's diff compares the two newest confirmed versions; the receipt names them.
+  if (/^what(?:['’]s| has| have)? changed since (?:the )?(?:v ?\d+|version \d+|the first version|first version)$/i.test(command)) {
+    return { tool: 'diff_versions' };
+  }
   if (/^(?:find|show(?: me)?|locate|list) (?:(?:all(?: the)?|the|an?) )?stems?(?: (?:from|in|for) .+)?$/i.test(command)) return { clarify: 'Which stem role? Try “Show me all the vocal stems.”' };
   if ((m = /^(?:find|show(?: me)?|locate|list) (?:(?:all(?: the)?|the|an?) )?(.+?) (stems?)(?: (?:from|in|for) (.+))?$/i.exec(command))) {
     return { tool: m[2].toLowerCase() === 'stems' ? 'list_stems' : 'find_stem', project: project(m[3]), fields: { role: m[1] } };
