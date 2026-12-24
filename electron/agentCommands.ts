@@ -13,6 +13,7 @@ import {
 import { checkMix, compareMixToReference, type MixCheckDeps } from './mixCheck/mixCheck';
 import { compareMixVersions, type MixVersionsDeps } from './mixCheck/mixVersions';
 import { checkDelivery } from './mixCheck/delivery';
+import { checkStems } from './mixCheck/stemPack';
 import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
 import { buildSessionReport } from './sessionReport/sessionReport';
 import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessionReport/reportFile';
@@ -44,6 +45,7 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'review_takes'
   | 'compare_mix_versions'
   | 'check_delivery'
+  | 'check_stems'
   | 'preview_session_report' | 'write_session_report';
 
 export type AgentCommandResult =
@@ -338,6 +340,18 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result
         : { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath } };
+    }
+    if (tool === 'check_stems') {
+      // Stem Check reads the same index as Mix Check, so it shares its dependency.
+      if (!deps.mixCheck) return { status: 'unavailable', reason: 'Stem Check is unavailable.' };
+      // Track names only help find stems exported outside a Stems folder; without the manifest the folders still work.
+      const manifest = deps.manifest ? await deps.manifest(projectId).catch(() => null) : null;
+      const trackNames = manifest && !('status' in manifest) && manifest.tracks.status !== 'unavailable' ? manifest.tracks.value.map(track => track.name) : [];
+      const result = await checkStems(deps.mixCheck, { id: projectId, name: project.name, root: project.source ? path.dirname(project.source) : undefined }, {
+        folder: typeof args.folder === 'string' ? args.folder : undefined, trackNames,
+      });
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result : receipt(result.summary, result.evidence);
     }
     if (tool === 'compare_mix_versions') {
       if (!deps.mixVersions) return { status: 'unavailable', reason: 'Mix Version Compare is unavailable.' };
