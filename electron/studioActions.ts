@@ -121,6 +121,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   check_stems: object({ projectId, folder: text(1024) }, ['projectId']),
   preview_session_report: object({ projectId, since: text(40), reader: text(40) }, ['projectId']),
   write_session_report: object({ projectId, approvalToken: text(128) }),
+  recent_insights: object({ projectId, limit: { type: 'string', maxLength: 2, pattern: '^[1-9][0-9]?$' } }, ['projectId']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -143,6 +144,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'check_stems' ? ['read_indexed_audio']
     : tool === 'preview_session_report' ? ['read_project_file', 'read_installed_plugin_names', 'read_indexed_audio']
     : tool === 'write_session_report' ? ['write_project_folder']
+    // Studio's own in-memory log of what it already measured; no file, network or audio read.
+    : tool === 'recent_insights' ? ['read_studio_insights']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

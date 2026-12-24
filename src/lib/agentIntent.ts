@@ -634,6 +634,18 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
       || /^(?:session|project) summary$/i.test(command)) {
     return { tool: 'project_summary' };
   }
+  // ── Recent insights: what Studio's background checks already found this run; measures nothing new ──
+  // Anchored so "What's new in the latest mix?" stays a version compare (matched above).
+  if ((m = /^what (?:did|has) (?:wavi|you) (?:notice|noticed|find|found|spot|spotted)(?: (?:in|on|for) (.+))?$/i.exec(command))) {
+    // A question mark is the question, not part of the project name; a trailing dot may be (see resolveAgentProject).
+    const named = project(m[1])?.replace(/[?!]+$/, '');
+    return named ? { tool: 'recent_insights', project: named } : { tool: 'recent_insights' };
+  }
+  if (/^what(?:['’]s| is) new(?: (?:in|on|with) (?:this|the|my) (?:project|session))?$/i.test(command)
+      || /^(?:is there )?anything new(?: (?:in|on|with) (?:this|the|my) (?:project|session))?$/i.test(command)
+      || /^what (?:happened|changed|did i miss) while i was (?:away|out|gone)$/i.test(command)) {
+    return { tool: 'recent_insights' };
+  }
   if (/^what (?:did|have) \p{L}+ (?:and|&) \p{L}+ (?:change|changed|do|done|say|said)(?: .+)?$/iu.test(command)) {
     return { clarify: 'One collaborator at a time. Ask “What did Maya change?”, then ask about the next person.' };
   }

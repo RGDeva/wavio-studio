@@ -1,0 +1,167 @@
+/**
+ * Insight log: the proactive findings Studio already measured this run, kept so a producer
+ * away from the computer can ask "What did Wavi notice?" from the phone.
+ *
+ * Bounce Insight, Stem Insight and Missing on save only send their events to the renderer,
+ * where a hint fades after a few minutes. This keeps a short copy of each event as it is
+ * sent, newest first and per project. It stores only what the event carried (file names,
+ * counts, measured numbers, the time it was measured), never re-measures and never fills a
+ * gap. Full paths stay out, so nothing here can leak the home folder.
+ *
+ * In memory only: nothing is written to disk and nothing is sent anywhere by this module.
+ * It is cleared on sign out and account switch, next to bounceInsight.reset(), so one
+ * account never reads another's findings.
+ */
+import path from 'node:path';
+
+/** Enough for a long afternoon away without growing forever. */
+export const MAX_INSIGHTS = 50;
+/** One project cannot crowd every other project out of the log. */
+export const MAX_PER_PROJECT = 10;
+
+type Base = { projectId: string; measuredAt: string };
+export type InsightEntry =
+  | Base & { kind: 'bounce'; fileName: string; integratedLufs: number; truePeakDbtp: number; clipRuns: number }
+  | Base & { kind: 'stems'; folder: string; files: number; checks: number; fails: string[]; warnings: string[]; unknown: number }
+  | Base & { kind: 'missing_on_save'; fileName: string; missing: string[] };
+
+export type InsightSnapshot = {
+  entries: InsightEntry[];
+  /** When this log began: Studio start, or the last sign out or account switch. */
+  since: number;
+  /** True once the log was cleared by a sign out or account switch. */
+  cleared: boolean;
+};
+
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const count = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const name = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+const names = (value: unknown): string[] | null =>
+  Array.isArray(value) && value.every(name) ? (value as string[]).map(item => item.trim()) : null;
+const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+/** The log entry for one watcher event, or null when it is not an insight or is malformed. */
+export function insightFromEvent(event: unknown): InsightEntry | null {
+  if (!event || typeof event !== 'object') return null;
+  const raw = event as Record<string, unknown>;
+  if (!name(raw.projectId)) return null;
+  const projectId = raw.projectId;
+  if (raw.type === 'bounce_insight') {
+    const { fileName, integratedLufs, truePeakDbtp, clipRuns, measuredAt } = raw;
+    if (!name(fileName) || !finite(integratedLufs) || !finite(truePeakDbtp) || !count(clipRuns) || !validTime(measuredAt)) return null;
+    return { kind: 'bounce', projectId, measuredAt, fileName, integratedLufs, truePeakDbtp, clipRuns };
+  }
+  if (raw.type === 'stem_insight') {
+    const { folder, files, checks, unknown, measuredAt } = raw;
+    const fails = names(raw.fails), warnings = names(raw.warnings);
+    if (!name(folder) || !count(files) || !count(checks) || checks < 1 || !count(unknown) || !fails || !warnings || !validTime(measuredAt)) return null;
+    if (fails.length + warnings.length + unknown > checks) return null;
+    return { kind: 'stems', projectId, measuredAt, folder, files, checks, fails, warnings, unknown };
+  }
+  // Only Missing on save's follow-up carries the list; a plain save event is not a finding.
+  if (raw.type === 'project_changed' && 'missingDependencies' in raw) {
+    const missing = names(raw.missingDependencies);
+    if (!missing?.length || !name(raw.filePath) || !validTime(raw.timestamp)) return null;
+    return { kind: 'missing_on_save', projectId, measuredAt: raw.timestamp, fileName: path.basename(raw.filePath), missing };
+  }
+  return null;
+}
+
+export interface InsightLog {
+  /** Keeps a copy of an event that was just sent. Anything that is not a well-formed insight is ignored. */
+  record: (event: unknown) => boolean;
+  /** This project's insights, newest first, plus when the log began. */
+  snapshot: (projectId: string) => InsightSnapshot;
+  /** Forgets everything, for sign out and account switch. */
+  reset: () => void;
+}
+
+export function createInsightLog(options: { now?: () => number; maxTotal?: number; maxPerProject?: number } = {}): InsightLog {
+  const now = options.now ?? Date.now;
+  const maxTotal = options.maxTotal ?? MAX_INSIGHTS;
+  const maxPerProject = options.maxPerProject ?? MAX_PER_PROJECT;
+  // Newest first, in the order the events were sent.
+  let entries: InsightEntry[] = [];
+  let since = now();
+  let cleared = false;
+  return {
+    record(event) {
+      const entry = insightFromEvent(event);
+      if (!entry) return false;
+      entries.unshift(entry);
+      let kept = 0;
+      entries = entries.filter(item => item.projectId !== entry.projectId || ++kept <= maxPerProject).slice(0, maxTotal);
+      return true;
+    },
+    snapshot(projectId) {
+      return { entries: entries.filter(entry => entry.projectId === projectId), since, cleared };
+    },
+    reset() {
+      entries = [];
+      since = now();
+      cleared = true;
+    },
+  };
+}
+
+const one = (value: number) => (Math.round(value * 10) / 10).toFixed(1).replace(/^-0\.0$/, '0.0');
+const plural = (amount: number, word: string) => `${amount} ${word}${amount === 1 ? '' : 's'}`;
+
+/** Same wording as the composer's bounce hint, without the ceiling note, so the line stays a measurement. */
+function bounceNumbers(entry: Extract<InsightEntry, { kind: 'bounce' }>): string {
+  const peak = one(entry.truePeakDbtp);
+  const clipping = entry.clipRuns === 0 ? 'no clipping' : `${entry.clipRuns} clipped ${entry.clipRuns === 1 ? 'run' : 'runs'}`;
+  return `${one(entry.integratedLufs)} LUFS, true peak ${Number(peak) > 0 ? `+${peak}` : peak} dBTP, ${clipping}`;
+}
+
+function stemCounts(entry: Extract<InsightEntry, { kind: 'stems' }>): string {
+  const { checks, fails, warnings, unknown } = entry;
+  if (!fails.length && !warnings.length && !unknown) return `all ${checks} checks pass`;
+  const parts = [fails.length ? `${fails.length} of ${checks} ${fails.length === 1 ? 'checks fails' : 'checks fail'}` : `none of ${checks} checks fail`];
+  if (warnings.length) parts.push(plural(warnings.length, 'warning'));
+  if (unknown) parts.push(`${unknown} not measured`);
+  return parts.join(', ');
+}
+
+function headline(entry: InsightEntry): string {
+  if (entry.kind === 'bounce') return `new bounce ${entry.fileName} (${bounceNumbers(entry)})`;
+  if (entry.kind === 'stems') return `new stems in ${entry.folder} (${stemCounts(entry)})`;
+  return `saved ${entry.fileName} with ${plural(entry.missing.length, 'missing item')}`;
+}
+
+function detail(entry: InsightEntry): string {
+  if (entry.kind === 'bounce') return `new bounce | ${entry.fileName} | ${bounceNumbers(entry)}`;
+  if (entry.kind === 'stems') {
+    return [`new stems | ${entry.folder} | ${plural(entry.files, 'file')} | ${stemCounts(entry)}`,
+      ...(entry.fails.length ? [`fails: ${entry.fails.join('; ')}`] : []),
+      ...(entry.warnings.length ? [`warnings: ${entry.warnings.join('; ')}`] : [])].join(' | ');
+  }
+  // The event does not say which names are plugins, and plugin matches are inferred, so say so.
+  return `saved with missing items | ${entry.fileName} | ${entry.missing.join(', ')} | a plugin counts as missing when no installed plugin matches its name`;
+}
+
+const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+
+/** "11:42 AM" for today, "Dec 23, 2026, 11:42 PM" otherwise, in the computer's own time zone. */
+function clock(value: string | number, now: number): string {
+  const at = new Date(value);
+  return sameDay(at, new Date(now)) ? at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+    : at.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+export const LOG_SCOPE = 'The log covers only this run of Studio.';
+
+/** The recent_insights receipt: one summary sentence and one evidence line per insight. Pure, so the wording is tested. */
+export function recentInsightsReceipt(projectName: string, snapshot: InsightSnapshot, limit: number, now: number): { summary: string; evidence: string[] } {
+  if (!snapshot.entries.length) {
+    const start = snapshot.cleared ? `since the sign out or account switch at ${clock(snapshot.since, now)}` : 'since Studio started';
+    return { summary: `Wavi has not noticed anything new in ${projectName} ${start}. ${LOG_SCOPE}`, evidence: [] };
+  }
+  const shown = snapshot.entries.slice(0, Math.max(1, limit));
+  const oldest = shown.reduce((min, entry) => Math.min(min, Date.parse(entry.measuredAt)), Infinity);
+  const more = snapshot.entries.length > shown.length ? ` Showing the newest ${shown.length} of ${snapshot.entries.length}.` : '';
+  return {
+    summary: `Since ${clock(oldest, now)} Wavi noticed ${plural(shown.length, 'thing')} in ${projectName}: ${shown.map(headline).join('; ')}.${more} ${LOG_SCOPE}`,
+    evidence: shown.map(entry => `${clock(entry.measuredAt, now)} | ${detail(entry)}`),
+  };
+}

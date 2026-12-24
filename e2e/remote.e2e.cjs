@@ -213,6 +213,16 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     const still = await run('original pairing after revoke', { tool: 'check_mix', projectId: cloud.id, fields: {} });
     check(receiptOf(still).status === 'verified', 'the original pairing is unaffected by the revoke');
 
+    // "What did Wavi notice?" from the phone: dropBounces wrote Mix v3 before pairing and Bounce
+    // Insight measured it in this run, so the in-memory log has it. Nothing is measured on request.
+    const insights = await run('recent_insights', { tool: 'recent_insights', projectId: cloud.id, fields: {} });
+    const insightSummary = receiptOf(insights).receipt?.summary ?? '';
+    check(receiptOf(insights).status === 'verified' && /Wavi noticed \d+ things? in Glass Harbor/.test(insightSummary)
+      && /new bounce Glass Harbor Mix v3\.wav \(-?\d+\.\d LUFS, true peak [-+]?\d+\.\d dBTP, /.test(insightSummary)
+      && /only this run of Studio/.test(insightSummary),
+      'recent_insights tells the phone about the bounce Studio measured in this run', insightSummary || receiptOf(insights).reason);
+    check(!insights.raw.includes(home), 'the recent_insights receipt carries no home folder path');
+
     // Receipts go to the cloud record: absolute paths are shown below `~`, never with the home folder.
     check(raws.length > 10 && raws.every(raw => !raw.includes(home)), 'no receipt sent to the backend contains the home folder path',
       `${raws.filter(raw => raw.includes(home)).length} of ${raws.length} leaked`);

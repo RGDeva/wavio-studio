@@ -100,6 +100,7 @@ export default defineConfig({
       'electron/mixCheck/delivery.test.ts',
       'electron/mixCheck/stemPack.test.ts',
       'electron/mixCheck/stemInsight.test.ts',
+      'electron/insights/insightLog.test.ts',
       'electron/takeReview/takeReview.test.ts',
       'electron/sessionReport/sessionReport.test.ts',
       'electron/crossDaw.test.ts',
