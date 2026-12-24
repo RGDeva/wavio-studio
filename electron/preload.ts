@@ -22,6 +22,8 @@ const restoreProgressListeners = new WeakMap<(data: Record<string, unknown>) => 
 const ALLOWED_CHANNELS = new Set(['watcher:event', 'sync:progress', 'auth:token-received', 'auth:account', 'update:ready', 'tray:sync-now', 'context:updated', 'copilot:tool:done', 'bounce:detected', 'version:created', 'musehub:session', 'musehub:error', 'main:ready', 'discovery:progress', 'project:open-link', 'restore:progress']);
 const ALLOWED_SETTINGS_KEYS = new Set(['theme', 'autoSync', 'syncInterval', 'serverUrl', 'autoStart', 'syncOnSave', 'chunkSizeMB', 'maxConcurrent', 'dawPaths', 'folderScanMeta']);
 ALLOWED_CHANNELS.add('agent:focus');
+// Carries no data: the composer re-reads the phone hand-off list through handoff:list.
+ALLOWED_CHANNELS.add('handoff:changed');
 
 contextBridge.exposeInMainWorld('waviAPI', {
   room: {
@@ -299,6 +301,12 @@ contextBridge.exposeInMainWorld('waviAPI', {
     selectProject: (projectId: string | null) => ipcRenderer.invoke('agent:selectProject', projectId),
     sampleSuggestion: (projectId: string) => ipcRenderer.invoke('agent:sampleSuggestion', projectId),
     transcribe: (pcm: Uint8Array) => ipcRenderer.invoke('agent:transcribe', pcm),
+  },
+  // Requests a paired phone left for this computer. No add: only Studio Remote puts items here.
+  handoff: {
+    list: () => ipcRenderer.invoke('handoff:list'),
+    take: (id: string) => ipcRenderer.invoke('handoff:take', id),
+    dismiss: (id: string) => ipcRenderer.invoke('handoff:dismiss', id),
   },
 
   // Copilot

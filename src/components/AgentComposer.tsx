@@ -7,6 +7,7 @@ import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import { BOUNCE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
 import { AgentSuggestionLine } from './AgentSuggestionLine';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
+import type { HandoffItem } from '../../electron/phoneHandoff';
 
 type Stage = 'Requested' | 'Needs choice' | 'Needs detail' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Not found' | 'Not available' | 'Failed' | 'Unsupported' | 'Cancelled';
 type Receipt = {
@@ -42,6 +43,8 @@ export function AgentComposer() {
   const [hintEvents, setHintEvents] = useState<HintEvent[]>([]);
   const [hintClock, setHintClock] = useState(() => Date.now());
   const [dismissedHints, setDismissedHints] = useState<ReadonlySet<string>>(() => new Set());
+  // Requests a paired phone left for this computer. Choosing one only opens its usual preview.
+  const [phoneItems, setPhoneItems] = useState<HandoffItem[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const recorder = useRef<null | (() => Uint8Array)>(null);
   const epoch = useRef(0);
@@ -68,6 +71,12 @@ export function AgentComposer() {
       }).catch(() => {});
     };
     const focus = () => inputRef.current?.focus();
+    const refreshPhone = () => {
+      const generation = epoch.current;
+      void api.handoff.list().then(rows => {
+        if (mounted && generation === epoch.current) setPhoneItems(Array.isArray(rows) ? rows : []);
+      }).catch(() => {});
+    };
     // One listener does both jobs: the preload's off() cannot remove a wrapped listener,
     // so adding a second one here would leak another handler on every remount.
     const watcherEvent = (payload: unknown) => {
@@ -98,11 +107,14 @@ export function AgentComposer() {
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
       setSuggestion(null); dismissedSuggestions.current.clear();
-      setHintEvents([]); setDismissedHints(new Set());
+      setHintEvents([]); setDismissedHints(new Set()); setPhoneItems([]);
       void refresh();
+      refreshPhone();
     }
     void refresh();
+    refreshPhone();
     api.on('agent:focus', focus);
+    api.on('handoff:changed', refreshPhone);
     api.on('auth:account', clear);
     api.on('watcher:event', watcherEvent);
     window.addEventListener('wavi:active-project', activeProject);
@@ -113,6 +125,7 @@ export function AgentComposer() {
       recorder.current?.();
       recorder.current = null;
       api.off('agent:focus', focus);
+      api.off('handoff:changed', refreshPhone);
       api.off('auth:account', clear);
       api.off('watcher:event', watcherEvent);
       window.removeEventListener('wavi:active-project', activeProject);
@@ -237,6 +250,34 @@ export function AgentComposer() {
     void execute(row.id, { version: 1, tool: 'run_workflow', arguments: {
       projectId: run.projectId, runId: run.runId, decision, ...(decision === 'approve' && token ? { approvalToken: token } : {}),
     } });
+  }
+
+  /**
+   * Open a phone request the usual desktop way. Main re-validates the item and hands back the
+   * preview action (never a token); it then runs through the same execute path as a typed
+   * command, so a write still stops at Awaiting approval and a workflow at its proposal.
+   */
+  async function reviewPhoneItem(item: HandoffItem) {
+    if (running.current || latest?.approval) return;
+    const generation = epoch.current;
+    const taken = await api.handoff.take(item.id).catch(() => null);
+    if (generation !== epoch.current) return;
+    setPhoneItems(rows => rows.filter(row => row.id !== item.id));
+    const id = ++sequence.current;
+    const text = `From ${item.deviceName}: ${item.label}`;
+    setReceipts(rows => [{ id, text, stages: ['Requested'] }, ...rows.map(row => ({ ...row, choices: undefined })).slice(0, 9)]);
+    if (!taken || taken.status !== 'ready') {
+      update(id, 'Not available', taken?.reason ?? 'Studio could not open that phone request.');
+      return;
+    }
+    const args = taken.action.arguments;
+    // Belt and braces: a phone item only ever opens a preview or a fresh proposal.
+    if ('approvalToken' in args || 'decision' in args || 'runId' in args) {
+      update(id, 'Failed', 'That phone request carried an approval, so Studio did not open it.');
+      return;
+    }
+    if (item.projectId !== shownProject) { setProject(item.projectId); setActive(''); }
+    void execute(id, taken.action);
   }
 
   function choose(receiptId: number, option: MeaningOption) {
@@ -423,6 +464,16 @@ export function AgentComposer() {
         {line?.kind === 'sample' && <AgentSuggestionLine text={line.hint.text} command={line.hint.command} dismissLabel="Dismiss sample suggestion"
           onFill={() => { setInput(line.hint.command); inputRef.current?.focus(); }}
           onDismiss={() => { dismissedSuggestions.current.add(`${line.hint.projectId}:${line.hint.command}`); setSuggestion(null); }} />}
+        {phoneItems.length > 0 && <div role="group" aria-label="From your phone" className="mt-1">
+          <p className="text-xs font-semibold text-muted-foreground">From your phone</p>
+          {phoneItems.slice(0, 3).map(item => <AgentSuggestionLine key={item.id}
+            text={`${item.label}${item.projectName ? ` · ${item.projectName}` : ''} · ${item.deviceName}`}
+            command={item.label} dismissLabel={`Dismiss phone request: ${item.label}`}
+            title={`Asked from ${item.deviceName} at ${new Date(item.receivedAt).toLocaleTimeString()}. Open the preview; nothing runs until you approve.`}
+            onFill={() => void reviewPhoneItem(item)}
+            onDismiss={() => { setPhoneItems(rows => rows.filter(row => row.id !== item.id)); void api.handoff.dismiss(item.id).catch(() => {}); }} />)}
+          {phoneItems.length > 3 && <p className="text-xs text-muted-foreground">{phoneItems.length - 3} more waiting</p>}
+        </div>}
         {(voice !== 'idle' || voiceMessage) && <p role="status" className="mt-1 text-xs text-muted-foreground">
           {voice === 'recording' ? 'Recording on this device…' : voice === 'transcribing' ? 'Transcribing on this device…' : voice === 'starting' ? 'Waiting for microphone…' : voiceMessage}
         </p>}

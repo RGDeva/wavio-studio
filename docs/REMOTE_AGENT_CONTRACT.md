@@ -77,7 +77,8 @@ Payload:
   the log covers only this run of Studio.
 - Refused with `requires_desktop` (never executed): `create_private_link`,
   `prepare_fl_studio_package`, `open_in_ableton`, `find_room_contribution`, `play_section`, `run_workflow`,
-  `export_plugin_recipe`, `write_session_report`.
+  `export_plugin_recipe`, `write_session_report`. The first, second, `export_plugin_recipe` and
+  `write_session_report` may also be saved for the computer (see Waiting on your computer).
 
 ### `workflow_proposal`
 
@@ -156,6 +157,39 @@ Examples:
 < { "status": "not_understood", "reason": "Studio did not recognize that request, so nothing ran.", "examples": ["Are my stems ready to send?", "Check the latest mix", …] }
 ```
 
+## Waiting on your computer (phone to desktop hand-off)
+
+A request refused only because it needs the desktop is no longer lost. Studio keeps it in an
+in-memory "From your phone" list in the desktop composer (`electron/phoneHandoff.ts`), and the
+receipt says so:
+
+```json
+{ "status": "requires_desktop", "tool": "write_session_report", "reason": "Saving session notes writes a file …",
+  "waiting_on_desktop": true, "waiting_message": "Saved for your computer: open Wavi Studio to review and approve." }
+```
+
+- The status does not change: `requires_desktop` stays `requires_desktop`, and a workflow stays
+  `proposed_needs_desktop_approval`. The two extra fields are present only when the request was
+  actually saved. Without them the request was not saved.
+- What can wait: `create_private_link`, `prepare_fl_studio_package`, `export_plugin_recipe`,
+  `write_session_report` (from `agent_command` or `agent_text`), and a workflow proposal whose desktop
+  plan has a step that writes or shares (today `collaborator_handoff`). `open_in_ableton`,
+  `play_section`, `find_room_contribution` and `run_workflow` as a tool never wait: on the desktop
+  they act at once without a preview, so choosing one would act by itself.
+- What never waits: a request with `approvalToken` anywhere, extra payload keys, a project with no
+  unique local copy, fields the desktop preview schema refuses, an `agent_text` sentence that needed
+  conversation context or named a project other than the selected one, and anything from a pairing
+  that fails the usual check.
+- The phone never gets a preview, an approval token, the item id or the list. It can only cause an
+  item to be added. Listing, choosing and dismissing happen in Studio on the computer.
+- Choosing an item on the desktop re-validates it and runs the normal desktop preview for that tool
+  (`write_session_report` opens `preview_session_report`), or the workflow's proposal. The producer
+  approves with the usual single-use approval token. Choosing never writes. A pairing revoked after the
+  item was saved does not matter: the item can still only open a preview.
+- Kept in memory only, never on disk: at most 10 items, newest first, each for 24 hours, deduped by
+  tool or workflow, arguments and project (the same ask again moves to the top). Cleared on sign out
+  and account switch.
+
 ## Receipts
 
 Acks for the new actions use the existing ack statuses:
@@ -170,9 +204,9 @@ Acks for the new actions use the existing ack statuses:
 |---|---|---|
 | `verified` | `{ status, receipt: { tool, projectId, summary, evidence[], filePath?, collaborator? } }` | The executor's own verified receipt, unchanged. `projectId` is the local id. |
 | `not_found`, `ambiguous`, `unavailable`, `unsupported`, `denied` | `{ status, reason, evidence?, candidates? }` | Passed through from the executor, or produced by the receiver for bad input or no unique local copy. |
-| `requires_desktop` | `{ status, tool?, reason }` | The tool or step writes, shares or drives the DAW. Nothing ran. |
+| `requires_desktop` | `{ status, tool?, reason, waiting_on_desktop?, waiting_message? }` | The tool or step writes, shares or drives the DAW. Nothing ran. `waiting_on_desktop: true` means Studio saved it for the producer to preview on the computer. |
 | `workflow` | `{ status, run: WorkflowRun }` | A read-only workflow ran. Shape from `electron/workflows/workflows.ts`. No step carries an approval token. |
-| `proposed_needs_desktop_approval` | `{ status, workflow, title, note?, steps[], approvalsNeeded[{id,title}], desktopOnlySteps[{id,title}], reason }` | Nothing ran. `steps` omit `status` because no run exists. |
+| `proposed_needs_desktop_approval` | `{ status, workflow, title, note?, steps[], approvalsNeeded[{id,title}], desktopOnlySteps[{id,title}], reason, waiting_on_desktop?, waiting_message? }` | Nothing ran. `steps` omit `status` because no run exists. `waiting_on_desktop` as above. |
 
 Receipts may include local file names or ids as evidence. They go only to the signed-in
 owner's backend record, the same place existing receipts go. Before acking, the desktop
@@ -212,6 +246,8 @@ Previously an empty query matched everything and a miss returned the first proje
 3. Enforce scope server-side too before queueing (defense in depth; the desktop also checks).
 4. Render `receipt.status` values above; show `requires_desktop` and
    `proposed_needs_desktop_approval` as "Open Wavi Studio on your computer to continue".
+   When `waiting_on_desktop` is true, show `waiting_message` instead, so the producer knows the
+   request is waiting in Studio rather than lost.
    For `agent_text`, show `understood.message`, render `clarify` options as buttons that send
    their `say` text, and show `not_understood` examples as tappable suggestions.
 5. Update `find_latest_mix` and `prepare_share_link` rendering to the new shapes.

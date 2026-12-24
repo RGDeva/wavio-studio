@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import type { AgentCommand, AgentCommandResult } from './agentCommands';
 import { validAgentCommandArguments, validWorkflowArguments } from './studioActions';
 import { planWorkflow, WORKFLOWS, type WorkflowContext, type WorkflowId, type WorkflowResult } from './workflows/workflows';
+import { HANDOFF_PHONE_MESSAGE, type HandoffRequest, type PhoneHandoff } from './phoneHandoff';
 
 export type RemoteActionType =
   | 'find_latest_mix'
@@ -229,7 +230,15 @@ interface ReceiverOptions {
    * untrusted: agentText re-checks every field against the remote allowlists and schemas.
    */
   matchIntent?: (text: string) => Promise<unknown>;
+  /**
+   * The in-memory "Waiting on your computer" list (phoneHandoff.ts). The receiver may only add:
+   * a request refused because it needs the desktop is kept there for the composer to preview.
+   */
+  handoff?: Pick<PhoneHandoff, 'add'>;
 }
+
+/** Who asked, for the waiting item. Only the phone's own name from the pairing record. */
+type Asker = { live: () => boolean; deviceName: string | null };
 
 type RemoteMeaningOption = { label: string; detail: string; say: string; caveat?: string };
 type Interpretation =
@@ -405,7 +414,23 @@ export class StudioRemoteReceiver {
       throw new RemoteRefusal(refusal);
     }
     const expiresAt = Date.parse(session.expires_at);
-    return { live: () => current() && Date.now() < expiresAt };
+    return { live: () => current() && Date.now() < expiresAt, deviceName: session.mobile_device_name ?? null };
+  }
+
+  /**
+   * Keep a request the phone may not finish for the desktop to preview, and say so on the
+   * receipt. The status stays the refusal: nothing ran, nothing was approved, and the phone
+   * gets no token or preview, only the line that it is waiting. When the request cannot wait
+   * (no unique local copy, arguments the desktop schema refuses, no list) the receipt is the
+   * plain refusal.
+   */
+  private waitOnDesktop(receipt: Record<string, unknown>, asker: Asker, projectId: unknown,
+    request: { kind: 'tool'; tool: string; fields: Record<string, unknown> } | { kind: 'workflow'; workflow: string; options: Record<string, unknown> }) {
+    if (!this.opts.handoff || !asker.live() || typeof projectId !== 'string' || !uuid.test(projectId)) return receipt;
+    const local = this.localProjectFor(projectId);
+    if (local.status !== 'found') return receipt;
+    const item = this.opts.handoff.add({ ...request, projectId: local.project.id, deviceName: asker.deviceName } as HandoffRequest);
+    return item ? { ...receipt, waiting_on_desktop: true, waiting_message: HANDOFF_PHONE_MESSAGE } : receipt;
   }
 
   /** The phone names cloud projects; run only when exactly one local copy is linked to it. */
@@ -443,12 +468,18 @@ export class StudioRemoteReceiver {
    * `requires_desktop`; approval tokens never travel from the phone.
    */
   private async agentCommand(cmd: RemoteCommandRecord, current: () => boolean): Promise<Record<string, unknown>> {
-    const { live } = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE],
+    const asker = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE],
       'Studio Remote is not allowed to use the assistant. Pair again with assistant access.');
+    const { live } = asker;
     const payload = isPlainObject(cmd.payload) ? cmd.payload : {};
     const { tool, projectId, fields = {} } = payload;
     if (typeof tool !== 'string' || !tool) return { status: 'denied', reason: 'Choose an assistant tool.' };
-    if (hasOwn(REQUIRES_DESKTOP, tool)) return { status: 'requires_desktop', tool, reason: REQUIRES_DESKTOP[tool] };
+    if (hasOwn(REQUIRES_DESKTOP, tool)) {
+      const refused = { status: 'requires_desktop', tool, reason: REQUIRES_DESKTOP[tool] };
+      // Only a clean request waits: no extra keys, and never one that tries to carry an approval.
+      if (!onlyKeys(payload, ['tool', 'projectId', 'fields']) || !isPlainObject(fields) || hasOwn(fields, 'approvalToken')) return refused;
+      return this.waitOnDesktop(refused, asker, projectId, { kind: 'tool', tool, fields });
+    }
     if (!REMOTE_READ_ONLY_TOOLS.has(tool as AgentCommand)) {
       return { status: 'denied', reason: 'Studio Remote does not offer this assistant tool.' };
     }
@@ -493,18 +524,19 @@ export class StudioRemoteReceiver {
    * The phone never starts, approves, skips or retries a run that could write or share.
    */
   private async workflowProposal(cmd: RemoteCommandRecord, current: () => boolean): Promise<Record<string, unknown>> {
-    const { live } = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE],
+    const asker = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE],
       'Studio Remote is not allowed to use the assistant. Pair again with assistant access.');
     const payload = isPlainObject(cmd.payload) ? cmd.payload : {};
     const { projectId, ...options } = payload;
     if (Object.keys(payload).some(key => !['workflow', 'projectId', 'targetDaw', 'author', 'reader'].includes(key))) {
       return { status: 'denied', reason: 'Invalid workflow arguments.' };
     }
-    return this.runRemoteWorkflow(live, projectId, options);
+    return this.runRemoteWorkflow(asker, projectId, options);
   }
 
   /** The shared tail of workflow_proposal and agent_text. `options` holds only workflow, targetDaw, author and reader. */
-  private async runRemoteWorkflow(live: () => boolean, projectId: unknown, options: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async runRemoteWorkflow(asker: Asker, projectId: unknown, options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { live } = asker;
     const { workflow, targetDaw, author, reader } = options;
     if (typeof projectId !== 'string' || !uuid.test(projectId)) return { status: 'denied', reason: 'Select a cloud project by ID.' };
     const local = this.localProjectFor(projectId);
@@ -517,7 +549,7 @@ export class StudioRemoteReceiver {
     if (plan.status !== 'planned') return plan;
     const desktopOnly = plan.steps.filter(step => step.effect !== 'read_only' || !REMOTE_READ_ONLY_TOOLS.has(step.tool));
     if (!REMOTE_RUNNABLE_WORKFLOWS.has(plan.workflow) || desktopOnly.length) {
-      return {
+      const proposal = {
         status: 'proposed_needs_desktop_approval',
         workflow: plan.workflow,
         title: plan.definition.title,
@@ -527,6 +559,10 @@ export class StudioRemoteReceiver {
         desktopOnlySteps: desktopOnly.map(step => ({ id: step.id, title: step.title })),
         reason: 'Start this workflow in Wavi Studio on your computer. Studio Remote never starts or approves it.',
       };
+      // phoneHandoff only keeps a workflow whose desktop plan has a step that writes or shares.
+      const { workflow: _workflow, ...rest } = args;
+      const { projectId: _local, ...workflowOptions } = rest;
+      return this.waitOnDesktop(proposal, asker, projectId, { kind: 'workflow', workflow: plan.workflow, options: workflowOptions });
     }
     if (!this.opts.runWorkflow) return { status: 'unavailable', reason: 'Studio workflows are unavailable on this computer.' };
     if (!live()) throw new RemoteRefusal('The pairing ended before the workflow ran.');
@@ -565,7 +601,8 @@ export class StudioRemoteReceiver {
       return { status: 'unavailable', reason: 'Studio could not read that request right now. Open Wavi Studio on your computer and try again.' };
     }
     // Matching waits on another process, so the pairing is read again before anything runs.
-    const { live } = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE], refusal);
+    const asker = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE], refusal);
+    const { live } = asker;
     const match = interpretMatch(raw);
     if (match.kind === 'malformed') return { status: 'denied', reason: 'Studio could not read that request safely, so nothing ran.' };
     if (match.kind === 'none') {
@@ -580,25 +617,35 @@ export class StudioRemoteReceiver {
     const understood = (result: Record<string, unknown>) => label
       ? { ...result, understood: { tool: workflow ?? tool, label, message: `Understood as: ${label}` } } : result;
     if (tool !== 'run_workflow') {
-      if (hasOwn(REQUIRES_DESKTOP, tool)) return { status: 'requires_desktop', tool, reason: REQUIRES_DESKTOP[tool] };
+      if (hasOwn(REQUIRES_DESKTOP, tool)) {
+        const refused = { status: 'requires_desktop', tool, reason: REQUIRES_DESKTOP[tool] };
+        // A sentence that needed conversation context, or named a project other than the one the
+        // phone selected, is not saved: the desktop would be guessing what it meant.
+        if (context || !this.namesSelectedProject(match.project, projectId)) return refused;
+        return this.waitOnDesktop(refused, asker, projectId, { kind: 'tool', tool, fields });
+      }
       if (!REMOTE_READ_ONLY_TOOLS.has(tool as AgentCommand) || !label) {
         return { status: 'denied', reason: 'Studio Remote does not offer this assistant tool.' };
       }
     }
     if (context) return { status: 'clarify', question: CONTEXT_QUESTIONS[context], options: [] };
-    if (match.project !== undefined) {
-      // The phone already chose a project. A sentence naming another one is asked about, never switched to.
-      const local = typeof projectId === 'string' ? this.localProjectFor(projectId) : null;
-      const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/[.!?]+$/, '');
-      if (local?.status !== 'found' || canonical(local.project.project_name ?? '') !== canonical(match.project)) {
-        return { status: 'clarify', question: 'That names a project other than the one selected on your phone. Select that project and ask again.', options: [] };
-      }
+    // The phone already chose a project. A sentence naming another one is asked about, never switched to.
+    if (!this.namesSelectedProject(match.project, projectId)) {
+      return { status: 'clarify', question: 'That names a project other than the one selected on your phone. Select that project and ask again.', options: [] };
     }
     if (tool === 'run_workflow') {
       if (!onlyKeys(fields, ['workflow', 'targetDaw', 'author', 'reader'])) return { status: 'denied', reason: 'Invalid workflow arguments.' };
-      return understood(await this.runRemoteWorkflow(live, projectId, fields));
+      return understood(await this.runRemoteWorkflow(asker, projectId, fields));
     }
     return understood(await this.runRemoteTool(live, tool as AgentCommand, tool === 'list_recent_projects' ? undefined : projectId, fields));
+  }
+
+  /** True when the sentence names no project, or names exactly the one the phone selected. */
+  private namesSelectedProject(named: string | undefined, projectId: unknown): boolean {
+    if (named === undefined) return true;
+    const local = typeof projectId === 'string' ? this.localProjectFor(projectId) : null;
+    const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/[.!?]+$/, '');
+    return local?.status === 'found' && canonical(local.project.project_name ?? '') === canonical(named);
   }
 
   private async executeCommand(cmd: RemoteCommandRecord, current: () => boolean): Promise<void> {
