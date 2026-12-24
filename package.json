@@ -106,6 +106,7 @@
       "dist-electron/sampleScout/sampleRankWorker.js",
       "dist-electron/sampleScout/sampleRankProtocol.js",
       "dist-electron/sampleScout/insightRanking.js",
+      "dist-electron/sampleScout/findSamplesRanking.js",
       "dist-electron/sampleScout/sampleScout.js",
       "dist-electron/sampleScout/libraryQuery.js"
     ],

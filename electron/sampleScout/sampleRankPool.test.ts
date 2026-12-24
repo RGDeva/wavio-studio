@@ -80,7 +80,7 @@ const pool = (options: Partial<SampleRankPoolOptions> = {}) => {
 
 beforeAll(() => {
   mkdirSync(build, { recursive: true });
-  for (const name of ['sampleRankWorker', 'sampleRankProtocol', 'insightRanking', 'libraryQuery', 'sampleScout']) {
+  for (const name of ['sampleRankWorker', 'sampleRankProtocol', 'insightRanking', 'findSamplesRanking', 'libraryQuery', 'sampleScout']) {
     const source = readFileSync(join(__dirname, `${name}.ts`), 'utf8');
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
@@ -178,11 +178,12 @@ describe('sample rank pool', () => {
 
   it('cancelling a running job terminates its worker and resolves as cancelled', async () => {
     const hanging = testPool();
+    // Warm the worker first: under a loaded test run, an abort during startup has no running worker to terminate.
+    await hanging.rank(projectId, manifest);
     const controller = new AbortController();
     const pending = hanging.rank('hang', manifest, { signal: controller.signal });
-    // Wait for the worker to report ready, so the job is really running in it. On a slow
-    // machine a fixed delay could cancel during startup, when there is no worker to stop.
-    await vi.waitFor(() => expect(hanging.stats().workersReady).toBe(1), { timeout: 5000 });
+    // The worker is already ready, so once the job is running the abort always finds a worker to stop.
+    await vi.waitFor(() => expect(hanging.stats()).toMatchObject({ running: 1, workersReady: 1 }), { timeout: 5000 });
     controller.abort();
     expect(await pending).toEqual({ status: 'unavailable', reason: RANK_CANCELLED });
     expect(hanging.stats()).toMatchObject({ running: 0, workersTerminated: 1 });
