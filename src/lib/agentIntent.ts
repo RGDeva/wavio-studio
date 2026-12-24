@@ -202,6 +202,44 @@ export function matchMixCheckIntent(command: string): AgentIntent | { clarify: s
   return null;
 }
 
+// ── Delivery Check ──
+// The words deliver, distribution, distributor, label and mastering mean a delivery spec, so
+// they route to check_delivery. A platform name ("Is this mix ready for Spotify?") names a
+// loudness reference and stays check_mix; "ready for release" stays the release workflow.
+
+/** The delivery preset a destination phrase names, or null when it names none. */
+function deliveryPreset(phrase: string): 'distribution' | 'label' | 'mastering_handoff' | null {
+  if (/\b(?:mastering|premaster|pre-master)\b/i.test(phrase)) return 'mastering_handoff';
+  if (/\b(?:record )?labels?\b/i.test(phrase)) return 'label';
+  if (/\b(?:deliver(?:y|ed|ing|able)?|distribution|distributors?|distro|dsps?)\b/i.test(phrase)) return 'distribution';
+  return null;
+}
+
+/**
+ * Delivery Check: "Is this master ready to deliver?", "Check the master for distribution",
+ * "Is this ready for the label?", "Check this file for mastering", "Is the bounce ready to
+ * send to mastering?". Read-only checks of the producer's own render against a delivery preset.
+ */
+export function matchDeliveryIntent(command: string): AgentIntent | null {
+  const intent = (preset: ReturnType<typeof deliveryPreset>): AgentIntent | null => (preset ? { tool: 'check_delivery', fields: { preset } } : null);
+  const subject = String.raw`(?:this|it|that|the|my|our)(?: (?:latest |newest |final )?(?:${MIX_NOUN}|file|wav|export|premaster))?`;
+  let m: RegExpExecArray | null;
+  if ((m = new RegExp(String.raw`^(?:is|are) ${subject} (?:ready|good to go|okay|ok|good|fit) (?:to|for) (.+)$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^(?:can|could|should) (?:i|we) (?:send|deliver|submit|upload|give) ${subject} (?:to|for) (.+)$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^(?:check|verify|validate|test|inspect) ${OWNER}(?:latest |newest |final )?(?:${MIX_NOUN}|file|wav|export|premaster)(?: file)? (?:for|before|against) (.+)$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^(?:check|verify|validate|test) (?:this|it|that) (?:for|before|against) (.+)$`, 'i').exec(command))) {
+    const phrase = m[1].trim();
+    // Anything naming a platform or a problem (clipping, Spotify) is not a delivery spec.
+    return intent(deliveryPreset(phrase) ?? (/^(?:deliver|delivery|send(?:ing)? (?:it )?off)$/i.test(phrase) ? 'distribution' : null));
+  }
+  if ((m = new RegExp(String.raw`^(?:is|are) ${subject} (?:deliverable|ready to deliver|ready for delivery)$`, 'i').exec(command))) return intent('distribution');
+  if (/^(?:run |do )?(?:a |the )?delivery (?:check|spec(?: check)?|qc)$/i.test(command)
+      || /^check (?:the )?delivery(?: specs?)?$/i.test(command)) {
+    return intent('distribution');
+  }
+  return null;
+}
+
 // ── Mix Version Compare ──
 // The rule that keeps versions apart from references: a comparison is between versions of
 // the same mix only when its target is a version marker ("v2", "Mix v2", "version 2"), an
@@ -478,6 +516,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   // ── Take Review: measures the producer's own takes; never judges a performance ──
   const takeIntent = matchTakeReviewIntent(command, now);
   if (takeIntent) return takeIntent;
+  // ── Delivery Check: a render against a delivery spec, before Mix Check so "the label" is not a platform ──
+  const deliveryIntent = matchDeliveryIntent(command);
+  if (deliveryIntent) return deliveryIntent;
   // ── Mix Version Compare: two of the producer's own renders, before references and Mix Check ──
   const versionsIntent = matchMixVersionsIntent(command);
   if (versionsIntent) return versionsIntent;

@@ -83,7 +83,7 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity',
   'list_unresolved_comments', 'link_listener_analytics', 'download_activity',
   'find_samples', 'check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes',
-  'compare_mix_versions',
+  'compare_mix_versions', 'check_delivery',
   // The phone reads the report text only: the executor answers a remote preview without an approval token.
   'preview_session_report',
 ]);

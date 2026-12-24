@@ -95,6 +95,7 @@ export default defineConfig({
       'electron/mixCheck/analysisPool.test.ts',
       'electron/mixCheck/mixVersions.test.ts',
       'electron/mixCheck/bounceInsight.test.ts',
+      'electron/mixCheck/delivery.test.ts',
       'electron/takeReview/takeReview.test.ts',
       'electron/sessionReport/sessionReport.test.ts',
       'electron/crossDaw.test.ts',
