@@ -1,3 +1,4 @@
+import { useIndexRefresh } from '../lib/useIndexRefresh';
 import { useState, useEffect, useCallback } from 'react';
 import { CheckCircle2, Music2, Layers, X, ChevronRight } from 'lucide-react';
 import { api } from '../lib/api';
@@ -32,11 +33,9 @@ export function BounceReview() {
     } catch { /* IPC unavailable */ }
   }, []);
 
+  useIndexRefresh(refresh, true, 250, false);
   useEffect(() => {
     refresh();
-    const handler = () => refresh();
-    api.on('watcher:event', handler);
-    return () => api.off('watcher:event', handler);
   }, [refresh]);
 
   const resolve = async (id: string, action: string) => {

@@ -64,6 +64,11 @@ export function AgentComposer() {
 
   useEffect(() => {
     let mounted = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelRefresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+    };
     const refresh = () => {
       const generation = epoch.current;
       return api.projects.getAll().then(rows => {
@@ -74,8 +79,11 @@ export function AgentComposer() {
     // One listener does both jobs: the preload's off() cannot remove a wrapped listener,
     // so adding a second one here would leak another handler on every remount.
     const watcherEvent = (payload: unknown) => {
-      void refresh();
       if (!mounted) return;
+      refreshTimer ??= setTimeout(() => {
+        refreshTimer = undefined;
+        void refresh();
+      }, 500);
       const now = Date.now();
       setHintEvents(rows => recordEvent(rows, payload, now));
       setHintClock(now);
@@ -89,6 +97,7 @@ export function AgentComposer() {
     function clear(event?: unknown) {
       if ((event as { initial?: boolean } | undefined)?.initial) return;
       epoch.current++;
+      cancelRefresh();
       recorder.current?.();
       recorder.current = null;
       running.current = false;
@@ -110,6 +119,7 @@ export function AgentComposer() {
     window.addEventListener('wavi:room-command-project', roomContext);
     return () => {
       mounted = false;
+      cancelRefresh();
       epoch.current++;
       recorder.current?.();
       recorder.current = null;
