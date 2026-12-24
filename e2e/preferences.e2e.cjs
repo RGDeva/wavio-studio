@@ -189,6 +189,30 @@ async function run() {
     assert.equal(collaborationRequests.get('list-project-contributions'), cloudId);
     assert.equal(collaborationRequests.get('list-project-activity'), cloudId);
     await capture('synced-activity');
+    await app.evaluate(({ ipcMain }) => {
+      let pending = [{ id: 'suggestion', file_ids: [], relationship: 'same_project', confidence: 0.9, signals: {} }];
+      ipcMain._invokeHandlers.set('association:getPending', () => pending);
+      ipcMain._invokeHandlers.set('association:reject', (_event, id) => {
+        pending = pending.filter(item => item.id !== id);
+        return { ok: true };
+      });
+    });
+    const pendingCount = () => win.evaluate(async () => (await window.waviAPI.association.getPending()).length);
+    const openReview = async () => {
+      await win.getByRole('button', { name: /^Projects/ }).first().click();
+      await button('File review').click();
+      await button('Defer').waitFor();
+    };
+    await openReview();
+    await button('Defer').click();
+    await button('Defer').waitFor({ state: 'hidden' });
+    assert.equal(await pendingCount(), 1, 'Defer must not reject the suggestion');
+    await capture('deferred');
+    await button('Library').click();
+    await openReview();
+    await button('Reject').click();
+    await win.getByText('Group rejected').waitFor();
+    assert.equal(await pendingCount(), 0);
     await button('Settings').click();
     await button('Preferences').click();
     await button('Sign out').click();
