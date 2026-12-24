@@ -120,6 +120,7 @@ export const REMOTE_TOOL_LABELS: Readonly<Record<string, string>> = {
   find_samples: 'Sample Scout', check_plugin_recipe: 'Plugin Recipe Check', check_mix: 'Mix Check',
   compare_mix_to_reference: 'Reference Compare', review_takes: 'Take Review', compare_mix_versions: 'Mix Version Compare',
   check_delivery: 'Delivery Check', check_stems: 'Stem Check', preview_session_report: 'Session Report Preview',
+  recent_insights: 'Recent Insights',
 };
 
 /**
@@ -128,6 +129,7 @@ export const REMOTE_TOOL_LABELS: Readonly<Record<string, string>> = {
  * the desktop matcher and requires a remote read-only tool or runnable workflow.
  */
 export const REMOTE_TEXT_EXAMPLES: readonly string[] = [
+  'What did Wavi notice?',
   'Are my stems ready to send?',
   'Check the latest mix',
   'Is this master ready to deliver?',
