@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { matchAgentIntent } from './agentIntent';
 import {
   CHECK_MIX_COMMAND, COMPARE_VERSIONS_COMMAND, EXPIRE_MS, compareBouncesCommand, MISSING_PLUGINS_COMMAND, SETTLE_MS,
-  deriveHint, fileName, formatBounceMeasurement, nextReviewAt, pickSuggestion, recordEvent, type HintEvent, type HintQuiet,
+  deriveHint, fileName, formatBounceMeasurement, nextReviewAt, pickSuggestion, recordEvent, routesExactly, type HintEvent, type HintQuiet,
 } from './proactiveHints';
 
 const calm: HintQuiet = { busy: false, approvalPending: false, choicePending: false, inputHasText: false };
@@ -235,7 +235,8 @@ describe('proactive hints', () => {
         text: 'New bounce in Night Drive: Night Drive v3.wav, -9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs. Versus v2: +1.8 LU louder, true peak +0.6 dB. Details?',
         command: 'Compare \u201cNight Drive v3.wav\u201d with \u201cNight Drive v2.wav\u201d',
       });
-      expect(offered?.reason).toContain('Compared with Night Drive v2.wav');
+      expect(offered?.reason).toContain('Compared this bounce against Night Drive v2.wav, the way Mix Version Compare reports it.');
+      expect(offered?.reason).not.toMatch(/newer against older/);
       expect(matchAgentIntent(offered!.command)).toEqual({ tool: 'compare_mix_versions', fields: { from: 'Night Drive v2.wav', to: 'Night Drive v3.wav' } });
       // The same id as the plain and the measured hint, so one dismissal covers all three.
       expect(offered?.id).toBe(hint(feed([[bounce('Night Drive v3.wav'), T]]))?.id);
@@ -254,6 +255,23 @@ describe('proactive hints', () => {
       expect(partial[0].insight).not.toHaveProperty('versus');
       expect(recordEvent([], insight('a.wav', { versus: { fileName: '/Users/sam/b.wav', label: 'v2', summary: 's' } }), T)[0].insight?.versus?.fileName).toBe('b.wav');
       expect(compareBouncesCommand('a.wav', 'b.wav')).toBe('Compare \u201ca.wav\u201d with \u201cb.wav\u201d');
+    });
+
+    it('uses the comparison for Details only when it routes to exactly those two names', () => {
+      const versus = { fileName: 'Night Drive v2.wav', label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' };
+      // A leading space is trimmed by the matcher, so the phrase would compare a different file than this bounce.
+      const spaced = hint(feed([[bounce(' Night Drive v3.wav'), T - 8000], [insight(' Night Drive v3.wav', { versus }), T]]));
+      expect(spaced?.text).toContain('Versus v2: +1.8 LU louder');
+      expect(spaced?.command).toBe(CHECK_MIX_COMMAND);
+      // A quote in either name is refused before any phrase is built, even by a router that accepts anything.
+      const crafted = { ...versus, fileName: 'Night Drive v2.wav\u201d with \u201cOther v1.wav' };
+      const quoted = hint(feed([[bounce('Night Drive v3.wav'), T - 8000], [insight('Night Drive v3.wav', { versus: crafted }), T]]), { hasRoute: () => true });
+      expect(quoted?.command).toBe(CHECK_MIX_COMMAND);
+      const straight = hint(feed([[bounce('Night "Drive" v3.wav'), T - 8000], [insight('Night "Drive" v3.wav', { versus }), T]]), { hasRoute: () => true });
+      expect(straight?.command).toBe(CHECK_MIX_COMMAND);
+      expect(routesExactly(compareBouncesCommand('Night Drive v3.wav', 'Night Drive v2.wav'), 'compare_mix_versions',
+        { to: 'Night Drive v3.wav', from: 'Night Drive v2.wav' })).toBe(true);
+      expect(routesExactly(compareBouncesCommand('Night Drive v3.wav', 'Night Drive v2.wav'), 'compare_mix_versions', { to: 'Night Drive v3.wav' })).toBe(false);
     });
 
     it('names the file only when the project is unknown', () => {

@@ -41,22 +41,29 @@ const analyses: Record<string, MixAnalysis> = {
 };
 const bounce = (name: string, projectId = 'gh') => ({ type: 'bounce_detected', filePath: at(name), projectId, role: 'mix', timestamp: 'x' });
 
-/** Bounce Insight on a fake disk: every file settles at once and has a content hash per call, so re-bounces count as new content. */
+/**
+ * Bounce Insight on a fake disk: every file settles at once and its hash follows its content. Each
+ * bounce event through `handle` writes new content first, so a re-bounce counts as new content;
+ * `rewrite` overwrites a file in place with no event, the way the watcher reports a tracked path.
+ */
 function harness(options: { files?: MixFileRow[]; results?: Record<string, AnalysisResult>; analyze?: BounceInsightDeps['analyze'] } = {}) {
   const sent: BounceInsightEvent[] = [];
-  let hashes = 0;
+  const writes: Record<string, number> = {};
+  const rewrite = (filePath: string) => { writes[filePath] = (writes[filePath] ?? 0) + 1; };
   const results = options.results ?? analyses;
   const analyze = vi.fn(options.analyze ?? (async (filePath: string) => results[filePath] ?? { status: 'unavailable' as const, reason: 'missing' }));
   const deps: BounceInsightDeps = {
     now: () => Date.parse('2026-12-24T10:00:00Z'),
     sleep: async () => undefined,
     size: async () => 1000,
-    checksum: async filePath => `sha-${filePath}-${hashes++}`,
+    checksum: async filePath => `sha-${filePath}-${writes[filePath] ?? 0}`,
     analyze,
     send: event => { sent.push(event); },
     ...(options.files ? { projectFiles: () => options.files! } : {}),
   };
-  return { sent, analyze, insight: createBounceInsight(deps) };
+  const insight = createBounceInsight(deps);
+  const handle = (event: ReturnType<typeof bounce>) => { rewrite(event.filePath); return insight.handle(event); };
+  return { sent, analyze, insight, handle, rewrite };
 }
 const calls = (analyze: ReturnType<typeof vi.fn>, filePath: string) => analyze.mock.calls.filter(call => call[0] === filePath).length;
 
@@ -83,7 +90,7 @@ describe('versus wording', () => {
 describe('bounce insight with a delta', () => {
   it('sends the first bounce exactly as before, with no comparison', async () => {
     const h = harness();
-    await h.insight.handle(bounce(V2));
+    await h.handle(bounce(V2));
     expect(h.sent).toEqual([{ type: 'bounce_insight', projectId: 'gh', filePath: at(V2), fileName: V2,
       integratedLufs: -4.74, truePeakDbtp: -0.62, clipRuns: 1200, measuredAt: '2026-12-24T10:00:00.000Z' }]);
     expect(h.sent[0]).not.toHaveProperty('versus');
@@ -91,8 +98,8 @@ describe('bounce insight with a delta', () => {
 
   it('compares the second bounce with the first measured this run, reusing that measurement', async () => {
     const h = harness();
-    await h.insight.handle(bounce(V2));
-    await h.insight.handle(bounce(V3));
+    await h.handle(bounce(V2));
+    await h.handle(bounce(V3));
     expect(h.sent[1]).toMatchObject({ fileName: V3, versus: { fileName: V2, label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' } });
     expect(JSON.stringify(h.sent[1].versus)).not.toContain('/');
     // One measurement per file: v2 was in hand, so nothing was measured again for the delta.
@@ -102,7 +109,7 @@ describe('bounce insight with a delta', () => {
 
   it('without a bounce this run, measures the version compare_mix_versions would pick once, in the background', async () => {
     const h = harness({ files: [rows[0]] });
-    await h.insight.handle(bounce(V3));
+    await h.handle(bounce(V3));
     expect(h.sent[0].versus).toEqual({ fileName: V2, label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' });
     expect(h.analyze).toHaveBeenCalledWith(at(V2), expect.objectContaining({ priority: 'background' }));
     expect(calls(h.analyze, at(V2))).toBe(1);
@@ -110,27 +117,69 @@ describe('bounce insight with a delta', () => {
 
   it('measures an earlier file at most once, even when it could not be measured', async () => {
     const h = harness({ files: [rows[0]], results: { [at(V2)]: { status: 'unsupported', reason: 'float 64' }, [at(V3)]: analyses[at(V3)] } });
-    await h.insight.handle(bounce(V3));
+    await h.handle(bounce(V3));
     // A re-bounce of v3 (new content) looks for v2 again and finds the failed attempt in hand.
-    await h.insight.handle(bounce(V3));
+    await h.handle(bounce(V3));
     expect(h.sent).toHaveLength(2);
     expect(h.sent.every(event => !('versus' in event))).toBe(true);
     expect(calls(h.analyze, at(V2))).toBe(1);
   });
 
+  it('measures an earlier bounce again when it was overwritten in place, so the versus describes the audio on disk', async () => {
+    // The producer re-bounces v2 in place to match v3. The watcher sends nothing for a tracked path.
+    let v2Writes = 0;
+    const h = harness({ analyze: async filePath => (filePath === at(V2) && v2Writes > 0 ? analyses[at(V3)] : analyses[filePath]) });
+    await h.handle(bounce(V2));
+    h.rewrite(at(V2));
+    v2Writes++;
+    await h.handle(bounce(V3));
+    expect(calls(h.analyze, at(V2))).toBe(2);
+    expect(h.sent[1].versus).toEqual({ fileName: V2, label: 'v2', summary: 'about the same loudness, true peak about the same' });
+  });
+
+  it('tries a failed earlier measurement again once the file changed', async () => {
+    let v2Attempts = 0;
+    const h = harness({ files: [rows[0]], analyze: async filePath => {
+      if (filePath !== at(V2)) return analyses[filePath];
+      return v2Attempts++ === 0 ? { status: 'unavailable', reason: 'pool busy' } : analyses[filePath];
+    } });
+    await h.handle(bounce(V3));
+    expect(h.sent[0]).not.toHaveProperty('versus');
+    h.rewrite(at(V2));
+    await h.handle(bounce(V3));
+    expect(calls(h.analyze, at(V2))).toBe(2);
+    expect(h.sent[1].versus).toEqual({ fileName: V2, label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' });
+  });
+
+  it('tries a failed earlier measurement again after the next bounce event for that path, even with the same content', async () => {
+    let v2Attempts = 0;
+    const h = harness({ files: [rows[0]], analyze: async filePath => {
+      if (filePath !== at(V2)) return analyses[filePath];
+      return v2Attempts++ < 2 ? { status: 'unavailable', reason: 'file locked' } : analyses[filePath];
+    } });
+    await h.handle(bounce(V2));
+    await h.insight.handle(bounce(V3));
+    // The same v2 content is reported again: its own insight is not repeated, but the failure is forgotten.
+    await h.insight.handle(bounce(V2));
+    await h.handle(bounce(V3));
+    expect(calls(h.analyze, at(V2))).toBe(3);
+    expect(h.sent.map(event => event.fileName)).toEqual([V3, V3]);
+    expect(h.sent[1].versus).toEqual({ fileName: V2, label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' });
+  });
+
   it('keeps the plain insight when there is nothing earlier, another title or no gated audio to compare', async () => {
     const lonely = harness({ files: [] });
-    await lonely.insight.handle(bounce(V3));
+    await lonely.handle(bounce(V3));
     expect(lonely.sent[0]).not.toHaveProperty('versus');
     // Another song of the same project is not an earlier version of this one.
     const other = harness({ results: { ...analyses, [at('Night Drive Mix v1.wav')]: fake(-8, -1, 0) } });
-    await other.insight.handle(bounce('Night Drive Mix v1.wav'));
-    await other.insight.handle(bounce(V3));
+    await other.handle(bounce('Night Drive Mix v1.wav'));
+    await other.handle(bounce(V3));
     expect(other.sent[1]).not.toHaveProperty('versus');
     // An earlier render with no gated loudness gives Mix Version Compare nothing to state.
     const silent = harness({ results: { ...analyses, [at(V2)]: fake(null, null, 0) } });
-    await silent.insight.handle(bounce(V2));
-    await silent.insight.handle(bounce(V3));
+    await silent.handle(bounce(V2));
+    await silent.handle(bounce(V3));
     expect(silent.sent.map(event => 'versus' in event)).toEqual([false]);
   });
 
@@ -142,14 +191,14 @@ describe('bounce insight with a delta', () => {
       // Only the first measurement of v2 is held open, so the test can reset in the middle of it.
       analyze: filePath => (filePath === at(V2) && !held ? new Promise(resolve => { held = true; release = resolve; }) : Promise.resolve(analyses[filePath])),
     });
-    const run = h.insight.handle(bounce(V3));
+    const run = h.handle(bounce(V3));
     await vi.waitFor(() => expect(calls(h.analyze, at(V2))).toBe(1));
     h.insight.reset();
     release(analyses[at(V2)]);
     await run;
     expect(h.sent).toEqual([]);
     // Nothing measured before the reset is reused after it.
-    await h.insight.handle(bounce(V3));
+    await h.handle(bounce(V3));
     expect(calls(h.analyze, at(V2))).toBe(2);
     expect(h.sent).toHaveLength(1);
   });
@@ -175,8 +224,8 @@ describe('hint, Details and receipt', () => {
 
   it('shows the delta in the hint, and Details runs compare_mix_versions on exactly those two bounces', async () => {
     const h = harness();
-    await h.insight.handle(bounce(V2));
-    await h.insight.handle(bounce(V3));
+    await h.handle(bounce(V2));
+    await h.handle(bounce(V3));
     const T = 1_000_000;
     const events = [[bounce(V3), T - 8000], [h.sent[1], T]].reduce<HintEvent[]>((list, [payload, time]) => recordEvent(list, payload, time as number), []);
     const routes = (command: string) => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; };

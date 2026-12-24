@@ -8,6 +8,7 @@
  * 'watcher:event' and returns at most one suggestion. It never runs anything:
  * the composer only fills the input when the producer clicks.
  */
+import { matchAgentIntent } from './agentIntent';
 
 /** A watcher event as the renderer receives it, stamped with when it arrived. */
 export type HintEvent = {
@@ -99,6 +100,22 @@ export const COMPARE_VERSIONS_COMMAND = 'Compare this version with the previous 
  * two renders, by file name. See the quoted pair in matchMixVersionsIntent.
  */
 export const compareBouncesCommand = (newer: string, older: string) => `Compare \u201c${newer}\u201d with \u201c${older}\u201d`;
+
+// A quote inside a name could close the quoted phrase early and let the rest of the name steer it.
+const QUOTE_CHAR = /["\u201c\u201d]/;
+
+/**
+ * True only when the command routes to exactly this tool with exactly these fields. A file name is
+ * free text, so a phrase built from it can parse as another tool or another file; "Details?" must
+ * run what the hint states or fall back.
+ */
+export function routesExactly(command: string, tool: string, fields: Record<string, string>): boolean {
+  const intent = matchAgentIntent(command);
+  if (!intent || !('tool' in intent) || intent.tool !== tool) return false;
+  const got = (intent as { fields?: Record<string, unknown> }).fields ?? {};
+  const keys = Object.keys(fields);
+  return Object.keys(got).length === keys.length && keys.every(key => got[key] === fields[key]);
+}
 /** "Details?" on a stem hint runs check_stems on exactly that folder. See matchStemCheckIntent. */
 export const stemsCommand = (folder: string) => `Check the stems in \u201c${folder}\u201d`;
 /** "Details?" on a take hint runs review_takes on that source's last session. See matchTakeReviewIntent. */
@@ -357,7 +374,10 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
     // "Details?" opens the comparison only when the composer routes those exact two names; otherwise
     // the hint keeps Mix Check, and the comparison line still reports what was measured.
     const versus = insight?.versus;
-    const compare = versus ? compareBouncesCommand(insight.fileName, versus.fileName) : null;
+    const compare = versus && !QUOTE_CHAR.test(insight.fileName) && !QUOTE_CHAR.test(versus.fileName)
+      ? compareBouncesCommand(insight.fileName, versus.fileName) : null;
+    const compareRoutes = !!compare && hasRoute(compare)
+      && routesExactly(compare, 'compare_mix_versions', { to: insight!.fileName, from: versus!.fileName });
     const measuredText = insight
       ? `${lead}, ${formatBounceMeasurement(insight)}.${versus ? ` Versus ${versus.label}: ${versus.summary}.` : ''} Details?` : `${lead}. Check it?`;
     // Same id either way, so a dismissal or an answer covers the plain and the measured wording alike.
@@ -365,9 +385,10 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
       id: `bounce:${event.filePath}`,
       projectId: known,
       text: measuredText,
-      command: compare && hasRoute(compare) ? compare : CHECK_MIX_COMMAND,
+      command: compareRoutes ? compare! : CHECK_MIX_COMMAND,
+      // "This bounce against" and not "newer against older": the earlier pick can carry a higher version number.
       reason: insight
-        ? `${reason} Measured on this computer after the render finished.${versus ? ` Compared with ${versus.fileName}, newer against older, the way Mix Version Compare reports it.` : ''}`
+        ? `${reason} Measured on this computer after the render finished.${versus ? ` Compared this bounce against ${versus.fileName}, the way Mix Version Compare reports it.` : ''}`
         : reason,
     } };
   }

@@ -28,14 +28,14 @@ In `electron/mixCheck/bounceInsight.ts`, after a bounce is measured:
 2. Else, with the new optional `projectFiles` dep, the render `pickVersionPair(files, '', { to: thisFile })` returns as `from`: exactly the version `compare_mix_versions` would pick before this one. A bounce the indexer has not stored yet is added to the list for the pick, with its watcher role and the current time.
 3. Else nothing: the event and the hint are exactly as before.
 
-Measurements are kept by path for the run (verified result, or null when it could not be measured). An earlier bounce measured this run is reused; a file measured only for the comparison goes through `deps.analyze` with `priority: 'background'` and `maxDurationSeconds: 1800` (the shared pool, one job at a time on the existing chain) and is never measured again this run, even after a failure. A comparison that fails or throws never costs the bounce its own numbers. `reset()` clears both maps; a reset during either measurement sends nothing.
+Measurements are kept by path for the run, each with the checksum of the content it came from (verified result, or null when it could not be measured). Before an earlier bounce's measurement is reused, `deps.checksum` is read again: the watcher sends no event when a tracked bounce is overwritten in place, so a changed checksum means it is measured again. A file measured for the comparison goes through `deps.analyze` with `priority: 'background'` and `maxDurationSeconds: 1800` (the shared pool, one job at a time on the existing chain). A failure is retried when the content changes or after the next bounce event for that path; an unchanged file that failed is not retried in between. An earlier file that cannot be hashed now gives no comparison. A comparison that fails or throws never costs the bounce its own numbers. `reset()` clears both maps; a reset during either measurement sends nothing.
 
 Same title, not only same project: a project with two songs would otherwise compare one song with the other, and `compare_mix_versions` would then say the two are not versions of the same title.
 
 ### Event and renderer
 
 - `bounce_insight` gains optional `versus: { fileName, label, summary }`. File names only; the earlier file's path is never sent.
-- `src/lib/proactiveHints.ts`: `parseVersus` keeps it only when all three are non-empty strings and cuts the file name to its last part. The hint adds `Versus <label>: <summary>.` before `Details?`. The hint id is unchanged, so one dismissal still covers the plain, measured and compared wording. The command is `compareBouncesCommand(newer, older)` only when the composer routes it (a quote in a file name cannot be carried; then `Check the latest mix`). The reason adds `Compared with <file>, newer against older, the way Mix Version Compare reports it.`
+- `src/lib/proactiveHints.ts`: `parseVersus` keeps it only when all three are non-empty strings and cuts the file name to its last part. The hint adds `Versus <label>: <summary>.` before `Details?`. The hint id is unchanged, so one dismissal still covers the plain, measured and compared wording. The command is `compareBouncesCommand(newer, older)` only when it routes to exactly compare_mix_versions with those same two names (`routesExactly`) and neither name holds a quote character; otherwise `Check the latest mix`. The reason adds `Compared this bounce against <file>, the way Mix Version Compare reports it.` (the earlier pick can carry a higher version number, so it does not say newer against older).
 - `electron/main.ts`: passes `projectFiles: getFilesByProject`, the same source as `compare_mix_versions`.
 
 ### Intent matcher
@@ -55,7 +55,7 @@ The Swift companion's corpus at `wavi-agent/eval/intent-corpus.json` needs a mat
 
 ## Tests
 
-- `electron/mixCheck/bounceDelta.test.ts` (new, added to `vitest.config.ts`), 10 tests: wording and thresholds, labels, first bounce sends no `versus`, second bounce reuses the in-run measurement (each file analysed once), fallback measures the picked previous once at background priority, a failed earlier file is not measured again, other title or silent earlier render gives no comparison, reset mid-measurement sends nothing, `compare_mix_versions` receipt byte-identical, and the full chain: event to hint text to Details command to the same receipt as naming both versions.
+- `electron/mixCheck/bounceDelta.test.ts` (new, added to `vitest.config.ts`), 13 tests (10 at first, 3 added after the audit for in-place overwrites and failed-measurement retries): wording and thresholds, labels, first bounce sends no `versus`, second bounce reuses the in-run measurement (each file analysed once), fallback measures the picked previous once at background priority, a failed earlier file is not measured again, other title or silent earlier render gives no comparison, reset mid-measurement sends nothing, `compare_mix_versions` receipt byte-identical, and the full chain: event to hint text to Details command to the same receipt as naming both versions.
 - `src/lib/proactiveHints.test.ts`: +2 (hint text and command; fallbacks and malformed `versus`).
 - `src/lib/agentIntent.test.ts`: +1 (quoted pair routing and its limits).
 - `electron/insights/insightLog.test.ts`: +1, and the executor test now carries a comparison.
@@ -69,7 +69,7 @@ The Swift companion's corpus at `wavi-agent/eval/intent-corpus.json` needs a mat
 
 - Two indexed renders with the same file name in different folders make the Details phrase ambiguous; `compare_mix_versions` then asks which one (no wrong comparison).
 - The in-run previous is the most recently measured bounce, so re-bouncing v2 after v3 reads "Versus v3"; Details then compares those two as named.
-- A file measured only for a comparison is not measured again this run even if it changes on disk without a new bounce event.
+- Reuse costs one checksum read of the earlier file per bounce (a full hash of that file).
 - The fallback measurement delays that one hint by one background measurement.
 
 ## Native acceptance (Mac)
