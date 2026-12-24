@@ -335,3 +335,47 @@ describe('Mix Check intents', () => {
     expect(matchAgentIntent('Share the vocal chain')).toMatchObject({ tool: 'export_plugin_recipe' });
   });
 });
+
+describe('Take Review intents', () => {
+  const now = new Date(2026, 11, 24, 15, 0);
+  const today = new Date(2026, 11, 24).toISOString();
+  const yesterday = new Date(2026, 11, 23).toISOString();
+
+  it.each([
+    ['Which vocal takes clipped?', { source: 'vocal' }],
+    ['Which takes clipped?', undefined],
+    ['Which takes are too quiet?', undefined],
+    ['Review the vocal takes', { source: 'vocal' }],
+    ['Check the takes from today', { since: today }],
+    ['Any takes with a noise problem?', undefined],
+    ['Which takes are clipping?', undefined],
+    ['Did any takes clip?', undefined],
+    ['Did any of the vocal takes clip?', { source: 'vocal' }],
+    ['Any noisy takes?', undefined],
+    ['Are any of the guitar takes too quiet?', { source: 'guitar' }],
+    ['Which of my takes have noise problems?', undefined],
+    ['Review the lead vox takes', { source: 'lead vox' }],
+    ['Check today’s takes', { since: today }],
+    ['Check the guitar takes since yesterday', { source: 'guitar', since: yesterday }],
+    ['Which takes from yesterday clipped?', { since: yesterday }],
+    ['Review the takes from last session', { since: 'last session' }],
+    ['Check the last session’s vocal takes', { source: 'vocal', since: 'last session' }],
+    ['Check the takes for clipping', undefined],
+    ['Is the vocal take clipping?', { source: 'vocal' }],
+    ['Um, review my takes, please', undefined],
+    ['Take review', undefined],
+  ])('routes %s to review_takes', (utterance, fields) => {
+    expect(matchAgentIntent(utterance, false, now)).toEqual(fields ? { tool: 'review_takes', fields } : { tool: 'review_takes' });
+  });
+
+  it('keeps mix check, stems, notes and samples on their own routes', () => {
+    expect(matchAgentIntent('Check the mix for clipping', false, now)).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Is the mix clipping?', false, now)).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Check for clipping', false, now)).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Show me all the vocal stems', false, now)).toEqual({ tool: 'list_stems', fields: { role: 'vocal' } });
+    expect(matchAgentIntent('Take me to Maya’s note', false, now)).toEqual({ tool: 'navigate_to_comment', fields: { author: 'Maya' } });
+    expect(matchAgentIntent('Find the vocal stem on this version', false, now)).toMatchObject({ tool: 'find_stem' });
+    expect(matchAgentIntent('What changed since yesterday?', false, now)).toMatchObject({ tool: 'diff_versions' });
+    expect(matchAgentIntent('Review the mix takes', false, now)).not.toMatchObject({ tool: 'review_takes' });
+  });
+});
