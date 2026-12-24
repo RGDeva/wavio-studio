@@ -22,6 +22,7 @@ import { createFlRoomSeek } from './flRoomSeek';
 import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
 import { createRecipeService } from './pluginRecipes/recipeService';
+import type { MixFileRow } from './mixCheck/mixCheck';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
@@ -2266,6 +2267,11 @@ const agentCommand = createAgentCommandExecutor({
     reviewVersions: projectId => reviewNotes.publishedNotes(projectId),
     // Sample Scout reads only Studio's own index: no network, no downloads.
     sampleLibrary: () => getSampleLibraryFiles(),
+    // Mix Check measures indexed renders and references only; it never reads a caller-typed path.
+    mixCheck: {
+      projectFiles: id => getFilesByProject(id) as MixFileRow[],
+      libraryFiles: () => getSampleLibraryFiles(),
+    },
     manifest: agentManifest,
     // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.
     recipes: createRecipeService({
