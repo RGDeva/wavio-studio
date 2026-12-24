@@ -10,7 +10,7 @@
 //   ack-command, with the bodies electron/remoteReceiver.ts sends.
 // The phone side lives in the web repo and its endpoints are not in this repo, so it is served
 // on a separate `POST /__e2e/phone` path (claim-pairing, list-projects, queue-command,
-// get-command) that no Studio code calls. It never pretends to be the real web API, and it does
+// get-command, release-command) that no Studio code calls. It never pretends to be the real web API, and it does
 // not enforce scopes before queueing, so the desktop's own checks are what the run proves.
 const http = require('http');
 const crypto = require('crypto');
@@ -27,7 +27,7 @@ const PAIRING_TTL_MS = 5 * 60 * 1000;
 const now = () => new Date().toISOString();
 const accountOf = req => ACCOUNTS[String(req.headers.authorization || '').replace(/^Bearer\s+/i, '')] || null;
 const publicSession = ({ account: _a, pairingCode: _c, pairingExpiresAt: _e, ...row }) => row;
-const publicCommand = ({ account: _a, ...row }) => row;
+const publicCommand = ({ account: _a, held: _h, ...row }) => row;
 
 function remote(action, body, account) {
   if (!account) return [401, { error: 'INVALID_TOKEN' }];
@@ -58,7 +58,7 @@ function remote(action, body, account) {
       // Deliberately does not filter by session state: the desktop must re-check the pairing
       // itself, which is what this harness is proving.
       const device = String(body.desktopDeviceId || '');
-      const list = [...commands.values()].filter(c => c.account === account && c.status === 'queued' &&
+      const list = [...commands.values()].filter(c => c.account === account && c.status === 'queued' && !c.held &&
         sessions.get(c.session_id)?.desktop_device_id === device);
       return [200, { commands: list.map(publicCommand) }];
     }
@@ -102,9 +102,18 @@ function phone(action, body, account) {
       }
       const command = { id: crypto.randomUUID(), session_id: session.id, action_type: String(body.actionType || ''),
         payload: body.payload ?? {}, natural_language_input: body.naturalLanguageInput ?? null, status: 'queued',
-        created_at: now(), receipt: null, error_message: null, account };
+        created_at: now(), receipt: null, error_message: null, account,
+        // Harness only: a held command is not handed to the desktop until `release-command`, so a
+        // test can revoke a pairing between queueing and pickup while Studio polls on its own.
+        held: body.hold === true };
       commands.set(command.id, command);
       session.last_seen_at = now();
+      return [200, { command: publicCommand(command) }];
+    }
+    case 'release-command': {
+      const command = commands.get(body.commandId);
+      if (!command || command.account !== account) return [404, { error: 'Command not found' }];
+      command.held = false;
       return [200, { command: publicCommand(command) }];
     }
     case 'get-command': {

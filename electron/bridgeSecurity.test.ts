@@ -355,6 +355,7 @@ describe('GET /v1/capabilities', () => {
       review_takes: [{ projectId }, { projectId, source: 'vocal' }, { projectId, since: 'last session' }, { projectId, source: 'Lead Vox', since: '2026-12-24T00:00:00Z' }],
       compare_mix_versions: [{ projectId }, { projectId, from: 'v2' }, { projectId, to: 'Mix v3' }, { projectId, from: 'v2', to: 'v3' }],
       check_delivery: [{ projectId }, { projectId, preset: 'distribution' }, { projectId, file: 'Night Drive Master.wav', preset: 'mastering_handoff' }],
+      check_stems: [{ projectId }, { projectId, folder: 'Stems' }],
       preview_session_report: [{ projectId }, { projectId, since: 'last session' }, { projectId, since: '2026-12-24T00:00:00Z' }],
       write_session_report: [{ projectId, approvalToken: 'approval-1' }],
       run_workflow: [{ projectId, workflow: 'session_preparation' }, { projectId, workflow: 'collaborator_handoff', targetDaw: 'fl-studio', author: 'Maya' },
@@ -379,7 +380,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
-    expect(handlers.agentCommand).toHaveBeenCalledTimes(51);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(53);
     expect(handlers.runWorkflow).toHaveBeenCalledTimes(4);
   });
 });

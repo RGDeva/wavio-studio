@@ -10,7 +10,39 @@ import {
   KeyRound,
   Mic,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, type RemotePollStatus } from '../lib/api';
+
+/** Plain words for the background poll. Never claims to listen when main says it is paused. */
+export function describePollStatus(status: RemotePollStatus | null, now: number): { text: string; hint?: string } {
+  if (!status) return { text: 'Phone remote status unavailable' };
+  const seconds = (at: number) => {
+    const s = Math.max(0, Math.round(Math.abs(at - now) / 1000));
+    return s < 60 ? `${s} s` : `${Math.round(s / 60)} min`;
+  };
+  switch (status.state) {
+    case 'listening':
+      if (status.consecutiveErrors > 0) {
+        return { text: status.nextCheckAt
+          ? `Listening for phone commands (last check failed, retrying in ${seconds(status.nextCheckAt)})`
+          : 'Listening for phone commands (last check failed)' };
+      }
+      return { text: status.lastCheckedAt
+        ? `Listening for phone commands (checked ${seconds(status.lastCheckedAt)} ago)`
+        : 'Listening for phone commands' };
+    case 'waiting_for_phone':
+      return { text: 'Paused: no active pairing', hint: 'Waiting for your phone to enter the code.' };
+    case 'no_pairing':
+      return { text: 'Paused: no active pairing', hint: 'Pair a phone with assistant access to use it while away.' };
+    case 'sign_in_again':
+      return { text: 'Paused: sign in again', hint: 'Sign in again to use the phone remote.' };
+    case 'signed_out':
+      return { text: 'Paused: not signed in' };
+    case 'suspended':
+      return { text: 'Paused: computer is asleep' };
+    default:
+      return { text: 'Paused' };
+  }
+}
 
 interface RemoteSession {
   id: string;
@@ -65,6 +97,20 @@ export function RemotePage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  // Reads main's in-memory status once a second for the "checked N s ago" line. No network.
+  const [pollStatus, setPollStatus] = useState<RemotePollStatus | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    let alive = true;
+    const read = () => api.remote.pollStatus()
+      .then((status) => { if (alive) { setPollStatus(status); setNow(Date.now()); } })
+      .catch(() => { if (alive) setPollStatus(null); });
+    read();
+    const id = setInterval(read, 1000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+  const listening = describePollStatus(pollStatus, now);
 
   const [checking, setChecking] = useState(false);
   const checkCommands = async () => {
@@ -147,7 +193,7 @@ export function RemotePage() {
         </div>
         <button
           onClick={loadAll}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-layer-2 hover:bg-layer-3 text-xs text-fg-secondary transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-layer-2 hover:bg-layer-3 text-xs text-fg-secondary transition-colors cursor-pointer"
         >
           <RefreshCw className="w-3.5 h-3.5" />
           Refresh
@@ -156,11 +202,17 @@ export function RemotePage() {
 
       <div className="flex items-center gap-3">
         <button onClick={checkCommands} disabled={busy} aria-busy={checking}
-          className="shrink-0 rounded-lg bg-layer-2 px-3 py-1.5 text-xs text-fg hover:bg-layer-3 disabled:opacity-50">
+          className="shrink-0 rounded-lg bg-layer-2 px-3 py-1.5 text-xs text-fg hover:bg-layer-3 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed">
           {checking ? 'Checking commands…' : 'Check pending commands'}
         </button>
         <p className="text-xs text-fg-tertiary">Runs queued commands from paired devices and may start playback.</p>
       </div>
+      <p className="text-xs text-fg-secondary" role="status" data-testid="remote-poll-status">
+        <span className={pollStatus?.state === 'listening' && !pollStatus.consecutiveErrors ? 'text-success' : undefined}>
+          {listening.text}
+        </span>
+        {listening.hint && <span className="text-fg-tertiary"> {listening.hint}</span>}
+      </p>
 
       {statusMsg && (
         <div className="rounded-lg border border-success/20 bg-success/10 px-3 py-2 text-xs text-success">
@@ -185,7 +237,7 @@ export function RemotePage() {
           <button
             onClick={handleGenerateCode}
             disabled={busy}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold disabled:opacity-50 transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-semibold disabled:opacity-50 transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             <KeyRound className="w-3.5 h-3.5" />
             Generate Pairing Code
@@ -239,7 +291,7 @@ export function RemotePage() {
                   <button
                     onClick={() => handleRevoke(s.id)}
                     disabled={busy}
-                    className="flex items-center gap-1 text-destructive hover:text-destructive/80"
+                    className="flex items-center gap-1 text-destructive hover:text-destructive/80 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ShieldOff className="w-3.5 h-3.5" />
                     Revoke
@@ -336,7 +388,7 @@ export function RemotePage() {
                     <button
                       onClick={() => handleReviewTake(take.id, 'approved')}
                       disabled={busy}
-                      className="flex items-center gap-1 rounded-md bg-success/20 hover:bg-success/30 border border-success/30 px-2.5 py-1 text-success font-medium"
+                      className="flex items-center gap-1 rounded-md bg-success/20 hover:bg-success/30 border border-success/30 px-2.5 py-1 text-success font-medium cursor-pointer"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Approve for DAW Import
@@ -344,7 +396,7 @@ export function RemotePage() {
                     <button
                       onClick={() => handleReviewTake(take.id, 'rejected')}
                       disabled={busy}
-                      className="flex items-center gap-1 rounded-md bg-destructive/10 hover:bg-destructive/20 border border-destructive/20 px-2.5 py-1 text-destructive"
+                      className="flex items-center gap-1 rounded-md bg-destructive/10 hover:bg-destructive/20 border border-destructive/20 px-2.5 py-1 text-destructive cursor-pointer"
                     >
                       <XCircle className="w-3.5 h-3.5" />
                       Reject

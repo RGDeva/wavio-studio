@@ -118,6 +118,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   review_takes: object({ projectId, source: text(80), since: text(40) }, ['projectId']),
   compare_mix_versions: object({ projectId, from: text(200), to: text(200) }, ['projectId']),
   check_delivery: object({ projectId, file: text(1024), preset: text(40) }, ['projectId']),
+  check_stems: object({ projectId, folder: text(1024) }, ['projectId']),
   preview_session_report: object({ projectId, since: text(40) }, ['projectId']),
   write_session_report: object({ projectId, approvalToken: text(128) }),
 };
@@ -139,6 +140,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'review_takes' ? ['read_indexed_audio']
     : tool === 'compare_mix_versions' ? ['read_indexed_audio']
     : tool === 'check_delivery' ? ['read_indexed_audio']
+    : tool === 'check_stems' ? ['read_indexed_audio']
     : tool === 'preview_session_report' ? ['read_project_file', 'read_installed_plugin_names', 'read_indexed_audio']
     : tool === 'write_session_report' ? ['write_project_folder']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
@@ -150,7 +152,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
         : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
       ...(tool === 'open_in_ableton' || tool === 'export_plugin_recipe' ? ['failed', 'unsupported'] : []),
       ...(tool === 'write_session_report' ? ['failed', 'expired'] : []),
-      ...(['check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes', 'compare_mix_versions', 'check_delivery'].includes(tool) ? ['unsupported'] : []),
+      ...(['check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes', 'compare_mix_versions', 'check_delivery', 'check_stems'].includes(tool) ? ['unsupported'] : []),
       ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
       ...(['prepare_fl_studio_package', 'create_private_link', 'export_plugin_recipe'].includes(tool) ? ['preview', 'expired'] : []),
       ...(tool === 'preview_session_report' ? ['preview'] : [])] };
