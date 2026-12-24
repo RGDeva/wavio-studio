@@ -4,7 +4,7 @@ import { getProjects, logActivity } from './db';
 import crypto from 'crypto';
 import type { AgentCommand, AgentCommandResult } from './agentCommands';
 import { validAgentCommandArguments, validWorkflowArguments } from './studioActions';
-import { planWorkflow, type WorkflowContext, type WorkflowId, type WorkflowResult } from './workflows/workflows';
+import { planWorkflow, WORKFLOWS, type WorkflowContext, type WorkflowId, type WorkflowResult } from './workflows/workflows';
 
 export type RemoteActionType =
   | 'find_latest_mix'
@@ -13,6 +13,7 @@ export type RemoteActionType =
   | 'prepare_share_link'
   | 'agent_command'
   | 'workflow_proposal'
+  | 'agent_text'
   | 'stop_playback';
 
 export interface RemoteCommandRecord {
@@ -65,10 +66,11 @@ const VALID_ACTIONS = new Set<string>([
   'prepare_share_link',
   'agent_command',
   'workflow_proposal',
+  'agent_text',
 ]);
 
 /** Actions that first claim the command with a `running` ack, so a second desktop or poll cannot run it twice. */
-const CLAIMED_ACTIONS = new Set<string>(['play_comment', 'agent_command', 'workflow_proposal']);
+const CLAIMED_ACTIONS = new Set<string>(['play_comment', 'agent_command', 'workflow_proposal', 'agent_text']);
 
 /** Session scope a paired phone needs before Studio runs any assistant tool or workflow for it. */
 export const ASSISTANT_READ_SCOPE = 'assistant:read';
@@ -106,6 +108,45 @@ export const REMOTE_RUNNABLE_WORKFLOWS: ReadonlySet<WorkflowId> = new Set<Workfl
   // From a phone its note step is the remote preview: the text with no token. Saving it needs the computer.
   'mix_handoff',
 ]);
+
+/** How an `agent_text` receipt names the read-only tool Studio understood. Every REMOTE_READ_ONLY_TOOLS entry needs one. */
+export const REMOTE_TOOL_LABELS: Readonly<Record<string, string>> = {
+  find_latest_version: 'Find Latest Version', diff_versions: 'Version Diff', list_stems: 'List Stems', find_stem: 'Find Stem',
+  list_recent_projects: 'Recent Projects', project_summary: 'Project Summary', missing_dependencies: 'Missing Dependencies',
+  cross_daw_blockers: 'Cross-DAW Blockers', collaborator_activity: 'Collaborator Activity',
+  list_unresolved_comments: 'Unresolved Comments', link_listener_analytics: 'Link Listeners', download_activity: 'Download Activity',
+  find_samples: 'Sample Scout', check_plugin_recipe: 'Plugin Recipe Check', check_mix: 'Mix Check',
+  compare_mix_to_reference: 'Reference Compare', review_takes: 'Take Review', compare_mix_versions: 'Mix Version Compare',
+  check_delivery: 'Delivery Check', check_stems: 'Stem Check', preview_session_report: 'Session Report Preview',
+};
+
+/**
+ * Sentences a phone can send as `agent_text` that run without the computer. Returned with
+ * `not_understood` so the phone can offer something that works; a test runs each one through
+ * the desktop matcher and requires a remote read-only tool or runnable workflow.
+ */
+export const REMOTE_TEXT_EXAMPLES: readonly string[] = [
+  'Are my stems ready to send?',
+  'Check the latest mix',
+  'Is this master ready to deliver?',
+  'Get this ready for my mix engineer',
+  'Which plugins am I missing?',
+  'Summarize this project',
+];
+
+/** Longest sentence a phone may send, the same limit the desktop matcher applies to typed text. */
+export const REMOTE_TEXT_MAX_LENGTH = 500;
+// C0 and C1 controls, line separators, zero-width marks and bidi overrides or isolates. Any of
+// them can make a sentence read one way on the phone and parse another way in Studio.
+const HIDDEN_OR_CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/;
+
+/** What Studio asks when the matcher needed conversation context the phone does not have. */
+const CONTEXT_QUESTIONS: Readonly<Record<string, string>> = {
+  collaborator: 'Who do you mean? Name the collaborator, for example “What did Maya change?”.',
+  versionPair: 'Which two versions? For example “Compare the last two versions”.',
+  recipe: 'Which track’s chain? For example “Can I rebuild the vocal chain in FL Studio?”.',
+  note: 'Which note? Name the person who left it.',
+};
 
 /** A refusal whose message is safe to send back to the phone. */
 class RemoteRefusal extends Error {}
@@ -178,6 +219,61 @@ interface ReceiverOptions {
   agentCommand?: (tool: AgentCommand, args: Record<string, unknown>, context?: { remote?: boolean }) => Promise<AgentCommandResult>;
   /** The desktop workflow runner. Only REMOTE_RUNNABLE_WORKFLOWS are started from here, never a decision on an existing run. */
   runWorkflow?: (args: Record<string, unknown>, context?: WorkflowContext) => Promise<WorkflowResult>;
+  /**
+   * Reads a phone's sentence with the desktop composer's own matcher (src/lib/agentIntent.ts
+   * matchAgentIntent), wired in main.ts through electron/remoteIntentBridge.ts. Its answer is
+   * untrusted: agentText re-checks every field against the remote allowlists and schemas.
+   */
+  matchIntent?: (text: string) => Promise<unknown>;
+}
+
+type RemoteMeaningOption = { label: string; detail: string; say: string; caveat?: string };
+type Interpretation =
+  | { kind: 'none' }
+  | { kind: 'malformed' }
+  | { kind: 'clarify'; question: string; options: RemoteMeaningOption[] }
+  | { kind: 'intent'; tool: string; project?: string; fields: Record<string, string>; context?: string };
+
+/** A string the matcher could honestly have produced: bounded, with no hidden or control characters. */
+const plainText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= max && !HIDDEN_OR_CONTROL.test(value);
+const onlyKeys = (value: Record<string, unknown>, allowed: string[]) => Object.keys(value).every(key => allowed.includes(key));
+
+/**
+ * Turn the matcher's answer into one of four shapes, or `malformed`. Treated as untrusted input
+ * because it crossed from the renderer: anything outside the shapes matchAgentIntent returns is
+ * refused rather than repaired, so a compromised or buggy renderer cannot widen what runs.
+ */
+function interpretMatch(raw: unknown): Interpretation {
+  if (raw === null) return { kind: 'none' };
+  if (!isPlainObject(raw)) return { kind: 'malformed' };
+  if (hasOwn(raw, 'clarify')) {
+    return onlyKeys(raw, ['clarify']) && plainText(raw.clarify, 500) ? { kind: 'clarify', question: raw.clarify, options: [] } : { kind: 'malformed' };
+  }
+  if (hasOwn(raw, 'chooseMeaning')) {
+    const choice = raw.chooseMeaning;
+    if (!onlyKeys(raw, ['chooseMeaning']) || !isPlainObject(choice) || !plainText(choice.question, 500) ||
+        !Array.isArray(choice.options) || choice.options.length < 2 || choice.options.length > 5) return { kind: 'malformed' };
+    const options: RemoteMeaningOption[] = [];
+    for (const option of choice.options) {
+      if (!isPlainObject(option) || !plainText(option.label, 200) || !plainText(option.detail, 200) || !plainText(option.command, REMOTE_TEXT_MAX_LENGTH) ||
+          (option.receiptCaveat !== undefined && !plainText(option.receiptCaveat, 300))) return { kind: 'malformed' };
+      // `say` is the sentence the phone sends back as a new agent_text to pick this meaning.
+      options.push({ label: option.label, detail: option.detail, say: option.command,
+        ...(typeof option.receiptCaveat === 'string' ? { caveat: option.receiptCaveat } : {}) });
+    }
+    return { kind: 'clarify', question: choice.question, options };
+  }
+  const { tool, project, fields = {}, context } = raw;
+  if (!onlyKeys(raw, ['tool', 'project', 'fields', 'context', 'topic']) || typeof tool !== 'string' || !/^[a-z_]{1,64}$/.test(tool) ||
+      (project !== undefined && !plainText(project, 200)) || (raw.topic !== undefined && !plainText(raw.topic, 200)) ||
+      (context !== undefined && (typeof context !== 'string' || !hasOwn(CONTEXT_QUESTIONS, context))) ||
+      !isPlainObject(fields) || Object.keys(fields).length > 8 ||
+      !Object.entries(fields).every(([key, value]) => /^[A-Za-z]{1,32}$/.test(key) && plainText(value, 1024))) {
+    return { kind: 'malformed' };
+  }
+  return { kind: 'intent', tool, fields: fields as Record<string, string>,
+    ...(typeof project === 'string' ? { project } : {}), ...(typeof context === 'string' ? { context } : {}) };
 }
 
 export class StudioRemoteReceiver {
@@ -355,11 +451,20 @@ export class StudioRemoteReceiver {
     if (Object.keys(payload).some(key => !['tool', 'projectId', 'fields'].includes(key)) || !isPlainObject(fields)) {
       return { status: 'denied', reason: 'Invalid assistant arguments.' };
     }
+    return this.runRemoteTool(live, tool as AgentCommand, projectId, fields);
+  }
+
+  /**
+   * The shared tail of agent_command and agent_text: resolve the local copy, validate against the
+   * desktop schema, run with a live pairing, and never let a preview token leave this computer.
+   * The caller has already checked `tool` against REMOTE_READ_ONLY_TOOLS.
+   */
+  private async runRemoteTool(live: () => boolean, command: AgentCommand, projectId: unknown, fields: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const tool = command;
     if (hasOwn(fields, 'approvalToken')) {
       return { status: 'requires_desktop', tool, reason: 'Approvals happen in Wavi Studio on your computer.' };
     }
     if (hasOwn(fields, 'projectId')) return { status: 'denied', reason: 'Invalid assistant arguments.' };
-    const command = tool as AgentCommand;
     let args: Record<string, unknown> = { ...fields };
     if (command !== 'list_recent_projects') {
       if (typeof projectId !== 'string' || !uuid.test(projectId)) return { status: 'denied', reason: 'Select a cloud project by ID.' };
@@ -387,10 +492,16 @@ export class StudioRemoteReceiver {
     const { live } = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE],
       'Studio Remote is not allowed to use the assistant. Pair again with assistant access.');
     const payload = isPlainObject(cmd.payload) ? cmd.payload : {};
-    const { workflow, projectId, targetDaw, author, reader } = payload;
+    const { projectId, ...options } = payload;
     if (Object.keys(payload).some(key => !['workflow', 'projectId', 'targetDaw', 'author', 'reader'].includes(key))) {
       return { status: 'denied', reason: 'Invalid workflow arguments.' };
     }
+    return this.runRemoteWorkflow(live, projectId, options);
+  }
+
+  /** The shared tail of workflow_proposal and agent_text. `options` holds only workflow, targetDaw, author and reader. */
+  private async runRemoteWorkflow(live: () => boolean, projectId: unknown, options: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { workflow, targetDaw, author, reader } = options;
     if (typeof projectId !== 'string' || !uuid.test(projectId)) return { status: 'denied', reason: 'Select a cloud project by ID.' };
     const local = this.localProjectFor(projectId);
     if (local.status !== 'found') return local;
@@ -421,6 +532,69 @@ export class StudioRemoteReceiver {
       return { status: 'requires_desktop', reason: 'This workflow needs approval in Wavi Studio on your computer.' };
     }
     return result;
+  }
+
+  /**
+   * Interpret a phone's plain sentence with the desktop matcher and run it under the phone's
+   * existing rules. The sentence only ever selects a typed tool or workflow that main then
+   * re-validates; it never becomes a command string, reaches a shell, or leaves this computer.
+   * Nothing is guessed: no match is `not_understood`, and a question goes back as `clarify`.
+   */
+  private async agentText(cmd: RemoteCommandRecord, current: () => boolean): Promise<Record<string, unknown>> {
+    const refusal = 'Studio Remote is not allowed to use the assistant. Pair again with assistant access.';
+    await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE], refusal);
+    const payload = isPlainObject(cmd.payload) ? cmd.payload : {};
+    const { projectId, text } = payload;
+    if (!onlyKeys(payload, ['projectId', 'text'])) return { status: 'denied', reason: 'Invalid assistant request.' };
+    if (projectId !== undefined && (typeof projectId !== 'string' || !uuid.test(projectId))) {
+      return { status: 'denied', reason: 'Select a cloud project by ID.' };
+    }
+    const sentence = typeof text === 'string' ? text.trim() : '';
+    if (!sentence) return { status: 'denied', reason: 'Type what you want Studio to do.' };
+    if (sentence.length > REMOTE_TEXT_MAX_LENGTH) return { status: 'denied', reason: `Keep it under ${REMOTE_TEXT_MAX_LENGTH} characters.` };
+    if (HIDDEN_OR_CONTROL.test(sentence)) return { status: 'denied', reason: 'That text has hidden or control characters. Type it again as plain text.' };
+    if (!this.opts.matchIntent) return { status: 'unavailable', reason: 'Studio cannot read typed requests on this computer right now.' };
+    let raw: unknown;
+    try {
+      raw = await this.opts.matchIntent(sentence);
+    } catch {
+      return { status: 'unavailable', reason: 'Studio could not read that request right now. Open Wavi Studio on your computer and try again.' };
+    }
+    // Matching waits on another process, so the pairing is read again before anything runs.
+    const { live } = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE], refusal);
+    const match = interpretMatch(raw);
+    if (match.kind === 'malformed') return { status: 'denied', reason: 'Studio could not read that request safely, so nothing ran.' };
+    if (match.kind === 'none') {
+      return { status: 'not_understood', reason: 'Studio did not recognize that request, so nothing ran.', examples: [...REMOTE_TEXT_EXAMPLES] };
+    }
+    if (match.kind === 'clarify') return { status: 'clarify', question: match.question, options: match.options };
+
+    const { tool, fields, context } = match;
+    const workflow = tool === 'run_workflow' ? fields.workflow : undefined;
+    const label = workflow !== undefined ? (hasOwn(WORKFLOWS, workflow) ? WORKFLOWS[workflow as WorkflowId].title : undefined)
+      : REMOTE_TOOL_LABELS[tool];
+    const understood = (result: Record<string, unknown>) => label
+      ? { ...result, understood: { tool: workflow ?? tool, label, message: `Understood as: ${label}` } } : result;
+    if (tool !== 'run_workflow') {
+      if (hasOwn(REQUIRES_DESKTOP, tool)) return { status: 'requires_desktop', tool, reason: REQUIRES_DESKTOP[tool] };
+      if (!REMOTE_READ_ONLY_TOOLS.has(tool as AgentCommand) || !label) {
+        return { status: 'denied', reason: 'Studio Remote does not offer this assistant tool.' };
+      }
+    }
+    if (context) return { status: 'clarify', question: CONTEXT_QUESTIONS[context], options: [] };
+    if (match.project !== undefined) {
+      // The phone already chose a project. A sentence naming another one is asked about, never switched to.
+      const local = typeof projectId === 'string' ? this.localProjectFor(projectId) : null;
+      const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/[.!?]+$/, '');
+      if (local?.status !== 'found' || canonical(local.project.project_name ?? '') !== canonical(match.project)) {
+        return { status: 'clarify', question: 'That names a project other than the one selected on your phone. Select that project and ask again.', options: [] };
+      }
+    }
+    if (tool === 'run_workflow') {
+      if (!onlyKeys(fields, ['workflow', 'targetDaw', 'author', 'reader'])) return { status: 'denied', reason: 'Invalid workflow arguments.' };
+      return understood(await this.runRemoteWorkflow(live, projectId, fields));
+    }
+    return understood(await this.runRemoteTool(live, tool as AgentCommand, tool === 'list_recent_projects' ? undefined : projectId, fields));
   }
 
   private async executeCommand(cmd: RemoteCommandRecord, current: () => boolean): Promise<void> {
@@ -487,6 +661,9 @@ export class StudioRemoteReceiver {
         case 'workflow_proposal':
           receipt = await this.workflowProposal(cmd, current);
           break;
+        case 'agent_text':
+          receipt = await this.agentText(cmd, current);
+          break;
         default:
           return;
       }
@@ -509,7 +686,7 @@ export class StudioRemoteReceiver {
       type: 'studio_remote_command',
       message: cmd.action_type === 'play_comment'
         ? receipt.playbackVerified ? 'Studio Remote: playback verified' : 'Studio Remote: opened review player'
-        : cmd.action_type === 'agent_command' || cmd.action_type === 'workflow_proposal'
+        : cmd.action_type === 'agent_command' || cmd.action_type === 'workflow_proposal' || cmd.action_type === 'agent_text'
           ? `Studio Remote assistant (${cmd.action_type}): ${String(receipt.status)}`
           : `Studio Remote executed: ${cmd.action_type}`,
       metadata: { commandId: cmd.id, actionType: cmd.action_type, receipt },
