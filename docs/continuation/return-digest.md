@@ -97,3 +97,10 @@ hint landed meanwhile, no reset. A digest held back by any of these is not spent
 9. Sign out and back in (or switch account), measure something again, switch away and back: a digest can appear.
 10. On the phone, "What did Wavi notice?" does not list the digest.
 11. Check no line in the composer or `app.log` shows a full path.
+
+## Real-app checks (45622ab)
+- Phone e2e: ALL PASSED, with 0 of 26 receipts leaking a path.
+- Desktop e2e: 28 commands (23 verified, 2 need detail, 3 approvals), plus FIX-LIST and:
+  `DIGEST-HINT Back on Glass Harbor: 3 things open, most urgent: Glass Harbor Master.wav, delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (10460 runs) and 1 more. Fix list?`
+  `DIGEST-DETAILS-FILL "What should I fix next?"`
+- Full suite: 145 files, 2864 tests pass. This needs `electron/test-native/node_modules` in the worktree, which is git-ignored and copied from another checkout.
