@@ -35,6 +35,8 @@ export type HintEvent = {
   takes?: TakeProblems;
   // Only on 'note_insight': new published review notes from a collaborator, found by Note Insight.
   noteNews?: NoteNews;
+  // Only on 'return_digest': the fix list's size and top item when the producer came back to the project.
+  digest?: ReturnDigest;
   receivedAt: number;
 };
 
@@ -99,6 +101,12 @@ export type NoteNews = {
   count: number;
 };
 
+/**
+ * What the return digest (electron/insights/returnDigest.ts) found when the producer came back to a
+ * project: how many items next_fixes lists and its first headline, word for word. Names only.
+ */
+export type ReturnDigest = { total: number; headline: string };
+
 export type ProactiveHint = {
   id: string;
   // Null when the event's project is not one the composer knows. The hint then names the file only.
@@ -118,6 +126,9 @@ export const STEM_INSIGHT_TYPE = 'stem_insight';
 export const SAMPLE_INSIGHT_TYPE = 'sample_insight';
 export const TAKE_INSIGHT_TYPE = 'take_insight';
 export const NOTE_INSIGHT_TYPE = 'note_insight';
+export const RETURN_DIGEST_TYPE = 'return_digest';
+/** "Fix list?" on a return digest fills the fix list question. It names no project: the picker does. */
+export const FIX_LIST_COMMAND = 'What should I fix next?';
 /** "Details?" on a sample hint runs find_samples on the hint's project. See matchSampleIntent. */
 export const FIND_SAMPLES_COMMAND = 'Find samples that fit';
 export const CHECK_MIX_COMMAND = 'Check the latest mix';
@@ -179,7 +190,10 @@ export const playFromCommand = (position: string, project?: string) => `Play fro
 // Collaborator notes 4.5: a person is waiting on an answer about a mix they were sent, and the hint
 // comes from a poll, not from something the producer just did, so it has no burst to wait for and
 // would otherwise sit behind every local event until it expires. A clipped take still goes first.
-const PRIORITY = { takeClipped: 5, notes: 4.5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
+// A return digest 4.8: it answers the producer's own move back to the project, right now, and main only
+// sends it when no other hint for that project arrived in the last minute, so it never hides a fresh
+// one. It summarizes the older hints still up, so it goes above them. A clipped take still goes first.
+const PRIORITY = { takeClipped: 5, digest: 4.8, notes: 4.5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
 
 // A DAW render or save writes several files within a few seconds. Wait until the
 // burst has gone quiet, then speak once about the most useful thing in it.
@@ -401,6 +415,28 @@ export function formatNoteMoments(news: NoteNews): string {
   return news.count > news.notes.length ? `${named} and ${news.count - news.notes.length} more` : named;
 }
 
+// next_fixes keeps its lines short; this only stops a malformed event from filling the composer.
+const DIGEST_HEADLINE_MAX = 400;
+
+function parseDigest(raw: Record<string, unknown>): ReturnDigest | undefined {
+  const { total, headline } = raw;
+  if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 1) return undefined;
+  if (typeof headline !== 'string' || !headline.trim() || headline.length > DIGEST_HEADLINE_MAX) return undefined;
+  // Main sends names only; anything that starts like a full path is not one of its headlines.
+  if (/(?:^|[\s(\u201c"])(?:~?\/|[A-Za-z]:\\)\S/.test(headline)) return undefined;
+  return { total, headline: headline.replace(/\s+/gu, ' ').trim() };
+}
+
+/**
+ * "Back on Glass Harbor: 3 things open, most urgent: Glass Harbor Master.wav, delivery (distribution):
+ * 3 of 9 checks fail: mono (stereo expected), clipping (8800 runs) and 1 more. Fix list?" The headline is
+ * next_fixes' own first line, unchanged.
+ */
+export function formatReturnDigest(projectName: string, digest: ReturnDigest): string {
+  const stop = /[.!?]$/.test(digest.headline) ? digest.headline : `${digest.headline}.`;
+  return `Back on ${projectName}: ${plural(digest.total, 'thing')} open, most urgent: ${stop} Fix list?`;
+}
+
 /** Turns raw IPC payloads into stamped events, dropping anything malformed. Keeps the history short. */
 export function recordEvent(events: HintEvent[], payload: unknown, now: number): HintEvent[] {
   if (!payload || typeof payload !== 'object') return events;
@@ -437,6 +473,10 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
     event.noteNews = parseNoteNews(raw);
     if (!event.noteNews || !event.projectId) return events;
   }
+  if (event.type === RETURN_DIGEST_TYPE) {
+    event.digest = parseDigest(raw);
+    if (!event.digest || !event.projectId) return events;
+  }
   return [...events, event].filter(row => now - row.receivedAt <= EXPIRE_MS).slice(-MAX_EVENTS);
 }
 
@@ -450,8 +490,9 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
  * it out of the latest burst while the producer keeps recording, so it is offered on its own.
  */
 // A note hint comes from a poll of the published review notes, not from a file event, so it is offered on its own too.
-const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE]);
-const ON_THEIR_OWN = new Set([SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE]);
+// A return digest follows the producer picking a project, not a file event, so it is offered on its own as well.
+const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE]);
+const ON_THEIR_OWN = new Set([SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE]);
 
 function latestBurst(events: HintEvent[]): HintEvent[] {
   const sorted = events.filter(event => !OUTSIDE_BURSTS.has(event.type)).sort((a, b) => a.receivedAt - b.receivedAt);
@@ -589,6 +630,19 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
       reason: `Studio read the published review notes for ${name} and found ${what} from ${news.author} it had not seen before. Details opens published v${news.versionNumber} in the Wavi player at ${position}.`,
     } };
   }
+  // A digest about a project the composer does not know gets no hint: "Back on" needs a name, and the
+  // picker must be able to point at it. Fix list is offered only as a command that routes to next_fixes
+  // with no project named, so it runs on the project the picker is pointed at when it is filled.
+  if (event.type === RETURN_DIGEST_TYPE && event.digest && known && name) {
+    if (!hasRoute(FIX_LIST_COMMAND) || !routesExactly(FIX_LIST_COMMAND, 'next_fixes', {}) || routedProject(FIX_LIST_COMMAND) !== undefined) return null;
+    return { priority: PRIORITY.digest, at: event.receivedAt, hint: {
+      id: `digest:${known}`,
+      projectId: known,
+      text: formatReturnDigest(name, event.digest),
+      command: FIX_LIST_COMMAND,
+      reason: `You came back to ${name}. This is the top of the fix list Wavi built from what it measured and read this session; nothing was measured again.`,
+    } };
+  }
   // A version hint needs a real project to compare in, so an unknown project gets none.
   if (event.type === 'version_created' && known && hasRoute(COMPARE_VERSIONS_COMMAND)) {
     return { priority: PRIORITY.version, at: event.receivedAt, hint: {
@@ -632,7 +686,7 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
   // Sample and take insights were settled in main before they were sent, so they need no wait of
   // their own, but they never jump in while a burst is still settling.
   const samples = events.filter(event => (event.type === SAMPLE_INSIGHT_TYPE && event.sampleFit) || (event.type === TAKE_INSIGHT_TYPE && event.takes)
-    || (event.type === NOTE_INSIGHT_TYPE && event.noteNews));
+    || (event.type === NOTE_INSIGHT_TYPE && event.noteNews) || (event.type === RETURN_DIGEST_TYPE && event.digest));
   if (!burst.length && !samples.length) return null;
   if (burst.length && now - burst[burst.length - 1].receivedAt < SETTLE_MS) return null;
   const names = new Map(options.projects.map(row => [row.id, row.project_name]));

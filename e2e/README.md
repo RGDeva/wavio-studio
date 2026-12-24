@@ -30,7 +30,15 @@ in the player. Playback isn’t verified.” with evidence `pv-e2e-3` and exactl
 (“What should I fix next?” sent once after that step, printed as `FIX-LIST` with the receipt summary; it
 should rank the master's delivery failures, Maya's open note and Lead Vox take 5, and prints
 `FIX-LIST-INCOMPLETE` naming any that are absent without failing the run; skip with `E2E_SKIP_FIX_LIST=1`;
-it is not one of the 28 transcript commands, so their counts do not change), `app.log`. The added note is real data for the later commands too, so
+it is not one of the 28 transcript commands, so their counts do not change), `11-return-digest.png` (a
+second, empty project “Night Drive” is indexed, then the run picks it in the composer's project picker and picks
+Glass Harbor again; Studio offers one return digest built from the same fix list, printed as `DIGEST-HINT` with the
+line, for example “Back on Glass Harbor: 3 things open, most urgent: Glass Harbor Master.wav, delivery
+(distribution): 3 of 9 checks fail: ... Fix list?”; the digest holds off for a minute after another Glass Harbor
+hint, so the switch is retried for up to about two minutes; the run fails with `DIGEST-HINT-MISSING` when none
+appears; pressing it prints `DIGEST-DETAILS-FILL` with the filled “What should I fix next?”, then the input is
+cleared and the digest dismissed without running anything; skip with `E2E_SKIP_DIGEST=1`; not one of the 28
+transcript commands, which then run with Glass Harbor picked and give the same counts), `app.log`. The added note is real data for the later commands too, so
 “What did Maya and Jordan change?” and “Summarize this session.” now mention Maya's note on v3. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 

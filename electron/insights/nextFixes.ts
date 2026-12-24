@@ -171,6 +171,21 @@ function notesFromLog(entries: Of<'notes'>[], reason: string): FixItem[] {
   });
 }
 
+/** What the published review notes read answered: the versions, or a failure with its status and reason. */
+export type NotesAnswer = ReviewVersion[] | { status: string; reason: string };
+
+/**
+ * The published review notes read, turned into what collectFixes takes. Shared by next_fixes and the
+ * return digest (returnDigest.ts) so both read the notes the same way and list the same items.
+ */
+export async function readNotes(read?: () => Promise<NotesAnswer>): Promise<NotesRead> {
+  const answer: NotesAnswer = read
+    ? await read().catch(() => ({ status: 'unavailable', reason: 'Published review notes are unavailable right now.' }))
+    : { status: 'unavailable', reason: 'Published review notes are unavailable.' };
+  if (Array.isArray(answer)) return { status: 'read', versions: answer };
+  return answer.status === 'not_found' ? { status: 'none' } : { status: 'failed', reason: answer.reason.replace(/\.$/, '') };
+}
+
 export type CollectedFixes = { items: FixItem[]; notChecked: string[] };
 
 /**

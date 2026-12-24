@@ -205,6 +205,46 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     const absent = expected.filter(pattern => !pattern.test(fixList)).map(String);
     if (absent.length) console.log('FIX-LIST-INCOMPLETE', absent.join(' '));
   }
+  // The return digest: the producer opens another project and comes back to Glass Harbor. Studio offers one
+  // quiet hint built from the same fix list as above ("Back on Glass Harbor: N things open, most urgent: ...
+  // Fix list?"). It measures nothing. A second, empty project is indexed here so there is somewhere to go;
+  // it has nothing open, so it gets no digest. The digest holds off for a minute after another hint for
+  // Glass Harbor (the note hint above), so the switch is retried until that window has passed; a held-back
+  // digest is not spent. A separate step, so the 28 transcript commands and their counts stay as they are.
+  if (!process.env.E2E_SKIP_DIGEST) {
+    const other = path.join(home, 'Music', 'Night Drive Project');
+    fs.mkdirSync(other, { recursive: true });
+    fs.copyFileSync(path.join(project, 'Glass Harbor.als'), path.join(other, 'Night Drive.als'));
+    await addFolders(win, [other]);
+    const PICKER = 'select[aria-label="Command project"]';
+    await win.waitForFunction(sel => [...(document.querySelector(sel)?.options ?? [])].some(option => /Night Drive/.test(option.textContent ?? '')), PICKER, { timeout: 30000 }).catch(() => undefined);
+    const optionFor = name => win.evaluate(([sel, wanted]) => [...(document.querySelector(sel)?.options ?? [])].find(option => option.textContent?.includes(wanted))?.value ?? '', [PICKER, name]);
+    const glass = await optionFor('Glass Harbor'), night = await optionFor('Night Drive');
+    const digestText = () => win.evaluate(sel => [...document.querySelectorAll(`${sel} button`)].map(button => button.textContent ?? '')
+      .find(text => /^Back on Glass Harbor: /.test(text)) ?? '', AGENT).catch(() => '');
+    let digest = '';
+    for (let tries = 0; glass && night && !digest && tries < 12; tries++) {
+      await win.selectOption(PICKER, night);
+      await win.waitForTimeout(1500);
+      await win.selectOption(PICKER, glass);
+      digest = await win.waitForFunction(sel => [...document.querySelectorAll(`${sel} button`)].some(button => /^Back on Glass Harbor: /.test(button.textContent ?? '')),
+        AGENT, { timeout: 8000 }).then(digestText, () => '');
+    }
+    await win.locator(AGENT).screenshot({ path: path.join(out, '11-return-digest.png') });
+    if (!/^Back on Glass Harbor: \d+ things? open, most urgent: .+ Fix list\?$/.test(digest)) {
+      console.log('DIGEST-HINT-MISSING');
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error('DIGEST-HINT-MISSING: no return digest appeared after switching back to Glass Harbor');
+    }
+    console.log('DIGEST-HINT', digest);
+    // Details only fills the fix list question; nothing runs. The input is cleared again so the commands
+    // below start from an empty composer, and the digest is dismissed so it does not outrank the save hint.
+    await win.locator(`${AGENT} button`, { hasText: 'Back on Glass Harbor' }).first().click({ timeout: 5000 }).catch(() => undefined);
+    console.log('DIGEST-DETAILS-FILL', JSON.stringify(await win.inputValue('#wavi-agent-input').catch(() => '')));
+    await win.fill('#wavi-agent-input', '');
+    await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
+  }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];
   for (const [index, command] of commands.entries()) {
