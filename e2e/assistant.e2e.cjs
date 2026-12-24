@@ -54,6 +54,36 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     console.log('STEM-HINT', stemHint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator(AGENT).screenshot({ path: path.join(out, '05-stem-hint.png') });
   }
+  // A master lands in Bounces. Studio treats it as a master by its name, measures it once like any
+  // bounce and runs check_delivery's default checks on that same measurement. It is mono, 16-bit and
+  // driven into clipping, so it fails channels, clipping and true peak for distribution (16-bit alone
+  // is only a warning), and the hint names two failures and counts the third.
+  if (!process.env.E2E_SKIP_MASTER) {
+    // A gap longer than the hint burst window, so the master is news of its own and not part of the stem export.
+    await win.waitForTimeout(5000);
+    // Written outside the watched folders, dated before the v2 mix and then moved in, so the commands
+    // below still pick Mix v3 as the latest render and compare v3 with v2, as in earlier recorded runs.
+    const staged = path.join(out, 'Glass Harbor Master.wav');
+    // Its own audio: a byte-identical copy of Mix v3 is, correctly, the same render already measured.
+    fs.writeFileSync(staged, sineWav(523, 10, 1.2));
+    fs.mkdirSync(path.join(project, 'Bounces'), { recursive: true });
+    const v2 = path.join(project, 'Bounces', 'Glass Harbor Mix v2.wav');
+    const earlier = new Date((fs.existsSync(v2) ? fs.statSync(v2).mtimeMs : Date.now()) - 60_000);
+    fs.utimesSync(staged, earlier, earlier);
+    fs.renameSync(staged, path.join(project, 'Bounces', 'Glass Harbor Master.wav'));
+    const MASTER_HINT = /Master\.wav, .*Delivery \(distribution\)/;
+    await win.waitForFunction(sel => /Master\.wav, .*Delivery \(distribution\)/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 30000 }).catch(() => undefined);
+    const masterHint = await win.locator(AGENT).innerText().catch(() => '');
+    console.log('MASTER-HINT', masterHint.replace(/\s+/g, ' ').slice(0, 400));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '07-master-hint.png') });
+    // Required, unlike the other hints: this step is the only end-to-end proof that a failing master
+    // is flagged. Keep the log and screenshot, close the app, and fail the run through the catch below.
+    if (!MASTER_HINT.test(masterHint.replace(/\s+/g, ' '))) {
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error('MASTER-HINT-MISSING: no delivery failure appeared in the master hint');
+    }
+  }
   // The producer records another vocal take while Studio is open, with the gain too hot. The file
   // grows in chunks the way a DAW writes a recording. Studio waits until its size holds, measures it
   // the way Take Review does in the background and offers the problem. A clean take would send nothing.

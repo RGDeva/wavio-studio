@@ -224,6 +224,13 @@ export function matchDeliveryIntent(command: string): AgentIntent | null {
   const intent = (preset: ReturnType<typeof deliveryPreset>): AgentIntent | null => (preset ? { tool: 'check_delivery', fields: { preset } } : null);
   const subject = String.raw`(?:this|it|that|the|my|our)(?: (?:latest |newest |final )?(?:${MIX_NOUN}|file|wav|export|premaster))?`;
   let m: RegExpExecArray | null;
+  // "Check “Glass Harbor Master.wav” for distribution": what the proactive master hint fills in.
+  // The quoted WAV or AIFF file name keeps it apart from a project or a platform, and the preset
+  // must be a delivery word; check_delivery still only matches the name among indexed renders.
+  if ((m = /^check ["“]([^"“”]+\.(?:wav|wave|aiff?|aifc))["”] for (.+)$/iu.exec(command))) {
+    const preset = deliveryPreset(m[2].trim());
+    return preset ? { tool: 'check_delivery', fields: { file: m[1].trim(), preset } } : null;
+  }
   if ((m = new RegExp(String.raw`^(?:is|are) ${subject} (?:ready|good to go|okay|ok|good|fit) (?:to|for) (.+)$`, 'i').exec(command))
       || (m = new RegExp(String.raw`^(?:can|could|should) (?:i|we) (?:send|deliver|submit|upload|give) ${subject} (?:to|for) (.+)$`, 'i').exec(command))
       || (m = new RegExp(String.raw`^(?:check|verify|validate|test|inspect) ${OWNER}(?:latest |newest |final )?(?:${MIX_NOUN}|file|wav|export|premaster)(?: file)? (?:for|before|against) (.+)$`, 'i').exec(command))

@@ -15,12 +15,18 @@
  * watcher sends no event when a tracked bounce is overwritten in place, so the checksum is read
  * again before reuse and a changed file is measured again, in the background.
  *
+ * A bounce the watcher already classified as a master is also run through Delivery Check's own
+ * checks (delivery.ts runDeliveryChecks, the preset check_delivery uses when none is named), on
+ * the measurement this pass just made. The event carries the result only when a check fails;
+ * a passing master, a mix, a stem or a take adds nothing.
+ *
  * Clock, file stat, checksum, version lookup and analyser are injected so the
  * settle and dedupe rules can be tested without a disk or a worker.
  */
 import path from 'node:path';
 import type { MixAnalysis } from './analysis';
 import type { AnalysisResult } from './analysisProtocol';
+import { deliveryFailures, type DeliveryFailures } from './delivery';
 import { renderReason, type MixFileRow } from './mixCheck';
 import { normalizeMixTitle, pickVersionPair, versionDeltas, versionLabels, versusSummary } from './mixVersions';
 
@@ -35,6 +41,26 @@ const MEASURABLE = /\.(wav|wave|aiff?|aifc)$/i;
 const MAX_REMEMBERED = 500;
 // Earlier bounces kept per project for the comparison; only the newest of a title is ever used.
 const MAX_HISTORY_PER_PROJECT = 20;
+
+/**
+ * A name that says the file is on its way to mastering, not the master itself. The classifier calls
+ * these masters because they contain "master" or "mastering", so the delivery check needs its own
+ * rule. Covers premaster, pre-master, pre master, pre_master, unmastered, for mastering, to master,
+ * to be mastered, ready for mastering, mastering mix. Letters and digits around a word count as part
+ * of it, so an underscore or a dash still separates words, as it does in DAW export names.
+ */
+const PREMASTER_NAME = new RegExp([
+  String.raw`pre[\s_.-]*master(?:ed|ing)?`,
+  String.raw`un[\s_.-]*mastered`,
+  String.raw`not[\s_.-]+mastered`,
+  String.raw`(?:for|to|before)[\s_.-]+(?:be[\s_.-]+)?master(?:ed|ing)?`,
+  String.raw`mastering[\s_.-]+(?:mix|version|bounce|copy|file)`,
+].map(word => String.raw`(?<![a-z0-9])${word}(?![a-z0-9])`).join('|'), 'i');
+
+/** True when the file name marks a premaster or a mix sent for mastering. Exported for tests. */
+export function isPremasterName(fileName: string): boolean {
+  return PREMASTER_NAME.test(fileName.replace(/\.[a-z0-9]+$/i, ''));
+}
 
 /** How this bounce measures against the earlier one: Mix Version Compare's label and short wording. Names only. */
 export interface BounceVersus {
@@ -57,6 +83,8 @@ export interface BounceInsightEvent {
   measuredAt: string;
   /** Present only when an earlier bounce of the same mix was measured. */
   versus?: BounceVersus;
+  /** Present only for a master that fails at least one check of check_delivery's default preset. */
+  delivery?: DeliveryFailures;
 }
 
 export interface BounceInsightDeps {
@@ -218,6 +246,11 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
       return undefined;
     });
     if (started !== generation) return;
+    // Only what the watcher already called a master: a mix or a premaster is not meant to meet a
+    // delivery spec yet, and saying it fails one would be noise. The classifier's master role also
+    // covers names like "Pre-Master" or "Mix for mastering", so those are excluded by name here.
+    // Same measurement, no second pass.
+    const delivery = candidate.role === 'master' && !isPremasterName(candidate.fileName) ? deliveryFailures(result) : null;
     keep(candidate.filePath, checksum, result);
     const runs = (history.get(candidate.projectId) ?? []).filter(entry => path.normalize(entry.filePath) !== path.normalize(candidate.filePath));
     runs.push({ key: normalizeMixTitle(candidate.fileName).key, filePath: candidate.filePath, fileName: candidate.fileName });
@@ -233,6 +266,7 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
       clipRuns: result.clipping.clipRuns,
       measuredAt: new Date(deps.now()).toISOString(),
       ...(versus ? { versus } : {}),
+      ...(delivery ? { delivery } : {}),
     });
   }
 

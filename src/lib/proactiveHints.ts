@@ -25,7 +25,7 @@ export type HintEvent = {
   // Without it the missing-plugins hint is never offered.
   missingDependencies?: unknown;
   // Only on 'bounce_insight': what Studio measured on this computer after the render settled.
-  insight?: BounceMeasurement & { fileName: string; measuredAt?: string; versus?: BounceVersus };
+  insight?: BounceMeasurement & { fileName: string; measuredAt?: string; versus?: BounceVersus; delivery?: BounceDelivery };
   // Only on 'stem_insight': what Stem Check found in a stem export folder once it went quiet.
   stems?: StemMeasurement;
   // Only on 'sample_insight': library samples Sample Scout found to fit the project's tempo or key.
@@ -44,6 +44,13 @@ export type BounceMeasurement = { integratedLufs: number; truePeakDbtp: number; 
  * Facts only, never which one is better.
  */
 export type BounceVersus = { fileName: string; label: string; summary: string };
+
+/**
+ * What a new master fails against the delivery preset check_delivery uses when none is named,
+ * from main (electron/mixCheck/delivery.ts deliveryFailures): the preset's name, how many checks
+ * ran, and the failing checks' own headline fragments. Sent only when something fails.
+ */
+export type BounceDelivery = { preset: string; checks: number; fails: string[] };
 
 /** Stem Check's counts for one export folder (electron/mixCheck/stemInsight.ts). Never estimated. */
 export type StemMeasurement = {
@@ -100,6 +107,11 @@ export const COMPARE_VERSIONS_COMMAND = 'Compare this version with the previous 
  * two renders, by file name. See the quoted pair in matchMixVersionsIntent.
  */
 export const compareBouncesCommand = (newer: string, older: string) => `Compare \u201c${newer}\u201d with \u201c${older}\u201d`;
+/**
+ * "Details?" on a master hint with a delivery failure runs check_delivery on exactly that file,
+ * with the preset the hint named. See the quoted file rule in matchDeliveryIntent.
+ */
+export const deliveryCommand = (file: string, preset: string) => `Check \u201c${file}\u201d for ${preset}`;
 
 // A quote inside a name could close the quoted phrase early and let the rest of the name steer it.
 const QUOTE_CHAR = /["\u201c\u201d]/;
@@ -173,15 +185,16 @@ const TRUE_PEAK_CEILING_DBTP = -1;
 /**
  * The measured part of the hint, e.g. "-9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs".
  * One decimal throughout. The ceiling note is decided on the shown value so the text never
- * reads "-1.0 dBTP (over -1 dBTP)".
+ * reads "-1.0 dBTP (over -1 dBTP)". With `clipping: false` the clip count is left out (see the
+ * delivery hint in candidateFor).
  */
-export function formatBounceMeasurement(measurement: BounceMeasurement): string {
+export function formatBounceMeasurement(measurement: BounceMeasurement, options: { clipping?: boolean } = {}): string {
   const peak = one(measurement.truePeakDbtp);
   const signedPeak = Number(peak) > 0 ? `+${peak}` : peak;
   const over = Number(peak) > TRUE_PEAK_CEILING_DBTP ? ` (over ${TRUE_PEAK_CEILING_DBTP} dBTP)` : '';
   const runs = Math.max(0, Math.round(measurement.clipRuns));
   const clipping = runs === 0 ? 'no clipping' : `${runs} clipped ${runs === 1 ? 'run' : 'runs'}`;
-  return `${one(measurement.integratedLufs)} LUFS, true peak ${signedPeak} dBTP${over}, ${clipping}`;
+  return `${one(measurement.integratedLufs)} LUFS, true peak ${signedPeak} dBTP${over}${options.clipping === false ? '' : `, ${clipping}`}`;
 }
 
 /** The comparison part of a bounce insight, or undefined when any part is missing. A path is cut to its file name. */
@@ -192,13 +205,41 @@ function parseVersus(value: unknown): BounceVersus | undefined {
   return { fileName: fileName(raw.fileName.trim()), label: raw.label.trim(), summary: raw.summary.trim() };
 }
 
+/** A master's delivery failures, or undefined when any part is missing or could carry a path. */
+function parseDelivery(value: unknown): BounceDelivery | undefined {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  const text = (item: unknown): item is string => typeof item === 'string' && item.trim() !== '';
+  if (!raw || !text(raw.preset) || typeof raw.checks !== 'number' || !Number.isInteger(raw.checks) || raw.checks < 1) return undefined;
+  if (!Array.isArray(raw.fails) || !raw.fails.length || raw.fails.length > raw.checks || !raw.fails.every(text)) return undefined;
+  // Check names and measured values never hold a path separator; a fragment that does is not one of them.
+  if ((raw.fails as string[]).some(fail => /[\\/]/.test(fail))) return undefined;
+  return { preset: raw.preset.trim(), checks: raw.checks, fails: (raw.fails as string[]).map(fail => fail.trim()) };
+}
+
+// The hint stays a line: two failures are named, the rest are counted, and Details runs the full check.
+const DELIVERY_FAILS_SHOWN = 2;
+
+/**
+ * "Delivery (distribution): 2 of 9 checks fail: mono (stereo expected) and clipping (8800 runs)",
+ * check_delivery's headline grammar and fragments, with anything past two counted as "and N more".
+ */
+export function formatDeliveryFailures(delivery: BounceDelivery): string {
+  const { preset, checks, fails } = delivery;
+  const shown = fails.slice(0, DELIVERY_FAILS_SHOWN);
+  const more = fails.length - shown.length;
+  const named = more > 0 ? `${shown.join(', ')} and ${more} more` : shown.length === 2 ? `${shown[0]} and ${shown[1]}` : shown[0];
+  return `Delivery (${preset}): ${fails.length} of ${checks} ${fails.length === 1 ? 'checks fails' : 'checks fail'}: ${named}`;
+}
+
 function parseInsight(raw: Record<string, unknown>): HintEvent['insight'] {
   const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
   const { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt } = raw;
   if (!finite(integratedLufs) || !finite(truePeakDbtp) || !finite(clipRuns) || clipRuns < 0) return undefined;
   if (typeof name !== 'string' || !name) return undefined;
   const versus = parseVersus(raw.versus);
-  return { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt: typeof measuredAt === 'string' ? measuredAt : undefined, ...(versus ? { versus } : {}) };
+  const delivery = parseDelivery(raw.delivery);
+  return { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt: typeof measuredAt === 'string' ? measuredAt : undefined,
+    ...(versus ? { versus } : {}), ...(delivery ? { delivery } : {}) };
 }
 
 function parseStems(raw: Record<string, unknown>): StemMeasurement | undefined {
@@ -378,17 +419,33 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
       ? compareBouncesCommand(insight.fileName, versus.fileName) : null;
     const compareRoutes = !!compare && hasRoute(compare)
       && routesExactly(compare, 'compare_mix_versions', { to: insight!.fileName, from: versus!.fileName });
+    // Only a master that fails a delivery check carries this; a passing master reads as before.
+    // With it, the clip count is left to Delivery Check: Mix Check counts runs of 2 or more full-scale
+    // samples and Delivery Check runs of 3 or more, so both in one line would give two numbers for
+    // the same thing, or a count next to a list that implies clipping passed. Details opens
+    // check_delivery, whose receipt carries the count it judged by.
+    const delivery = insight?.delivery;
+    const deliver = delivery && !QUOTE_CHAR.test(insight.fileName) ? deliveryCommand(insight.fileName, delivery.preset) : null;
+    const deliverRoutes = !!deliver && hasRoute(deliver)
+      && routesExactly(deliver, 'check_delivery', { file: insight!.fileName, preset: delivery!.preset });
     const measuredText = insight
-      ? `${lead}, ${formatBounceMeasurement(insight)}.${versus ? ` Versus ${versus.label}: ${versus.summary}.` : ''} Details?` : `${lead}. Check it?`;
+      ? `${lead}, ${formatBounceMeasurement(insight, { clipping: !delivery })}.${versus ? ` Versus ${versus.label}: ${versus.summary}.` : ''}`
+        + `${delivery ? ` ${formatDeliveryFailures(delivery)}.` : ''} Details?` : `${lead}. Check it?`;
+    // With both a delivery failure and a comparison, Details runs check_delivery. The comparison is
+    // already stated in full in the hint, while the failures may be cut to two, and a failed
+    // delivery requirement is what would get the master sent back by a distributor, so the full
+    // check is the more useful click. Each falls back to the next when the composer cannot route it.
+    const command = deliverRoutes ? deliver! : compareRoutes ? compare! : CHECK_MIX_COMMAND;
     // Same id either way, so a dismissal or an answer covers the plain and the measured wording alike.
     return { priority: PRIORITY.bounce, at: event.receivedAt, hint: {
       id: `bounce:${event.filePath}`,
       projectId: known,
       text: measuredText,
-      command: compareRoutes ? compare! : CHECK_MIX_COMMAND,
+      command,
       // "This bounce against" and not "newer against older": the earlier pick can carry a higher version number.
       reason: insight
         ? `${reason} Measured on this computer after the render finished.${versus ? ` Compared this bounce against ${versus.fileName}, the way Mix Version Compare reports it.` : ''}`
+          + `${delivery ? ` Checked for ${delivery.preset} the way Delivery Check does; failing: ${delivery.fails.join('; ')}.` : ''}`
         : reason,
     } };
   }
