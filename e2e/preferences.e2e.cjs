@@ -1,0 +1,137 @@
+// Linux: use the Electron prerequisites in e2e/README.md and a disposable
+// loopback-only namespace. Start Vite on 5173 after build:electron, then run
+// xvfb-run -a node e2e/preferences.e2e.cjs [screenshot-directory].
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { gzipSync } = require('node:zlib');
+const sineWav = require('./sineWav.cjs');
+const { _electron } = require('playwright');
+
+async function run() {
+  assert.deepEqual(Object.keys(os.networkInterfaces()), ['lo'], 'Requires isolated loopback');
+  const root = path.resolve(__dirname, '..');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-prefs-'));
+  const out = process.argv[2];
+  if (out) fs.mkdirSync(out, { recursive: true });
+  let online = false;
+  const server = http.createServer((req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, X-Desktop-Action, Content-Type');
+    res.setHeader('Content-Type', 'application/json');
+    if (req.method === 'OPTIONS') return res.end();
+    if (req.headers['x-desktop-action'] === 'plan') {
+      if (!online) return res.writeHead(503).end();
+      return res.end(JSON.stringify({
+        plan: 'pro', usage: { file_count: 1, total_bytes: 12000 },
+        limits: { display_name: 'Local fixture', max_files: 20, max_storage_bytes: 100000 },
+      }));
+    }
+    res.end(JSON.stringify({ accountId: 'acct-local', links: [], versions: [], projects: [] }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  let app;
+  try {
+    app = await _electron.launch({
+      executablePath: path.join(root, 'node_modules/electron/dist/electron'),
+      args: [root, '--no-sandbox', 'wavi-dev://auth/callback?token=wv_preferences_fixture'],
+      env: { ...process.env, HOME: home, WAVI_USER_DATA_DIR: path.join(home, 'profile'),
+        WAVI_API_BASE_URL: base, WAVI_PUBLIC_URL: base },
+    });
+    const win = await app.firstWindow();
+    win.setDefaultTimeout(15000);
+    const button = name => win.getByRole('button', { name, exact: true });
+    const capture = async name => {
+      if (out) await win.screenshot({ path: path.join(out, name + '.png') });
+    };
+    const checkPausedOffline = async () => {
+      await button('Resume Sync').waitFor();
+      assert.equal(await win.evaluate(() => navigator.onLine), false);
+      assert.equal(await win.evaluate(() => window.waviAPI.sync.isPausedByUser()), true);
+      const banner = await win.getByText(/^You are offline/).innerText();
+      assert.doesNotMatch(banner, /changes will sync/i);
+      assert.match(banner, /resume/i);
+    };
+    await button('Settings').click();
+    await button('Pause Sync').waitFor();
+    await capture('preferences');
+    assert.equal(await win.getByText(/^(Sync on save|Chunk size|Wavi Studio v1\.0\.0)$/).count(), 0);
+    await button('Retry plan').waitFor();
+    await capture('offline');
+    online = true;
+    await button('Retry plan').click();
+    await win.getByText('Local fixture').waitFor();
+    await win.getByLabel('Max concurrent uploads').selectOption('3');
+    await button('Pause Sync').click();
+    await checkPausedOffline();
+    await win.reload();
+    await button('Settings').click();
+    await checkPausedOffline();
+    await win.locator('select[aria-label="Max concurrent uploads"] option[value="3"]:checked').waitFor({ state: 'attached' });
+    await capture('paused');
+    await button('Resume Sync').click();
+    await button('Pause Sync').waitFor();
+    await button('Diagnostics').click();
+    await button('Export report').waitFor();
+    await capture('diagnostics');
+    await button('Library').click();
+    const project = path.join(home, 'Music', 'Glass Harbor Project');
+    const bounces = path.join(project, 'Bounces');
+    fs.mkdirSync(bounces, { recursive: true });
+    const fixture = path.join(root, 'electron/projectManifest/fixtures/glass-harbor-mini.als.xml');
+    fs.writeFileSync(path.join(project, 'Glass Harbor.als'), gzipSync(fs.readFileSync(fixture)));
+    await win.evaluate(folder => window.waviAPI.folders.addPath(folder, { force: true }), project);
+    const openProject = () => win.getByRole('button', { name: /^Glass Harbor Ableton/ }).click();
+    await openProject();
+    await button('Sync changes').click();
+    await win.getByText(/^Queued/).first().waitFor();
+    await capture('checkpoint');
+    await button('Share').click();
+    await button('Review').click();
+    await button('Save private draft').click();
+    await win.getByText(/draft saved/).waitFor();
+    await capture('draft');
+    await button('Close share sheet').click();
+
+    // Both renders arrive while the project stays open.
+    fs.writeFileSync(path.join(bounces, 'Glass Harbor Mix v1.wav'), sineWav(220, 8));
+    fs.writeFileSync(path.join(bounces, 'Glass Harbor Mix v2.wav'), sineWav(440, 8, 0.15));
+    await button('Compare A/B').click();
+    assert.doesNotMatch(await win.locator('body').innerText(), /No render/i);
+    await win.getByText('Queued · Local render detected').waitFor();
+    await win.getByLabel('Version A/B player').press('b');
+    assert.equal(await button('B').getAttribute('aria-pressed'), 'true');
+    await button('Play comparison').click();
+    await button('Pause comparison').waitFor();
+    await win.waitForFunction(() => Number(document.querySelector('[aria-label="Comparison timeline"]').value) > 0.15);
+    await button('Pause comparison').click();
+    await win.getByRole('switch', { name: 'Loudness Match' }).click();
+    await capture('comparison');
+    await win.reload();
+    await win.getByLabel('Search library').fill('Mix v2');
+    await button('Glass Harbor Mix v2.wav').waitFor();
+    assert.equal(await button('Glass Harbor Mix v1.wav').count(), 0);
+    await capture('filtered');
+    await win.getByLabel('Search library').fill('');
+    await openProject();
+    await button('Share').click();
+    await win.getByRole('button', { name: 'Review', pressed: true }).waitFor();
+    await button('Close share sheet').click();
+    await button('Settings').click();
+    await button('Preferences').click();
+    await button('Sign out').click();
+    await button('Sign in with Wavi').waitFor();
+    await win.reload();
+    await button('Sign in with Wavi').waitFor();
+    await capture('signed-out');
+  } finally {
+    if (app) await app.close();
+    server.close();
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });
