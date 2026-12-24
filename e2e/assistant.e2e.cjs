@@ -2,7 +2,7 @@
 // Ableton project from a disposable HOME, then types each command into the Agent composer and
 // saves the composer text and a screenshot per command. See e2e/README.md.
 const path = require('path'), fs = require('fs');
-const { AGENT, buildFixture, launchApp, addFolders, dropBounces, writeLiveSet } = require('./lib.cjs');
+const { AGENT, sineWav, buildFixture, launchApp, addFolders, dropBounces, writeLiveSet } = require('./lib.cjs');
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
@@ -22,6 +22,21 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     const hint = await win.locator(AGENT).innerText().catch(() => '');
     console.log('HINT', hint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator(AGENT).screenshot({ path: path.join(out, '03-bounce-hint.png') });
+  }
+  // The producer exports stems into a new folder, one file at a time as a DAW writes them.
+  // Studio waits until the folder is quiet, runs Stem Check in the background and offers the result.
+  // Quarter-second mono files keep this tiny; Pad is silent so the check has a warning to report.
+  if (!process.env.E2E_SKIP_STEMS) {
+    const stemsDir = path.join(project, 'Stems 2');
+    fs.mkdirSync(stemsDir, { recursive: true });
+    for (const [name, audio] of [['Bass.wav', sineWav(110, 0.25)], ['Drums.wav', sineWav(220, 0.25)], ['Pad.wav', sineWav(330, 0.25, 0)]]) {
+      fs.writeFileSync(path.join(stemsDir, name), audio);
+      await win.waitForTimeout(300);
+    }
+    await win.waitForFunction(sel => /New stems/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 30000 }).catch(() => undefined);
+    const stemHint = await win.locator(AGENT).innerText().catch(() => '');
+    console.log('STEM-HINT', stemHint.replace(/\s+/g, ' ').slice(0, 300));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '05-stem-hint.png') });
   }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];

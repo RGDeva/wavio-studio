@@ -253,6 +253,10 @@ const STEM_DESTINATION = String.raw`(?: (?:for|to|before (?:sending (?:them )?to
  */
 export function matchStemCheckIntent(command: string): AgentIntent | null {
   const intent: AgentIntent = { tool: 'check_stems' };
+  // A quoted folder ("Check the stems in “Stems 2”") is what the proactive stem hint fills in.
+  // The quotes keep a folder apart from a project name; Stem Check matches it among indexed folders only.
+  const named = /^(?:check|verify|inspect|review) (?:the |my )?stems in (?:the )?(?:folder )?["“'‘]([^"“”'‘’]+)["”'’](?: folder)?$/i.exec(command);
+  if (named) return { ...intent, fields: { folder: named[1].trim() } };
   if (new RegExp(String.raw`^(?:is|are) ${STEM_SET} (?:ready|good to go|good|ok|okay|all set|fine)(?: to (?:send|go|share|deliver|hand off|export))?${STEM_DESTINATION}$`, 'i').test(command)
       || new RegExp(String.raw`^(?:check|verify|validate|inspect|test|qc|audit|review) ${STEM_SET}${STEM_DESTINATION}$`, 'i').test(command)
       || new RegExp(String.raw`^(?:do|does|will) ${STEM_SET} (?:all )?(?:line up|lineup|align|match up|match|sync up)(?: properly| correctly)?${STEM_DESTINATION}$`, 'i').test(command)
