@@ -65,7 +65,8 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
   if (!process.env.E2E_SKIP_BOUNCE) {
     fs.mkdirSync(path.join(project, 'Bounces'), { recursive: true });
     fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v3.wav'), sineWav(440, 10, 1.15));
-    await win.waitForTimeout(9000);
+    // The bounce has to settle (two equal sizes 1.5 s apart) and then be measured in the worker.
+    await win.waitForFunction(() => /LUFS/.test(document.querySelector('section[aria-label="Wavi Agent"]')?.textContent ?? ''), null, { timeout: 25000 }).catch(() => undefined);
     const hint = await win.locator('section[aria-label="Wavi Agent"]').innerText().catch(() => '');
     console.log('HINT', hint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, '03-bounce-hint.png') });
