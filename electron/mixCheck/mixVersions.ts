@@ -162,6 +162,22 @@ export function groupMixVersions(files: MixFileRow[]): VersionGroup[] {
 }
 
 const label = (entry: MixVersion) => (entry.version !== null ? `v${entry.version}` : entry.file.file_name);
+/** Short labels for the newer and older render, "v3" and "v2", or both file names when the short ones would read the same. */
+const pairLabels = (to: MixVersion, from: MixVersion): [string, string] => {
+  const la = label(to), lb = label(from);
+  return la === lb ? [to.file.file_name, from.file.file_name] : [la, lb];
+};
+/**
+ * The labels compare_mix_versions would print for two renders, from their file names alone, so
+ * the bounce hint names the older one exactly as the receipt does ("Versus v2").
+ */
+export function versionLabels(toFileName: string, fromFileName: string): [string, string] {
+  const entry = (fileName: string): MixVersion => {
+    const { version, marker } = normalizeMixTitle(fileName);
+    return { file: { id: '', file_path: '', file_name: fileName }, version, marker, reason: '' };
+  };
+  return pairLabels(entry(toFileName), entry(fromFileName));
+}
 const groupName = (group: VersionGroup, projectName: string) => `“${group.title || projectName}”`;
 
 // ── Resolving `from` and `to` ───────────────────────────────────────────────
@@ -374,6 +390,19 @@ export function headline(la: string, lb: string, d: VersionDeltas): string {
   return sentences.join(' ');
 }
 
+/**
+ * The headline's loudness and true peak change in the short form the proactive bounce hint
+ * carries: "+1.8 LU louder, true peak +0.6 dB". Same deltas, thresholds and rounding as the
+ * receipt, so the hint and "Details?" never disagree. Null when either change is unavailable.
+ */
+export function versusSummary(d: Pick<VersionDeltas, 'integratedLu' | 'truePeakDb'>): string | null {
+  if (d.integratedLu === null || d.truePeakDb === null) return null;
+  const loudness = Math.abs(d.integratedLu) < LOUDNESS_SAME_LU ? 'about the same loudness'
+    : `${signed(d.integratedLu)} LU ${d.integratedLu > 0 ? 'louder' : 'quieter'}`;
+  const peak = Math.abs(d.truePeakDb) < TRUE_PEAK_SAME_DB ? 'true peak about the same' : `true peak ${signed(d.truePeakDb)} dB`;
+  return `${loudness}, ${peak}`;
+}
+
 /** One plain sentence per measurement, newer against older. */
 export function detailSentences(la: string, lb: string, to: MixAnalysis, from: MixAnalysis, d: VersionDeltas): string[] {
   const out: string[] = [];
@@ -437,8 +466,7 @@ export async function compareMixVersions(
   if ('status' in newer) return newer;
   const older = await measureRow(deps, pair.from.file);
   if ('status' in older) return older;
-  let la = label(pair.to), lb = label(pair.from);
-  if (la === lb) { la = pair.to.file.file_name; lb = pair.from.file.file_name; }
+  const [la, lb] = pairLabels(pair.to, pair.from);
   const d = versionDeltas(newer.analysis, older.analysis);
   return {
     summary: [headline(la, lb, d), pair.why, ...detailSentences(la, lb, newer.analysis, older.analysis, d), MIX_VERSIONS_HONESTY].join(' '),

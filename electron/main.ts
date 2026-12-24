@@ -268,6 +268,8 @@ const bounceInsight = createBounceInsight({
   checksum: filePath => fileChecksum(filePath).catch(() => null),
   versionIdFor: (projectId, filePath, checksum) => getBounceRevisionId(projectId, filePath, checksum),
   analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
+  // Lets the hint say how the bounce measures against the version compare_mix_versions would pick before it.
+  projectFiles: projectId => getFilesByProject(projectId) as MixFileRow[],
   send: event => {
     // Logged even with the window closed: Studio measured it either way.
     insightLog.record(event);

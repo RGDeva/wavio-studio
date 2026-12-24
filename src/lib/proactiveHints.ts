@@ -24,7 +24,7 @@ export type HintEvent = {
   // Without it the missing-plugins hint is never offered.
   missingDependencies?: unknown;
   // Only on 'bounce_insight': what Studio measured on this computer after the render settled.
-  insight?: BounceMeasurement & { fileName: string; measuredAt?: string };
+  insight?: BounceMeasurement & { fileName: string; measuredAt?: string; versus?: BounceVersus };
   // Only on 'stem_insight': what Stem Check found in a stem export folder once it went quiet.
   stems?: StemMeasurement;
   // Only on 'sample_insight': library samples Sample Scout found to fit the project's tempo or key.
@@ -36,6 +36,13 @@ export type HintEvent = {
 
 /** The headline numbers the main process measured for one render. Never estimated. */
 export type BounceMeasurement = { integratedLufs: number; truePeakDbtp: number; clipRuns: number };
+
+/**
+ * How a bounce measures against the earlier bounce of the same mix, worded in main by Mix Version
+ * Compare (electron/mixCheck/mixVersions.ts versusSummary): "v2" and "+1.8 LU louder, true peak +0.6 dB".
+ * Facts only, never which one is better.
+ */
+export type BounceVersus = { fileName: string; label: string; summary: string };
 
 /** Stem Check's counts for one export folder (electron/mixCheck/stemInsight.ts). Never estimated. */
 export type StemMeasurement = {
@@ -87,6 +94,11 @@ export const FIND_SAMPLES_COMMAND = 'Find samples that fit';
 export const CHECK_MIX_COMMAND = 'Check the latest mix';
 export const MISSING_PLUGINS_COMMAND = 'Which plugins am I missing?';
 export const COMPARE_VERSIONS_COMMAND = 'Compare this version with the previous one';
+/**
+ * "Details?" on a bounce hint that carries a comparison runs compare_mix_versions on exactly those
+ * two renders, by file name. See the quoted pair in matchMixVersionsIntent.
+ */
+export const compareBouncesCommand = (newer: string, older: string) => `Compare \u201c${newer}\u201d with \u201c${older}\u201d`;
 /** "Details?" on a stem hint runs check_stems on exactly that folder. See matchStemCheckIntent. */
 export const stemsCommand = (folder: string) => `Check the stems in \u201c${folder}\u201d`;
 /** "Details?" on a take hint runs review_takes on that source's last session. See matchTakeReviewIntent. */
@@ -155,12 +167,21 @@ export function formatBounceMeasurement(measurement: BounceMeasurement): string 
   return `${one(measurement.integratedLufs)} LUFS, true peak ${signedPeak} dBTP${over}, ${clipping}`;
 }
 
+/** The comparison part of a bounce insight, or undefined when any part is missing. A path is cut to its file name. */
+function parseVersus(value: unknown): BounceVersus | undefined {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+  const text = (item: unknown): item is string => typeof item === 'string' && item.trim() !== '';
+  if (!raw || !text(raw.fileName) || !text(raw.label) || !text(raw.summary)) return undefined;
+  return { fileName: fileName(raw.fileName.trim()), label: raw.label.trim(), summary: raw.summary.trim() };
+}
+
 function parseInsight(raw: Record<string, unknown>): HintEvent['insight'] {
   const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
   const { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt } = raw;
   if (!finite(integratedLufs) || !finite(truePeakDbtp) || !finite(clipRuns) || clipRuns < 0) return undefined;
   if (typeof name !== 'string' || !name) return undefined;
-  return { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt: typeof measuredAt === 'string' ? measuredAt : undefined };
+  const versus = parseVersus(raw.versus);
+  return { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt: typeof measuredAt === 'string' ? measuredAt : undefined, ...(versus ? { versus } : {}) };
 }
 
 function parseStems(raw: Record<string, unknown>): StemMeasurement | undefined {
@@ -333,13 +354,21 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
     const lead = name ? `New bounce in ${name}: ${file}` : `New bounce: ${file}`;
     const reason = `Studio saw ${file} land in an export folder${name ? ` for ${name}` : ''}.`;
     const insight = insightFor(event, insights);
+    // "Details?" opens the comparison only when the composer routes those exact two names; otherwise
+    // the hint keeps Mix Check, and the comparison line still reports what was measured.
+    const versus = insight?.versus;
+    const compare = versus ? compareBouncesCommand(insight.fileName, versus.fileName) : null;
+    const measuredText = insight
+      ? `${lead}, ${formatBounceMeasurement(insight)}.${versus ? ` Versus ${versus.label}: ${versus.summary}.` : ''} Details?` : `${lead}. Check it?`;
     // Same id either way, so a dismissal or an answer covers the plain and the measured wording alike.
     return { priority: PRIORITY.bounce, at: event.receivedAt, hint: {
       id: `bounce:${event.filePath}`,
       projectId: known,
-      text: insight ? `${lead}, ${formatBounceMeasurement(insight)}. Details?` : `${lead}. Check it?`,
-      command: CHECK_MIX_COMMAND,
-      reason: insight ? `${reason} Measured on this computer after the render finished.` : reason,
+      text: measuredText,
+      command: compare && hasRoute(compare) ? compare : CHECK_MIX_COMMAND,
+      reason: insight
+        ? `${reason} Measured on this computer after the render finished.${versus ? ` Compared with ${versus.fileName}, newer against older, the way Mix Version Compare reports it.` : ''}`
+        : reason,
     } };
   }
   // Unlike a bounce insight this is news of its own: the stem files themselves raise no hint.

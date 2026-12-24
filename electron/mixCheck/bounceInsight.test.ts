@@ -132,7 +132,7 @@ describe('bounce insight', () => {
   });
 
   it('only picks own renders in a known project, as WAV or AIFF', () => {
-    expect(insightCandidate(bounce())).toEqual({ projectId: 'p1', filePath: FILE, fileName: 'Mix v3.wav' });
+    expect(insightCandidate(bounce())).toEqual({ projectId: 'p1', filePath: FILE, fileName: 'Mix v3.wav', role: 'mix' });
     expect(insightCandidate(bounce('/a/Bounces/Song master.aiff', { role: 'master' }))).not.toBeNull();
     expect(insightCandidate(bounce('/a/Bounces/Song mix.mp3'))).toBeNull();
     expect(insightCandidate(bounce('/a/Bounces/Song mix.flac'))).toBeNull();

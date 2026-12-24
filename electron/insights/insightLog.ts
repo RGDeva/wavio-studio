@@ -21,7 +21,8 @@ export const MAX_PER_PROJECT = 10;
 
 type Base = { projectId: string; measuredAt: string };
 export type InsightEntry =
-  | Base & { kind: 'bounce'; fileName: string; integratedLufs: number; truePeakDbtp: number; clipRuns: number }
+  // versus: how it measured against the earlier bounce of the same mix, as Mix Version Compare words it. Names only.
+  | Base & { kind: 'bounce'; fileName: string; integratedLufs: number; truePeakDbtp: number; clipRuns: number; versus?: BounceVersus }
   | Base & { kind: 'stems'; folder: string; files: number; checks: number; fails: string[]; warnings: string[]; unknown: number }
   | Base & { kind: 'missing_on_save'; fileName: string; missing: string[] }
   // Take names as Take Review gives them (no path, no extension) and Take Review's own problem labels.
@@ -36,6 +37,7 @@ export type InsightEntry =
   };
 
 type Provenance = 'observed' | 'inferred';
+type BounceVersus = { fileName: string; label: string; summary: string };
 
 export type InsightSnapshot = {
   entries: InsightEntry[];
@@ -55,6 +57,14 @@ const provenance = (value: unknown): value is Provenance => value === 'observed'
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 // Only the last path part, whichever separator the sender used, so a full path can never be kept.
 const baseName = (value: string) => value.trim().split(/[\\/]/).filter(Boolean).pop() ?? '';
+
+/** Bounce Insight's comparison, or undefined when any part is missing. The earlier render by file name only. */
+function versusOf(value: unknown): BounceVersus | undefined {
+  const raw = record(value);
+  if (!raw || !name(raw.fileName) || !baseName(raw.fileName) || !name(raw.label) || !name(raw.summary)) return undefined;
+  // A label that is a file name could carry a path too; keep only its last part.
+  return { fileName: baseName(raw.fileName), label: baseName(raw.label), summary: raw.summary.trim() };
+}
 
 /** Sample Insight's payload, or null when anything is missing. At least two fits, each with a match. */
 function sampleEntry(raw: Record<string, unknown>, projectId: string): InsightEntry | null {
@@ -114,7 +124,8 @@ export function insightFromEvent(event: unknown): InsightEntry | null {
   if (raw.type === 'bounce_insight') {
     const { fileName, integratedLufs, truePeakDbtp, clipRuns, measuredAt } = raw;
     if (!name(fileName) || !finite(integratedLufs) || !finite(truePeakDbtp) || !count(clipRuns) || !validTime(measuredAt)) return null;
-    return { kind: 'bounce', projectId, measuredAt, fileName, integratedLufs, truePeakDbtp, clipRuns };
+    const versus = versusOf(raw.versus);
+    return { kind: 'bounce', projectId, measuredAt, fileName, integratedLufs, truePeakDbtp, clipRuns, ...(versus ? { versus } : {}) };
   }
   if (raw.type === 'stem_insight') {
     const { folder, files, checks, unknown, measuredAt } = raw;
@@ -181,6 +192,9 @@ function bounceNumbers(entry: Extract<InsightEntry, { kind: 'bounce' }>): string
   return `${one(entry.integratedLufs)} LUFS, true peak ${Number(peak) > 0 ? `+${peak}` : peak} dBTP, ${clipping}`;
 }
 
+/** "versus v2: +1.8 LU louder, true peak +0.6 dB", or nothing for a first bounce. */
+const versusText = (entry: Extract<InsightEntry, { kind: 'bounce' }>) => (entry.versus ? `versus ${entry.versus.label}: ${entry.versus.summary}` : '');
+
 function stemCounts(entry: Extract<InsightEntry, { kind: 'stems' }>): string {
   const { checks, fails, warnings, unknown } = entry;
   if (!fails.length && !warnings.length && !unknown) return `all ${checks} checks pass`;
@@ -205,7 +219,7 @@ export function takeProblems(takes: Array<{ name: string; problems: string[] }>)
 }
 
 function headline(entry: InsightEntry): string {
-  if (entry.kind === 'bounce') return `new bounce ${entry.fileName} (${bounceNumbers(entry)})`;
+  if (entry.kind === 'bounce') return `new bounce ${entry.fileName} (${bounceNumbers(entry)}${entry.versus ? `; ${versusText(entry)}` : ''})`;
   if (entry.kind === 'stems') return `new stems in ${entry.folder} (${stemCounts(entry)})`;
   if (entry.kind === 'takes') return `new ${entry.source} ${entry.takes.length === 1 ? 'take' : 'takes'} to check (${takeProblems(entry.takes)})`;
   if (entry.kind === 'samples') {
@@ -215,7 +229,9 @@ function headline(entry: InsightEntry): string {
 }
 
 function detail(entry: InsightEntry): string {
-  if (entry.kind === 'bounce') return `new bounce | ${entry.fileName} | ${bounceNumbers(entry)}`;
+  if (entry.kind === 'bounce') {
+    return `new bounce | ${entry.fileName} | ${bounceNumbers(entry)}${entry.versus ? ` | ${versusText(entry)} (${entry.versus.fileName}; measurements, not a judgement)` : ''}`;
+  }
   if (entry.kind === 'stems') {
     return [`new stems | ${entry.folder} | ${plural(entry.files, 'file')} | ${stemCounts(entry)}`,
       ...(entry.fails.length ? [`fails: ${entry.fails.join('; ')}`] : []),

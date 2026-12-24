@@ -307,6 +307,12 @@ export function matchMixVersionsIntent(command: string): AgentIntent | null {
   const r = (source: string) => new RegExp(source, 'iu');
   const hasRenderWord = r(String.raw`\b${RENDER_NOUN}\b`).test(command);
   let m: RegExpExecArray | null;
+  // "Compare “Glass Harbor Mix v3.wav” with “Glass Harbor Mix v2.wav”": what the proactive bounce
+  // hint fills in. Both sides quoted WAV or AIFF file names, newer first, so it can never be read as
+  // a reference; compare_mix_versions still only matches them among indexed renders.
+  if ((m = /^compare ["“]([^"“”]+\.(?:wav|wave|aiff?|aifc))["”] (?:to|with|against) ["“]([^"“”]+\.(?:wav|wave|aiff?|aifc))["”]$/iu.exec(command))) {
+    return intent({ from: m[2].trim(), to: m[1].trim() });
+  }
   // "Compare this mix to the last version", "compare the new bounce with the old one".
   if (r(String.raw`^compare ${OWNER}(?:new |newest |latest |current )?${RENDER_NOUN} (?:to|with|against) ${EARLIER_VERSION}$`).test(command)
       || r(String.raw`^compare ${NEW_VERSION} (?:to|with|against) ${EARLIER_VERSION}$`).test(command)) {

@@ -7,12 +7,20 @@
  * the renderer then keeps the plain hint. Every number it sends came out of the
  * analyser for this exact file content.
  *
+ * When an earlier bounce of the same mix is known, the event also says how this one measures
+ * against it, worded by Mix Version Compare (mixVersions.ts) so the hint and "Details?" agree.
+ * The earlier bounce is the most recent one of the same project and title measured this run,
+ * or else the one compare_mix_versions would pick as the version before this one. A measurement
+ * already in hand is reused; an earlier file is measured at most once per run, in the background.
+ *
  * Clock, file stat, checksum, version lookup and analyser are injected so the
  * settle and dedupe rules can be tested without a disk or a worker.
  */
 import path from 'node:path';
+import type { MixAnalysis } from './analysis';
 import type { AnalysisResult } from './analysisProtocol';
-import { renderReason } from './mixCheck';
+import { renderReason, type MixFileRow } from './mixCheck';
+import { normalizeMixTitle, pickVersionPair, versionDeltas, versionLabels, versusSummary } from './mixVersions';
 
 /** Two equal size reads this far apart mean the DAW has finished writing. */
 export const SETTLE_POLL_MS = 1500;
@@ -23,6 +31,17 @@ export const MAX_INSIGHT_SECONDS = 30 * 60;
 const MEASURABLE = /\.(wav|wave|aiff?|aifc)$/i;
 // Enough to cover a long session of bounces without growing forever.
 const MAX_REMEMBERED = 500;
+// Earlier bounces kept per project for the comparison; only the newest of a title is ever used.
+const MAX_HISTORY_PER_PROJECT = 20;
+
+/** How this bounce measures against the earlier one: Mix Version Compare's label and short wording. Names only. */
+export interface BounceVersus {
+  fileName: string;
+  /** "v2", or the file name when the version number cannot tell the two apart. */
+  label: string;
+  /** "+1.8 LU louder, true peak +0.6 dB" (see versusSummary). */
+  summary: string;
+}
 
 export interface BounceInsightEvent {
   type: 'bounce_insight';
@@ -34,6 +53,8 @@ export interface BounceInsightEvent {
   truePeakDbtp: number;
   clipRuns: number;
   measuredAt: string;
+  /** Present only when an earlier bounce of the same mix was measured. */
+  versus?: BounceVersus;
 }
 
 export interface BounceInsightDeps {
@@ -48,10 +69,15 @@ export interface BounceInsightDeps {
   /** Called with priority 'background' so the shared pool runs a producer's own checks first. */
   analyze: (filePath: string, options: { maxDurationSeconds: number; priority: 'background' }) => Promise<AnalysisResult>;
   send: (event: BounceInsightEvent) => void;
+  /**
+   * Indexed files of the project, so the earlier version can be picked the way compare_mix_versions
+   * picks it when no earlier bounce was measured this run. Without it only this run's bounces count.
+   */
+  projectFiles?: (projectId: string) => MixFileRow[];
   log?: (message: string) => void;
 }
 
-type Candidate = { projectId: string; filePath: string; fileName: string };
+type Candidate = { projectId: string; filePath: string; fileName: string; role: string | null };
 
 /** A watcher event worth measuring: a bounce of the producer's own render in a known project, as WAV or AIFF. */
 export function insightCandidate(event: unknown): Candidate | null {
@@ -65,7 +91,7 @@ export function insightCandidate(event: unknown): Candidate | null {
   const role = typeof raw.role === 'string' ? raw.role : null;
   // Same render rule as Mix Check, so the insight measures what "Check the latest mix" would pick.
   if (!renderReason({ id: '', file_path: raw.filePath, file_name: fileName, role })) return null;
-  return { projectId: raw.projectId, filePath: raw.filePath, fileName };
+  return { projectId: raw.projectId, filePath: raw.filePath, fileName, role };
 }
 
 /**
@@ -100,6 +126,11 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
   // Content already measured (checksum) or versions already reported, so each gets one insight.
   const seen = new Set<string>();
   let generation = 0;
+  // Verified measurements by path, null when the file could not be measured, so no file is
+  // measured twice for a comparison. Cleared on reset with everything else.
+  const measured = new Map<string, MixAnalysis | null>();
+  // Bounces measured this run, oldest first, per project, with the title compare_mix_versions groups by.
+  const history = new Map<string, Array<{ key: string; filePath: string; fileName: string }>>();
   // Background passes run one at a time. The shared analysis pool queues them behind
   // any user check, but cannot pre-empt one already running, so keeping to one job
   // at a time bounds a producer's wait to the remainder of a single measurement.
@@ -109,6 +140,47 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     seen.add(key);
     if (seen.size > MAX_REMEMBERED) seen.delete(seen.values().next().value as string);
   };
+
+  const keep = (filePath: string, analysis: MixAnalysis | null) => {
+    measured.delete(filePath);
+    measured.set(filePath, analysis);
+    if (measured.size > MAX_REMEMBERED) measured.delete(measured.keys().next().value as string);
+  };
+
+  /** The earlier bounce to compare with: this run's newest of the same title, else compare_mix_versions' pick. */
+  function earlierBounce(candidate: Candidate): { filePath: string; fileName: string } | null {
+    const key = normalizeMixTitle(candidate.fileName).key;
+    const same = (a: string, b: string) => path.normalize(a) === path.normalize(b);
+    const inRun = [...(history.get(candidate.projectId) ?? [])].reverse()
+      .find(entry => entry.key === key && !same(entry.filePath, candidate.filePath));
+    if (inRun) return inRun;
+    if (!deps.projectFiles) return null;
+    const files = deps.projectFiles(candidate.projectId);
+    // The watcher can report a bounce before the indexer has it; add it so the pick can place it.
+    const rows = files.some(file => same(file.file_path, candidate.filePath)) ? files : [...files, {
+      id: `bounce:${candidate.filePath}`, file_path: candidate.filePath, file_name: candidate.fileName, role: candidate.role,
+      local_status: 'present', modified_at: new Date(deps.now()).toISOString(), project_id: candidate.projectId,
+    }];
+    const pair = pickVersionPair(rows, '', { to: candidate.filePath });
+    return 'status' in pair ? null : { filePath: pair.from.file.file_path, fileName: pair.from.file.file_name };
+  }
+
+  /** Mix Version Compare's deltas between this bounce and the earlier one, or undefined when there is none to measure. */
+  async function versusFor(candidate: Candidate, analysis: MixAnalysis, started: number): Promise<BounceVersus | undefined> {
+    const earlier = earlierBounce(candidate);
+    if (!earlier) return undefined;
+    if (!measured.has(earlier.filePath)) {
+      const result = await deps.analyze(earlier.filePath, { maxDurationSeconds: MAX_INSIGHT_SECONDS, priority: 'background' });
+      if (started !== generation) return undefined;
+      keep(earlier.filePath, result.status === 'verified' ? result : null);
+      if (result.status !== 'verified') log(`[bounce-insight] earlier bounce not measured: ${earlier.fileName}: ${result.reason}`);
+    }
+    const before = measured.get(earlier.filePath);
+    if (!before) return undefined;
+    const summary = versusSummary(versionDeltas(analysis, before));
+    if (!summary) return undefined;
+    return { fileName: earlier.fileName, label: versionLabels(candidate.fileName, earlier.fileName)[1], summary };
+  }
 
   async function measure(candidate: Candidate, started: number): Promise<void> {
     const settled = await waitForStableSize(candidate.filePath, deps);
@@ -131,6 +203,16 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     const { truePeakDbtp } = result.peaks;
     // Silence has no loudness or peak to report. Better the plain hint than a half-filled one.
     if (integratedLufs === null || truePeakDbtp === null) return;
+    // A failed comparison never costs the bounce its own numbers.
+    const versus = await versusFor(candidate, result, started).catch(error => {
+      log(`[bounce-insight] comparison failed: ${candidate.fileName}: ${(error as Error)?.message ?? error}`);
+      return undefined;
+    });
+    if (started !== generation) return;
+    keep(candidate.filePath, result);
+    const runs = (history.get(candidate.projectId) ?? []).filter(entry => path.normalize(entry.filePath) !== path.normalize(candidate.filePath));
+    runs.push({ key: normalizeMixTitle(candidate.fileName).key, filePath: candidate.filePath, fileName: candidate.fileName });
+    history.set(candidate.projectId, runs.slice(-MAX_HISTORY_PER_PROJECT));
     deps.send({
       type: 'bounce_insight',
       projectId: candidate.projectId,
@@ -141,6 +223,7 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
       truePeakDbtp,
       clipRuns: result.clipping.clipRuns,
       measuredAt: new Date(deps.now()).toISOString(),
+      ...(versus ? { versus } : {}),
     });
   }
 
@@ -159,6 +242,8 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     reset() {
       generation++;
       seen.clear();
+      measured.clear();
+      history.clear();
     },
   };
 }

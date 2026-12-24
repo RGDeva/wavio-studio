@@ -446,6 +446,17 @@ describe('Mix Version Compare intents', () => {
     expect(matchAgentIntent('What changed in this project?')).not.toMatchObject({ tool: 'compare_mix_versions' });
   });
 
+  it('routes the bounce hint phrase: two quoted WAV or AIFF names, newer first', () => {
+    expect(matchAgentIntent('Compare \u201cGlass Harbor Mix v3.wav\u201d with \u201cGlass Harbor Mix v2.wav\u201d'))
+      .toEqual(versions({ from: 'Glass Harbor Mix v2.wav', to: 'Glass Harbor Mix v3.wav' }));
+    expect(matchAgentIntent('compare "GH_final_master_2026-12-24.aif" to "GH final master.aiff".'))
+      .toEqual(versions({ from: 'GH final master.aiff', to: 'GH_final_master_2026-12-24.aif' }));
+    // Names that are not WAV or AIFF renders stay on their own routes: a quoted record is a reference.
+    expect(matchAgentIntent('Compare \u201cMix v3.mp3\u201d with \u201cMix v2.mp3\u201d')).not.toMatchObject({ fields: { from: 'Mix v2.mp3' } });
+    expect(matchAgentIntent('Compare my mix to \u201cMidnight City\u201d')).not.toMatchObject({ tool: 'compare_mix_versions' });
+    expect(matchAgentIntent('Compare \u201cMix v3.wav\u201d with Mix v2.wav')).not.toEqual(versions({ from: 'Mix v2.wav', to: 'Mix v3.wav' }));
+  });
+
   it('does not read a bare comparison of two version numbers as mix versions without a render word', () => {
     expect(matchAgentIntent('Compare v3 to v2')).not.toMatchObject({ tool: 'compare_mix_versions' });
     expect(matchAgentIntent('Compare my mix to Version 2 by Someone')).toMatchObject({ tool: 'compare_mix_to_reference' });
