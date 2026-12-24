@@ -100,7 +100,7 @@ export interface PackageCompleteness {
  *  least one audio/bounce, nothing missing on disk, and nothing still unsynced. */
 export function derivePackageCompleteness(files: ProjectFile[]): PackageCompleteness {
   const hasProjectFile = files.some((f) => f.role === 'project');
-  const hasAudio = files.some((f) => ['audio', 'master', 'stem', 'bounce'].includes(f.role));
+  const hasAudio = files.some((f) => ['audio', 'mix', 'master', 'stem', 'bounce'].includes(f.role));
   const missingFiles = files.filter((f) => f.syncStatus === 'missing').map((f) => redactPath(f.fileName));
   const unsyncedCount = files.filter((f) => f.syncStatus !== 'synced' && f.syncStatus !== 'missing').length;
   const complete = hasProjectFile && hasAudio && missingFiles.length === 0 && unsyncedCount === 0;
@@ -313,10 +313,10 @@ export function buildLocalInspectionToolSpecs(deps: LocalInspectionDeps): Copilo
       run: async (params, ctx): Promise<CopilotToolResult> => {
         const r = resolveToolProjectContext(ctx as ProjectContext | null, params.projectId);
         if (!r.ok) return staleResult(r);
-        const ins = deriveInspectProject(r);
+        const ins = deriveInspectProject({ ...r, versionCount: deps.getVersions(r.projectId).length });
         const roles = Object.entries(ins.byRole).map(([k, n]) => `${n} ${k}`).join(', ') || 'no files';
         const msg = `“${ins.projectName}” (${ins.dawType ?? 'DAW'}): ${ins.fileCount} file(s) — ${roles}. `
-          + `${ins.syncedCount} synced, ${ins.unsyncedCount} pending, ${ins.missingCount} missing. ${ins.versionCount} version(s).`;
+          + `${ins.syncedCount} synced, ${ins.unsyncedCount} pending, ${ins.missingCount} missing. Recent local history entries: ${ins.versionCount}.`;
         return { status: 'done', message: msg, projectId: ins.projectId, data: ins };
       },
     },
@@ -406,7 +406,7 @@ export function buildLocalInspectionToolSpecs(deps: LocalInspectionDeps): Copilo
     },
     {
       name: 'list_local_versions',
-      description: 'List the immutable versions recorded locally for the current project. Read-only, offline.',
+      description: 'List recent local history, including project revisions and bounces. Read-only, offline.',
       parameters: { ...projectIdParam },
       execution: 'local',
       run: async (params, ctx): Promise<CopilotToolResult> => {
@@ -415,7 +415,7 @@ export function buildLocalInspectionToolSpecs(deps: LocalInspectionDeps): Copilo
         const versions = deps.getVersions(r.projectId) ?? [];
         if (!versions.length) return { status: 'done', message: `No versions recorded yet for “${r.projectName}”.`, projectId: r.projectId, data: [] };
         const list = versions.slice(0, 10).map((v) => `• v${v.version_number ?? '?'}${v.created_at ? ` · ${new Date(v.created_at).toLocaleDateString()}` : ''}${v.file_count ? ` · ${v.file_count} files` : ''}`).join('\n');
-        return { status: 'done', message: `“${r.projectName}” has ${versions.length} version(s):\n${list}`, projectId: r.projectId, data: versions };
+        return { status: 'done', message: `Recent local history for “${r.projectName}” (${versions.length}):\n${list}`, projectId: r.projectId, data: versions };
       },
     },
     {
