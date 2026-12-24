@@ -58,6 +58,11 @@ export interface MissingOnSaveDeps {
   /** The manifest Studio builds for missing_dependencies, for this project at this path. */
   manifest: (projectId: string, filePath: string) => Promise<ManifestOrFailure>;
   send: (event: MissingOnSaveEvent) => void;
+  /**
+   * Sees every settled, untorn manifest this module read, whatever it found missing, so another
+   * background pass (Sample Insight) can learn the project's tempo and key without a second parse.
+   */
+  observe?: (projectId: string, manifest: ProjectManifest) => void;
   log?: (message: string) => void;
 }
 
@@ -141,6 +146,7 @@ export function createMissingOnSave(deps: MissingOnSaveDeps): MissingOnSave {
       // Another write landed while the size settled or the file was read; that read may be torn, so settle and read again.
       if (state.lastEventAt !== quietSince) continue;
       if (!('schema' in manifest)) return;
+      try { deps.observe?.(candidate.projectId, manifest); } catch { /* an observer never breaks this pass */ }
       const missing = missingFromManifest(manifest);
       if (missing === null) return;
       const key = missing.join('\n');

@@ -35,6 +35,8 @@ export interface SampleReason {
   /** Where the fact came from: "Studio audio analysis", "file name", "role column". */
   source: string;
   points: number;
+  /** Set on key and tempo matches, so a caller can tell a musical fit from a role name alone. */
+  fact?: 'key' | 'tempo';
 }
 
 export interface SampleCandidate {
@@ -414,9 +416,9 @@ function scoreFile(file: LibraryFile, context: SessionContext, sessionKey: Music
       const relation = keyRelation(sessionKey, sampleKey);
       const name = keyName(sampleKey);
       const discount = provenance === 'inferred' ? NAME_DISCOUNT : 0;
-      if (relation === 'same') reasons.push({ text: `same key (${name})`, provenance, source, points: 30 - discount });
-      else if (relation === 'relative') reasons.push({ text: `relative ${sampleKey.mode} (${name})`, provenance, source, points: 25 - discount });
-      else if (relation === 'adjacent') reasons.push({ text: `${name} is a fifth away from ${keyName(sessionKey)}`, provenance, source, points: 15 - discount });
+      if (relation === 'same') reasons.push({ text: `same key (${name})`, provenance, source, points: 30 - discount, fact: 'key' });
+      else if (relation === 'relative') reasons.push({ text: `relative ${sampleKey.mode} (${name})`, provenance, source, points: 25 - discount, fact: 'key' });
+      else if (relation === 'adjacent') reasons.push({ text: `${name} is a fifth away from ${keyName(sessionKey)}`, provenance, source, points: 15 - discount, fact: 'key' });
       // A tonal sample in a clashing key does not fit; it is counted, not suggested.
       else if (!keyless) return 'clash';
     }
@@ -433,9 +435,9 @@ function scoreFile(file: LibraryFile, context: SessionContext, sessionKey: Music
       const source = observedBpm !== null ? ANALYSIS : FILE_NAME;
       const relation = tempoRelation(sessionBpm, sampleBpm);
       const discount = provenance === 'inferred' ? NAME_DISCOUNT : 0;
-      if (relation.kind === 'match') reasons.push({ text: `tempo ${sampleBpm} matches`, provenance, source, points: 25 - discount });
-      else if (relation.kind === 'half') reasons.push({ text: `tempo ${sampleBpm} matches at half time`, provenance, source, points: 18 - discount });
-      else if (relation.kind === 'double') reasons.push({ text: `tempo ${sampleBpm} matches at double time`, provenance, source, points: 18 - discount });
+      if (relation.kind === 'match') reasons.push({ text: `tempo ${sampleBpm} matches`, provenance, source, points: 25 - discount, fact: 'tempo' });
+      else if (relation.kind === 'half') reasons.push({ text: `tempo ${sampleBpm} matches at half time`, provenance, source, points: 18 - discount, fact: 'tempo' });
+      else if (relation.kind === 'double') reasons.push({ text: `tempo ${sampleBpm} matches at double time`, provenance, source, points: 18 - discount, fact: 'tempo' });
       else return 'clash';
     }
   }

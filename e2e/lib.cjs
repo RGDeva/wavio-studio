@@ -42,7 +42,7 @@ function buildFixture(appDir, out) {
   // A separate sample library outside the project, which Sample Scout searches.
   const library = path.join(home, 'Music', 'Sample Library');
   fs.mkdirSync(library, { recursive: true });
-  for (const [name, hz] of [['Kick Punchy 92 BPM.wav', 60], ['808 Sub F minor.wav', 44], ['Vocal Chop Airy 92.wav', 440], ['Snare Crack.wav', 200], ['Pad Warm Loop 140.wav', 330]]) {
+  for (const [name, hz] of [['Kick Punchy 92 BPM.wav', 60], ['808 Sub F minor.wav', 44], ['Vocal Chop Airy 92.wav', 440], ['Snare Crack.wav', 200], ['Pad Warm Loop 140.wav', 330], ['Shaker Loop 92 BPM.wav', 880]]) {
     fs.writeFileSync(path.join(library, name), sineWav(hz));
   }
   return { home, project, library };

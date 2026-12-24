@@ -2,7 +2,7 @@
  * Insight log: the proactive findings Studio already measured this run, kept so a producer
  * away from the computer can ask "What did Wavi notice?" from the phone.
  *
- * Bounce Insight, Stem Insight and Missing on save only send their events to the renderer,
+ * Bounce Insight, Stem Insight, Missing on save and Sample Insight only send their events to the renderer,
  * where a hint fades after a few minutes. This keeps a short copy of each event as it is
  * sent, newest first and per project. It stores only what the event carried (file names,
  * counts, measured numbers, the time it was measured), never re-measures and never fills a
@@ -23,7 +23,17 @@ type Base = { projectId: string; measuredAt: string };
 export type InsightEntry =
   | Base & { kind: 'bounce'; fileName: string; integratedLufs: number; truePeakDbtp: number; clipRuns: number }
   | Base & { kind: 'stems'; folder: string; files: number; checks: number; fails: string[]; warnings: string[]; unknown: number }
-  | Base & { kind: 'missing_on_save'; fileName: string; missing: string[] };
+  | Base & { kind: 'missing_on_save'; fileName: string; missing: string[] }
+  | Base & {
+    kind: 'samples';
+    // The session facts Sample Scout ranked against, with the project manifest's provenance.
+    tempo: { bpm: number; provenance: Provenance } | null;
+    key: { name: string; provenance: Provenance } | null;
+    // File names only, best first, with the key and tempo matches exactly as find_samples gave them.
+    samples: Array<{ fileName: string; matches: Array<{ text: string; provenance: Provenance; source: string }> }>;
+  };
+
+type Provenance = 'observed' | 'inferred';
 
 export type InsightSnapshot = {
   entries: InsightEntry[];
@@ -39,6 +49,42 @@ const name = (value: unknown): value is string => typeof value === 'string' && v
 const names = (value: unknown): string[] | null =>
   Array.isArray(value) && value.every(name) ? (value as string[]).map(item => item.trim()) : null;
 const validTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const provenance = (value: unknown): value is Provenance => value === 'observed' || value === 'inferred';
+const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+// Only the last path part, whichever separator the sender used, so a full path can never be kept.
+const baseName = (value: string) => value.trim().split(/[\\/]/).filter(Boolean).pop() ?? '';
+
+/** Sample Insight's payload, or null when anything is missing. At least two fits, each with a match. */
+function sampleEntry(raw: Record<string, unknown>, projectId: string): InsightEntry | null {
+  const { measuredAt } = raw;
+  if (!validTime(measuredAt)) return null;
+  const tempoRaw = raw.tempo === null ? null : record(raw.tempo);
+  const keyRaw = raw.key === null ? null : record(raw.key);
+  if ((raw.tempo !== null && !tempoRaw) || (raw.key !== null && !keyRaw)) return null;
+  if (tempoRaw && (!finite(tempoRaw.bpm) || tempoRaw.bpm <= 0 || !provenance(tempoRaw.provenance))) return null;
+  if (keyRaw && (!name(keyRaw.name) || !provenance(keyRaw.provenance))) return null;
+  // Without a tempo or a key there was nothing to fit, so it is not a finding.
+  if (!tempoRaw && !keyRaw) return null;
+  if (!Array.isArray(raw.samples) || raw.samples.length < 2) return null;
+  const samples: Extract<InsightEntry, { kind: 'samples' }>['samples'] = [];
+  for (const item of raw.samples) {
+    const row = record(item);
+    if (!row || !name(row.fileName) || !baseName(row.fileName) || !Array.isArray(row.matches) || !row.matches.length) return null;
+    const matches: Array<{ text: string; provenance: Provenance; source: string }> = [];
+    for (const match of row.matches) {
+      const fact = record(match);
+      if (!fact || !name(fact.text) || !provenance(fact.provenance) || !name(fact.source)) return null;
+      matches.push({ text: fact.text.trim(), provenance: fact.provenance, source: fact.source.trim() });
+    }
+    samples.push({ fileName: baseName(row.fileName), matches });
+  }
+  return {
+    kind: 'samples', projectId, measuredAt,
+    tempo: tempoRaw ? { bpm: tempoRaw.bpm as number, provenance: tempoRaw.provenance as Provenance } : null,
+    key: keyRaw ? { name: (keyRaw.name as string).trim(), provenance: keyRaw.provenance as Provenance } : null,
+    samples,
+  };
+}
 
 /** The log entry for one watcher event, or null when it is not an insight or is malformed. */
 export function insightFromEvent(event: unknown): InsightEntry | null {
@@ -58,6 +104,7 @@ export function insightFromEvent(event: unknown): InsightEntry | null {
     if (fails.length + warnings.length + unknown > checks) return null;
     return { kind: 'stems', projectId, measuredAt, folder, files, checks, fails, warnings, unknown };
   }
+  if (raw.type === 'sample_insight') return sampleEntry(raw, projectId);
   // Only Missing on save's follow-up carries the list; a plain save event is not a finding.
   if (raw.type === 'project_changed' && 'missingDependencies' in raw) {
     const missing = names(raw.missingDependencies);
@@ -123,9 +170,18 @@ function stemCounts(entry: Extract<InsightEntry, { kind: 'stems' }>): string {
   return parts.join(', ');
 }
 
+/** "tempo 92 BPM, observed; key A minor, inferred", the way find_samples states session facts. */
+function sessionFacts(entry: Extract<InsightEntry, { kind: 'samples' }>): string {
+  return [entry.tempo && `tempo ${entry.tempo.bpm} BPM, ${entry.tempo.provenance}`, entry.key && `key ${entry.key.name}, ${entry.key.provenance}`]
+    .filter(Boolean).join('; ');
+}
+
 function headline(entry: InsightEntry): string {
   if (entry.kind === 'bounce') return `new bounce ${entry.fileName} (${bounceNumbers(entry)})`;
   if (entry.kind === 'stems') return `new stems in ${entry.folder} (${stemCounts(entry)})`;
+  if (entry.kind === 'samples') {
+    return `${entry.samples.length} samples from your library fit (${sessionFacts(entry)}): ${entry.samples.map(sample => sample.fileName).join(', ')}`;
+  }
   return `saved ${entry.fileName} with ${plural(entry.missing.length, 'missing item')}`;
 }
 
@@ -135,6 +191,10 @@ function detail(entry: InsightEntry): string {
     return [`new stems | ${entry.folder} | ${plural(entry.files, 'file')} | ${stemCounts(entry)}`,
       ...(entry.fails.length ? [`fails: ${entry.fails.join('; ')}`] : []),
       ...(entry.warnings.length ? [`warnings: ${entry.warnings.join('; ')}`] : [])].join(' | ');
+  }
+  if (entry.kind === 'samples') {
+    const fits = entry.samples.map(sample => `${sample.fileName}: ${sample.matches.map(match => `${match.text} (${match.provenance}: ${match.source})`).join(', ')}`);
+    return `samples that fit | ${sessionFacts(entry)} | ${fits.join('; ')} | ranked from your indexed library, nothing downloaded, generated or moved`;
   }
   // The event does not say which names are plugins, and plugin matches are inferred, so say so.
   return `saved with missing items | ${entry.fileName} | ${entry.missing.join(', ')} | a plugin counts as missing when no installed plugin matches its name`;

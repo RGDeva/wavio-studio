@@ -20,6 +20,15 @@ const missing = (projectId: string, timestamp = at(12, 30)) => ({
   missingDependencies: ['Serum', 'Vox Chop.wav'], timestamp,
 });
 
+const samples = (projectId: string, measuredAt = at(13, 15)) => ({
+  type: 'sample_insight', projectId, trigger: 'bounce', considered: 5, measuredAt,
+  tempo: { bpm: 92, provenance: 'observed' }, key: null,
+  samples: [
+    { fileName: 'Kick Punchy 92 BPM.wav', role: 'kick', matches: [{ text: 'tempo 92 matches', provenance: 'inferred', source: 'file name' }] },
+    { fileName: 'Shaker Loop 92 BPM.wav', role: 'perc loop', matches: [{ text: 'tempo 92 matches', provenance: 'inferred', source: 'file name' }] },
+  ],
+});
+
 describe('insight log', () => {
   it('keeps only well-formed insight events and never a full path', () => {
     expect(insightFromEvent(bounce('p1', 'Mix v3.wav'))).toEqual({ kind: 'bounce', projectId: 'p1', measuredAt: at(11, 42),
@@ -34,6 +43,26 @@ describe('insight log', () => {
     expect(insightFromEvent({ ...bounce('p1', 'a.wav'), projectId: '' })).toBeNull();
     expect(insightFromEvent({ ...stems('p1'), fails: ['a'], warnings: ['b'], unknown: 7 })).toBeNull();
     expect(insightFromEvent({ ...missing('p1'), missingDependencies: [] })).toBeNull();
+  });
+
+  it('keeps a sample insight as names and matches only, and refuses one without two fits or a tempo or key', () => {
+    expect(insightFromEvent(samples('p1'))).toEqual({ kind: 'samples', projectId: 'p1', measuredAt: at(13, 15),
+      tempo: { bpm: 92, provenance: 'observed' }, key: null, samples: [
+        { fileName: 'Kick Punchy 92 BPM.wav', matches: [{ text: 'tempo 92 matches', provenance: 'inferred', source: 'file name' }] },
+        { fileName: 'Shaker Loop 92 BPM.wav', matches: [{ text: 'tempo 92 matches', provenance: 'inferred', source: 'file name' }] },
+      ] });
+    // A path that slipped into a name is cut to the file name, on either separator.
+    const pathy = samples('p1');
+    pathy.samples[0].fileName = '/Users/sam/Music/Sample Library/Kick Punchy 92 BPM.wav';
+    pathy.samples[1].fileName = 'C:\\Users\\sam\\Shaker Loop 92 BPM.wav';
+    expect(JSON.stringify(insightFromEvent(pathy))).not.toMatch(/Users|Sample Library/);
+    expect(insightFromEvent(pathy)).toMatchObject({ samples: [{ fileName: 'Kick Punchy 92 BPM.wav' }, { fileName: 'Shaker Loop 92 BPM.wav' }] });
+    const base = samples('p1');
+    expect(insightFromEvent({ ...base, samples: base.samples.slice(0, 1) })).toBeNull();
+    expect(insightFromEvent({ ...base, tempo: null, key: null })).toBeNull();
+    expect(insightFromEvent({ ...base, tempo: { bpm: 92, provenance: 'guessed' } })).toBeNull();
+    expect(insightFromEvent({ ...base, samples: [base.samples[0], { ...base.samples[1], matches: [] }] })).toBeNull();
+    expect(insightFromEvent({ ...base, measuredAt: 'soon' })).toBeNull();
   });
 
   it('lists a project newest first and filters by project', () => {
@@ -91,6 +120,19 @@ describe('recent_insights receipt', () => {
     ]);
     // Nothing the events did not carry: no version id, no folder path, no headline rewording.
     expect(JSON.stringify({ summary, evidence })).not.toMatch(/\/Users|v3"|abc123/);
+  });
+
+  it('names the samples that fit with the session facts and each match with its provenance', () => {
+    const log = createInsightLog({ now: () => NOW });
+    log.record(bounce('p1', 'Glass Harbor Mix v3.wav'));
+    log.record({ ...samples('p1'), key: { name: 'A minor', provenance: 'inferred' } });
+    const { summary, evidence } = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(summary).toBe('Since 11:42 AM Wavi noticed 2 things in Glass Harbor: '
+      + '2 samples from your library fit (tempo 92 BPM, observed; key A minor, inferred): Kick Punchy 92 BPM.wav, Shaker Loop 92 BPM.wav; '
+      + 'new bounce Glass Harbor Mix v3.wav (-2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs). ' + LOG_SCOPE);
+    expect(evidence[0]).toBe('1:15 PM | samples that fit | tempo 92 BPM, observed; key A minor, inferred | '
+      + 'Kick Punchy 92 BPM.wav: tempo 92 matches (inferred: file name); Shaker Loop 92 BPM.wav: tempo 92 matches (inferred: file name) | '
+      + 'ranked from your indexed library, nothing downloaded, generated or moved');
   });
 
   it('says plainly when nothing was noticed, and that the log covers only this run', () => {
