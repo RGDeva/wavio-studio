@@ -137,6 +137,7 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const PLAY_REQUEST_MAX_AGE_MS = 120_000;
 
 interface ReceiverOptions {
   getToken: () => string | null;
@@ -275,18 +276,24 @@ export class StudioRemoteReceiver {
   }
 
   private async playComment(cmd: RemoteCommandRecord, current: () => boolean) {
-    const { projectId, commentId } = cmd.payload ?? {};
+    const { projectId, versionId, commentId } = cmd.payload ?? {};
     if (typeof projectId !== 'string' || !uuid.test(projectId) ||
+        (versionId !== undefined && (typeof versionId !== 'string' || !uuid.test(versionId))) ||
         typeof commentId !== 'string' || !uuid.test(commentId)) {
       throw new Error('Select a cloud project and review comment by ID.');
     }
-    const { live } = await this.authorizedSession(cmd, current, ['comments:navigate', 'transport:control'],
+    const requestTime = Date.parse(cmd.created_at);
+    const fresh = () => Number.isFinite(requestTime) && Date.now() - requestTime < PLAY_REQUEST_MAX_AGE_MS;
+    if (!fresh()) throw new Error('Remote navigation request expired.');
+    const { live } = await this.authorizedSession(cmd, () => current() && fresh(), ['comments:navigate', 'transport:control'],
       'Remote navigation is not authorized.');
     const local = this.localProjectFor(projectId);
     if (local.status !== 'found') throw new Error('No unique local project for this comment.');
     const result = await this.opts.navigate({
-      version: 1, tool: 'navigate_to_comment', arguments: { projectId: local.project.id, commentId },
-    }, false, live);
+      version: 1, tool: 'navigate_to_comment', arguments: {
+        projectId: local.project.id, commentId, ...(versionId !== undefined && { versionId }),
+      },
+    }, false, () => live() && fresh());
     if (result.status !== 'seek_verified' && result.status !== 'opened_player') {
       throw new Error('Comment navigation was not confirmed.');
     }

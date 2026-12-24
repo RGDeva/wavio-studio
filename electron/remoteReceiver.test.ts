@@ -7,13 +7,15 @@ vi.mock('./db', () => ({ getProjects: vi.fn(), logActivity: vi.fn() }));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 const projectId = crypto.randomUUID();
+const versionId = crypto.randomUUID();
 const commentId = crypto.randomUUID();
 const local = { id: 'local', cloud_id: projectId };
 
-function setup(session = {}, payload: object = { projectId, commentId }, action = 'play_comment') {
+function setup(session = {}, payload: object = { projectId, commentId }, action = 'play_comment', ageMs = 0) {
   let epoch = 1;
   let device: string;
-  const command = { id: 'cmd', session_id: 'pair', status: 'queued', action_type: action, payload };
+  const command = { id: 'cmd', session_id: 'pair', status: 'queued', action_type: action, payload,
+    created_at: new Date(Date.now() - ageMs).toISOString() };
   const acks: Array<{ status: string; receipt?: unknown }> = [];
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -34,7 +36,7 @@ function setup(session = {}, payload: object = { projectId, commentId }, action 
   const seekAbleton = vi.fn().mockResolvedValue({ modifiedAtMs: null });
   const openExternal = vi.fn().mockResolvedValue(undefined);
   const list = vi.fn().mockResolvedValue({ status: 'ok', versions: [{
-    versionNumber: 3, versionId: 'v3', playerUrl: 'https://example.org/project-link/abc',
+    versionNumber: 3, versionId, playerUrl: 'https://example.org/project-link/abc',
     notes: [{ commentId, timestampSeconds: 14, text: 'private', author: 'Maya' }],
   }] });
   const service = createReviewNotesService({ ...auth, source: { list }, webBase: 'https://example.org',
@@ -96,6 +98,30 @@ describe('paired Remote command processing', () => {
     await receiver.pollAndExecute();
     expect(openExternal).toHaveBeenCalledTimes(1);
     expect(acks[1].receipt).toEqual({ status: 'opened_player', playbackVerified: false });
+  });
+
+  it('uses the authoritative timestamp from the requested pinned version', async () => {
+    const { receiver, seekAbleton, acks } = setup({}, { projectId, versionId, commentId, timestampSeconds: 100 });
+    await receiver.pollAndExecute();
+    expect(seekAbleton).toHaveBeenCalledTimes(1);
+    expect(seekAbleton).toHaveBeenCalledWith('local', 14, expect.any(Function));
+    expect(acks[1].receipt).toEqual({ status: 'seek_verified', playbackVerified: true });
+  });
+
+  it('fails a valid comment ID paired with the wrong pinned version', async () => {
+    const { receiver, seekAbleton, openExternal, acks } = setup({}, { projectId, versionId: crypto.randomUUID(), commentId });
+    await receiver.pollAndExecute();
+    expect(seekAbleton).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
+  });
+
+  it('does not start playback for an old unclaimed command', async () => {
+    const { receiver, seekAbleton, list, acks } = setup({}, { projectId, versionId, commentId }, 'play_comment', 121000);
+    await receiver.pollAndExecute();
+    expect(list).not.toHaveBeenCalled();
+    expect(seekAbleton).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
   });
 
   it.each([{ status: 'revoked' }, { revoked_at: 'now' }, { expires_at: 'invalid' },

@@ -125,7 +125,7 @@ function Workspace({local}: {local?: Props}) {
               <Button size="icon" variant="ghost" className="titlebar-no-drag" aria-label="Return to Studio" onClick={() => resize('studio')}><X/></Button></>}
           </header>
           <div className={expand ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} connected={connected}/> :
+            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} files={local?.files} connected={connected}/> :
               <section className="m-4 space-y-3 text-sm">
                 {!roomId ? <><p>Join with an invite</p><Input aria-label="Room link" className="w-full" placeholder="Paste Room link or ID" value={code} onChange={e => setCode(e.target.value)}/>
                   <Button variant="primary" disabled={!roomCode(code)} onClick={() => join(roomCode(code)!)}>Join Room</Button>
