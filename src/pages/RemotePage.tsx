@@ -42,6 +42,8 @@ interface ReferenceTake {
 export function RemotePage() {
   const [sessions, setSessions] = useState<RemoteSession[]>([]);
   const [pairingCode, setPairingCode] = useState<string | null>(null);
+  const [assistantRead, setAssistantRead] = useState(false);
+  const [codeAllowsAssistant, setCodeAllowsAssistant] = useState(false);
   const [pairingExpiresAt, setPairingExpiresAt] = useState<string | null>(null);
   const [takes, setTakes] = useState<ReferenceTake[]>([]);
   const [busy, setBusy] = useState(false);
@@ -89,7 +91,9 @@ export function RemotePage() {
     setBusy(true);
     setErrorMsg(null);
     try {
-      const res = await api.remote.createPairing(8);
+      const res = await api.remote.createPairing(8, assistantRead);
+      setCodeAllowsAssistant(res.session?.scopes?.includes('assistant:read') === true);
+      setAssistantRead(false);
       setPairingCode(res.pairingCode);
       setPairingExpiresAt(res.pairingExpiresAt);
       setStatusMsg('Enter this 6-character code on your mobile /remote page while signed in as the owner.');
@@ -181,6 +185,12 @@ export function RemotePage() {
             <p className="text-xs text-fg-tertiary">
               Scoped, expiring sessions over authenticated HTTPS. No raw DAW ports are exposed.
             </p>
+            <label className="mt-2 flex items-center gap-2 text-xs text-fg">
+              <input type="checkbox" disabled={busy} checked={assistantRead}
+                onChange={event => setAssistantRead(event.target.checked)} />
+              Let my phone ask the assistant about my projects
+            </label>
+            <p className="text-xs text-fg-tertiary">Applies to the next code only. Also requires approval on your phone.</p>
           </div>
           <button
             onClick={handleGenerateCode}
@@ -196,6 +206,9 @@ export function RemotePage() {
           <div className="rounded-lg border border-primary/30 bg-primary/10 p-3 flex items-center justify-between">
             <div>
               <div className="text-meta uppercase tracking-wider text-primary">Pairing Code (5 min TTL)</div>
+              <p className="text-xs text-fg-tertiary">
+                {codeAllowsAssistant ? 'Assistant available with phone approval' : 'Assistant off for this code'}
+              </p>
               <div className="font-mono text-2xl font-bold tracking-[0.25em] text-fg mt-0.5">
                 {pairingCode}
               </div>

@@ -149,7 +149,7 @@ contextBridge.exposeInMainWorld('waviAPI', {
 
   // Studio Remote & Reference Takes
   remote: {
-    createPairing: (ttlHours?: number) => ipcRenderer.invoke('remote:createPairing', ttlHours),
+    createPairing: (ttlHours?: number, assistantRead = false) => ipcRenderer.invoke('remote:createPairing', ttlHours, assistantRead),
     listSessions: () => ipcRenderer.invoke('remote:listSessions'),
     revokeSession: (sessionId: string) => ipcRenderer.invoke('remote:revokeSession', sessionId),
     pollNow: () => ipcRenderer.invoke('remote:pollNow'),

@@ -230,7 +230,7 @@ export interface WaviAPI {
     getAll: () => Promise<any[]>;
   };
   remote: {
-    createPairing: (ttlHours?: number) => Promise<{ session: any; pairingCode: string; pairingExpiresAt: string }>;
+    createPairing: (ttlHours?: number, assistantRead?: boolean) => Promise<{ session: any; pairingCode: string; pairingExpiresAt: string }>;
     listSessions: () => Promise<any[]>;
     revokeSession: (sessionId: string) => Promise<any>;
     pollNow: () => Promise<{ processed: number }>;

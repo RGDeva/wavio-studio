@@ -186,11 +186,14 @@ export class StudioRemoteReceiver {
     return data;
   }
 
-  async createPairing(ttlHours = 8): Promise<{ session: RemoteSessionRecord; pairingCode: string; pairingExpiresAt: string }> {
+  async createPairing(ttlHours = 8, assistantRead = false): Promise<{ session: RemoteSessionRecord; pairingCode: string; pairingExpiresAt: string }> {
     return this.callApi('create-pairing', {
       desktopDeviceId: this.deviceId,
       desktopDeviceName: this.deviceName,
       ttlHours,
+      ...(assistantRead === true ? {
+        scopes: ['transport:control', 'projects:read', 'comments:navigate', 'share:prepare', ASSISTANT_READ_SCOPE],
+      } : {}),
     });
   }
 

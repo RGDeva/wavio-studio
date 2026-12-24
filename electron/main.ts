@@ -4465,7 +4465,8 @@ const remoteReceiver = new StudioRemoteReceiver({
   getServerUrl: () => WEB_BASE,
 });
 
-ipcMain.handle('remote:createPairing', (_e, ttlHours?: number) => remoteReceiver.createPairing(ttlHours));
+ipcMain.handle('remote:createPairing', (_e, ttlHours?: number, assistantRead = false) =>
+  remoteReceiver.createPairing(ttlHours, assistantRead));
 ipcMain.handle('remote:listSessions', () => remoteReceiver.listSessions());
 ipcMain.handle('remote:revokeSession', (_e, sessionId: string) => remoteReceiver.revokeSession(sessionId));
 ipcMain.handle('remote:pollNow', () => remoteReceiver.pollAndExecute());

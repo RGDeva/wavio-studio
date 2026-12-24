@@ -46,6 +46,19 @@ function setup(session = {}, payload: object = { projectId, commentId }, action 
 }
 
 describe('paired Remote command processing', () => {
+  it('offers assistant access only for the explicitly selected pairing', async () => {
+    const { receiver } = setup();
+    await receiver.createPairing();
+    await receiver.createPairing(8, true);
+    await receiver.createPairing(8, false);
+    const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies[0]).not.toHaveProperty('scopes');
+    expect(bodies[1].scopes).toEqual([
+      'transport:control', 'projects:read', 'comments:navigate', 'share:prepare', 'assistant:read',
+    ]);
+    expect(bodies[2]).not.toHaveProperty('scopes');
+  });
+
   it.each(['seek_verified', 'opened_player', 'failed'])('preserves %s across expiry after dispatch', async status => {
     const { receiver, seekAbleton, openExternal, acks } = setup();
     const clock = vi.spyOn(Date, 'now');
