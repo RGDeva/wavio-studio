@@ -146,8 +146,8 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
  * Replace the user's home folder with `~` in every string of a receipt before it leaves this
  * computer. Executor evidence carries absolute paths, which would put the OS account name and
  * folder layout in the cloud record; the phone only needs the path below home. Sync uploads
- * send basenames for the same reason. Only a whole path segment matches, so `/Users/sam` never
- * rewrites `/Users/samantha`.
+ * send basenames for the same reason. Only a whole path segment matches, so a home of `sam` never
+ * rewrites a sibling folder `samantha`.
  */
 export function redactHomePaths<T>(value: T, home: string = os.homedir()): T {
   const root = home.replace(/[\\/]+$/, '');
