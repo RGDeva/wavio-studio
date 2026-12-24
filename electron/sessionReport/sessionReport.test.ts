@@ -168,7 +168,7 @@ describe('assembly', () => {
 
   it('keeps the tool’s closing honesty line when a summary is cut', () => {
     const lines = facts('One. Two. Three. Four. Wavi does not judge.', 3);
-    expect(lines).toEqual(['- One.', '- Two.', '- 2 more not shown.', '- Wavi does not judge.']);
+    expect(lines).toEqual(['- One.', '- Two.', '- 2 more lines not shown; ask Wavi in Studio for the full receipt.', '- Wavi does not judge.']);
   });
 
   it('keeps file names from breaking the Markdown', () => {

@@ -69,6 +69,12 @@ export interface SessionReport {
 // ── Formatting ────────────────────────────────────────────────────────────
 
 const readable = (ms: number) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+/** "Dec 24, 2026, 8:02 AM to 9:40 AM" on one day, a single time when start and end share a minute, full dates otherwise. */
+const readableRange = (start: number, end: number) => {
+  if (readable(start) === readable(end)) return readable(start);
+  return new Date(start).toDateString() === new Date(end).toDateString() ? `${readable(start)} to ${clock(end)}` : `${readable(start)} to ${readable(end)}`;
+};
 const time = (value: string | null | undefined) => {
   const parsed = value ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
@@ -103,7 +109,7 @@ export function plain(value: string): string {
 export function facts(summary: string, limit = MAX_SECTION_FACTS): string[] {
   const sentences = summary.split(/(?<=[.!?])\s+(?=[A-Z“"(])/u).map(plain).filter(Boolean);
   const kept = sentences.length > limit
-    ? [...sentences.slice(0, limit - 1), `${sentences.length - limit} more not shown.`, sentences[sentences.length - 1]]
+    ? [...sentences.slice(0, limit - 1), `${sentences.length - limit} more ${sentences.length - limit === 1 ? 'line' : 'lines'} not shown; ask Wavi in Studio for the full receipt.`, sentences[sentences.length - 1]]
     : sentences;
   return kept.map(line => `- ${line}`);
 }
@@ -151,7 +157,7 @@ export function resolveWindow(since: string | undefined, now: number, activity: 
   if (asked === undefined || /^(?:the )?(?:last|latest|this) session$/.test(asked)) {
     const session = lastSessionStart(activity.filter(at => at <= now));
     if (!session) return { cutoff: null, label: 'last session (no dated activity found)' };
-    return { cutoff: session.start, label: `last session (${readable(session.start)} to ${readable(session.end)}, gaps of 2 hours or less)` };
+    return { cutoff: session.start, label: `last session (${readableRange(session.start, session.end)}, gaps of 2 hours or less)` };
   }
   const cutoff = Date.parse(since!);
   if (!Number.isFinite(cutoff) || cutoff > now) {

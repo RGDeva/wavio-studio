@@ -89,6 +89,15 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     transcript.push(`> ${command}\n${composer}\n`);
     await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, `cmd-${String(index + 1).padStart(2, '0')}.png`) });
   }
+  // The producer saves the Live Set again; the set references audio that is not on disk.
+  if (!process.env.E2E_SKIP_SAVE) {
+    fs.writeFileSync(path.join(project, 'Glass Harbor.als'),
+      zlib.gzipSync(fs.readFileSync(path.join(appDir, 'electron/projectManifest/fixtures/glass-harbor-mini.als.xml'))));
+    await win.waitForFunction(() => /missing item/.test(document.querySelector('section[aria-label="Wavi Agent"]')?.textContent ?? ''), null, { timeout: 25000 }).catch(() => undefined);
+    const saved = await win.locator('section[aria-label="Wavi Agent"]').innerText().catch(() => '');
+    console.log('SAVE-HINT', saved.replace(/\s+/g, ' ').slice(0, 300));
+    await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, '04-missing-hint.png') });
+  }
   fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
   fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
   if (process.argv[4] !== 'keep') await app.close();
