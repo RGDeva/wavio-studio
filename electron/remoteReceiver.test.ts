@@ -140,3 +140,310 @@ describe('paired Remote command processing', () => {
     expect(logActivity).not.toHaveBeenCalled();
   });
 });
+
+type Ack = { status: string; receipt?: any; errorMessage?: string };
+
+function remote(options: {
+  action: string;
+  payload?: unknown;
+  session?: object;
+  projects?: object[];
+  agentCommand?: ReturnType<typeof vi.fn>;
+  runWorkflow?: ReturnType<typeof vi.fn>;
+}) {
+  let epoch = 1;
+  let device: string;
+  const command = { id: 'cmd', session_id: 'pair', status: 'queued', action_type: options.action, payload: options.payload ?? {} };
+  const acks: Ack[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
+    const body = JSON.parse(init.body);
+    if (body.action === 'poll-commands') {
+      device = body.desktopDeviceId;
+      return Response.json({ commands: [command] });
+    }
+    if (body.action === 'list-sessions') return Response.json({ sessions: [{
+      id: 'pair', status: 'active', revoked_at: null, desktop_device_id: device,
+      expires_at: new Date(Date.now() + 60000).toISOString(), scopes: ['assistant:read'], ...options.session,
+    }] });
+    acks.push(body);
+    return Response.json({ command: { ...command, status: body.status } });
+  }));
+  vi.mocked(getProjects).mockReturnValue((options.projects ?? [local]) as any);
+  const receiver = new StudioRemoteReceiver({
+    getToken: () => 'test', generation: () => epoch, getServerUrl: () => 'https://example.org',
+    navigate: vi.fn(), agentCommand: options.agentCommand as any, runWorkflow: options.runWorkflow as any,
+  });
+  return { receiver, acks, signOut: () => { epoch++; } };
+}
+
+const verified = { status: 'verified', receipt: { tool: 'project_summary', projectId: 'local', summary: 'Two tracks.', evidence: ['e1'] } };
+
+describe('honest project selection for legacy remote actions', () => {
+  const projects = [
+    { id: 'a', project_name: 'Night Drive', daw_type: 'ableton' },
+    { id: 'b', project_name: 'Night Drive v2', daw_type: 'ableton' },
+    { id: 'c', project_name: 'Sunrise', daw_type: 'fl-studio' },
+  ];
+
+  it.each([
+    ['', 'ambiguous'], [undefined, 'ambiguous'], ['nothing like it', 'not_found'], ['night', 'ambiguous'], [42, 'ambiguous'],
+  ])('find_latest_mix does not fall back to another project for query %j', async (projectQuery, status) => {
+    const { receiver, acks } = remote({ action: 'find_latest_mix', payload: { projectQuery }, projects });
+    await receiver.pollAndExecute();
+    expect(acks[0]).toMatchObject({ status: 'completed', receipt: { status, found: false, project: null } });
+  });
+
+  it('find_latest_mix prefers one exact name over partial matches', async () => {
+    const { receiver, acks } = remote({ action: 'find_latest_mix', payload: { projectQuery: 'night drive' }, projects });
+    await receiver.pollAndExecute();
+    expect(acks[0].receipt).toEqual({ status: 'found', found: true, project: { id: 'a', name: 'Night Drive', daw: 'ableton' } });
+  });
+
+  it('find_latest_mix reports not_found with an empty library', async () => {
+    const { receiver, acks } = remote({ action: 'find_latest_mix', payload: { projectQuery: '' }, projects: [] });
+    await receiver.pollAndExecute();
+    expect(acks[0].receipt).toMatchObject({ status: 'not_found', found: false });
+  });
+
+  it('prepare_share_link only selects a project and never claims a link exists', async () => {
+    const { receiver, acks } = remote({ action: 'prepare_share_link', payload: { projectQuery: 'sun', includeStems: true }, projects });
+    await receiver.pollAndExecute();
+    expect(acks[0].receipt).toMatchObject({ status: 'selected_for_share', linkCreated: false, projectId: 'c', includeStems: true });
+    expect(acks[0].receipt).not.toHaveProperty('prepared');
+  });
+
+  it.each([['', 'ambiguous'], ['zzz', 'not_found'], ['night', 'ambiguous']])
+  ('prepare_share_link returns %j as %s without selecting anything', async (projectQuery, status) => {
+    const { receiver, acks } = remote({ action: 'prepare_share_link', payload: { projectQuery, includeStems: 'yes' }, projects });
+    await receiver.pollAndExecute();
+    expect(acks[0].receipt).toMatchObject({ status, linkCreated: false, projectId: null, includeStems: false });
+  });
+
+  it('clamps list_recent_projects to a sane limit', async () => {
+    const { receiver, acks } = remote({ action: 'list_recent_projects', payload: { limit: -3 }, projects });
+    await receiver.pollAndExecute();
+    expect(acks[0].receipt.projects).toHaveLength(1);
+  });
+});
+
+describe('remote agent_command', () => {
+  it('runs a read-only tool on the unique local copy and passes the verified receipt through unchanged', async () => {
+    const agentCommand = vi.fn().mockResolvedValue(verified);
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('project_summary', { projectId: 'local' });
+    expect(acks.map(a => a.status)).toEqual(['running', 'completed']);
+    expect(acks[1].receipt).toEqual(verified);
+    expect(logActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { status: 'not_found', reason: 'Project not found in this Studio library.' },
+    { status: 'unavailable', reason: 'Project inspection is unavailable.' },
+  ])('passes executor $status through unchanged', async result => {
+    const agentCommand = vi.fn().mockResolvedValue(result);
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'missing_dependencies', projectId }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(acks[1]).toMatchObject({ status: 'completed', receipt: result });
+  });
+
+  it('validates fields against the desktop schema', async () => {
+    const agentCommand = vi.fn().mockResolvedValue(verified);
+    const ok = remote({ action: 'agent_command', payload: { tool: 'cross_daw_blockers', projectId, fields: { targetDaw: 'reaper' } }, agentCommand });
+    await ok.receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('cross_daw_blockers', { projectId: 'local', targetDaw: 'reaper' });
+    agentCommand.mockClear();
+    for (const fields of [{ unknown: 'x' }, { targetDaw: 7 }, { projectId: 'other' }, ['x']]) {
+      const bad = remote({ action: 'agent_command', payload: { tool: 'cross_daw_blockers', projectId, fields }, agentCommand });
+      await bad.receiver.pollAndExecute();
+      expect(bad.acks[1].receipt.status).toBe('denied');
+    }
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
+  it('runs list_recent_projects without a project', async () => {
+    const agentCommand = vi.fn().mockResolvedValue({ status: 'verified', receipt: { tool: 'list_recent_projects', projectId: '', summary: 'x', evidence: [] } });
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'list_recent_projects' }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('list_recent_projects', {});
+    expect(acks[1].receipt.status).toBe('verified');
+  });
+
+  it.each(['create_private_link', 'prepare_fl_studio_package', 'open_in_ableton', 'find_room_contribution', 'play_section', 'run_workflow'])
+  ('refuses %s with requires_desktop and never calls the executor', async tool => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool, projectId }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1]).toMatchObject({ status: 'completed', receipt: { status: 'requires_desktop', tool } });
+    expect(typeof acks[1].receipt.reason).toBe('string');
+  });
+
+  it('never forwards an approval token from the phone', async () => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId, fields: { approvalToken: 't' } }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('requires_desktop');
+  });
+
+  it('withholds a preview token if a read-only tool ever previews', async () => {
+    const agentCommand = vi.fn().mockResolvedValue({ status: 'preview', approval: { token: 'secret', summary: 's' } });
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt.status).toBe('requires_desktop');
+    expect(JSON.stringify(acks[1])).not.toContain('secret');
+  });
+
+  it.each(['delete_everything', '', 7])('denies unknown tool %j', async tool => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool, projectId }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('denied');
+  });
+
+  it.each([
+    [{ scopes: ['comments:navigate', 'transport:control'] }, 'missing scope'],
+    [{ expires_at: new Date(Date.now() - 1000).toISOString() }, 'expired'],
+    [{ desktop_device_id: 'other' }, 'wrong device'],
+    [{ status: 'revoked' }, 'inactive'],
+    [{ revoked_at: 'now' }, 'revoked'],
+  ])('fails closed for %j (%s)', async session => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId }, session, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
+    expect(acks[1].errorMessage).toMatch(/assistant access/);
+    expect(logActivity).not.toHaveBeenCalled();
+  });
+
+  it('does not ack a receipt when the account changes mid-command', async () => {
+    let signOut = () => {};
+    const agentCommand = vi.fn(async () => { signOut(); return verified; });
+    const setup = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId }, agentCommand });
+    signOut = setup.signOut;
+    await setup.receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledTimes(1);
+    expect(setup.acks.map(a => a.status)).toEqual(['running']);
+    expect(logActivity).not.toHaveBeenCalled();
+  });
+
+  it('fails when the pairing expires while the tool runs', async () => {
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      const agentCommand = vi.fn(async () => { clock.mockReturnValue(Date.now() + 120000); return verified; });
+      const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId }, agentCommand });
+      await receiver.pollAndExecute();
+      expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
+      expect(JSON.stringify(acks)).not.toContain('Two tracks');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it.each([[[], 'not_found'], [[local, { ...local, id: 'copy' }], 'ambiguous']])
+  ('does not guess a local copy (%#)', async (projects, status) => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId }, projects, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe(status);
+  });
+
+  it('rejects a local id where a cloud project id is required', async () => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId: 'local' }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('denied');
+  });
+
+  it('reports unavailable when no executor is wired', async () => {
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId } });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt.status).toBe('unavailable');
+  });
+});
+
+describe('remote workflow_proposal', () => {
+  const run = (workflow: string) => ({ status: 'workflow', run: { runId: 'r', workflow, title: 't', projectId: 'local', status: 'completed',
+    steps: [{ id: 'missing', title: 'm', tool: 'missing_dependencies', effect: 'read_only', approval: 'none', required: true, status: 'verified' }], recovery: [] } });
+
+  it.each(['session_preparation', 'missing_dependency_inspection', 'release_preparation'])
+  ('runs read-only workflow %s and passes the run through', async workflow => {
+    const runWorkflow = vi.fn().mockResolvedValue(run(workflow));
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow, projectId }, runWorkflow });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow });
+    expect(acks[1]).toMatchObject({ status: 'completed', receipt: run(workflow) });
+  });
+
+  it('forwards typed options for a runnable workflow', async () => {
+    const runWorkflow = vi.fn().mockResolvedValue(run('session_preparation'));
+    const { receiver } = remote({ action: 'workflow_proposal', payload: { workflow: 'session_preparation', projectId, author: 'Maya' }, runWorkflow });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow: 'session_preparation', author: 'Maya' });
+  });
+
+  it('returns a mutating workflow as a proposal and never starts it', async () => {
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow: 'collaborator_handoff', projectId, targetDaw: 'fl-studio' }, runWorkflow });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    const receipt = acks[1].receipt;
+    expect(receipt.status).toBe('proposed_needs_desktop_approval');
+    expect(receipt.approvalsNeeded.map((s: { id: string }) => s.id)).toEqual(['package', 'link']);
+    expect(receipt.steps.every((s: object) => !('status' in s) && !('approvalToken' in s))).toBe(true);
+  });
+
+  it('keeps a workflow with a desktop-only step on the desktop even when every step is read-only', async () => {
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow: 'review_note_resolution', projectId, author: 'Maya' }, runWorkflow });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toMatchObject({ status: 'proposed_needs_desktop_approval', approvalsNeeded: [] });
+    expect(acks[1].receipt.desktopOnlySteps.map((s: { id: string }) => s.id)).toEqual(['open']);
+  });
+
+  it.each([
+    [{ workflow: 'nope', projectId }, 'not_found'],
+    [{ workflow: 'missing_dependency_inspection', projectId, targetDaw: 'garageband' }, 'not_found'],
+    [{ workflow: 'missing_dependency_inspection', projectId, runId: 'r', decision: 'approve' }, 'denied'],
+    [{ workflow: 'missing_dependency_inspection', projectId: 'local' }, 'denied'],
+  ])('refuses %j as %s', async (payload, status) => {
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload, runWorkflow });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe(status);
+  });
+
+  it('requires the assistant scope', async () => {
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow: 'release_preparation', projectId },
+      session: { scopes: [] }, runWorkflow });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
+  });
+
+  it('does not ack when the account changes while the workflow runs', async () => {
+    let signOut = () => {};
+    const runWorkflow = vi.fn(async () => { signOut(); return run('release_preparation'); });
+    const setup = remote({ action: 'workflow_proposal', payload: { workflow: 'release_preparation', projectId }, runWorkflow });
+    signOut = setup.signOut;
+    await setup.receiver.pollAndExecute();
+    expect(setup.acks.map(a => a.status)).toEqual(['running']);
+  });
+});
+
+describe('remote allowlist covers the newer read-only tools', () => {
+  it('lets the phone find samples and check recipes, but never export one', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('find_samples')).toBe(true);
+    expect(REMOTE_READ_ONLY_TOOLS.has('check_plugin_recipe')).toBe(true);
+    expect(REMOTE_READ_ONLY_TOOLS.has('export_plugin_recipe')).toBe(false);
+  });
+});

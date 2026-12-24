@@ -19,10 +19,22 @@
           <DeviceChain><Devices>
             <Eq8 Id="1"><On><Manual Value="true" /></On></Eq8>
             <PluginDevice Id="2">
+              <On><LomId Value="0" /><Manual Value="true" /></On>
               <PluginDesc><Vst3PluginInfo Id="0">
                 <Name Value="Pro-Q 3" /><DeviceCreator Value="FabFilter" />
               </Vst3PluginInfo></PluginDesc>
+              <ParameterList>
+                <PluginFloatParameter Id="0">
+                  <ParameterName Value="Band 1 Frequency" /><ParameterId Value="0" />
+                  <ParameterValue><LomId Value="0" /><Manual Value="0.4125" /></ParameterValue>
+                </PluginFloatParameter>
+                <PluginFloatParameter Id="1">
+                  <ParameterName Value="Band 1 Gain" /><ParameterId Value="1" />
+                  <ParameterValue><LomId Value="0" /><Manual Value="0.55" /></ParameterValue>
+                </PluginFloatParameter>
+              </ParameterList>
             </PluginDevice>
+            <Compressor2 Id="6"><On><LomId Value="0" /><Manual Value="false" /></On></Compressor2>
           </Devices></DeviceChain>
         </DeviceChain>
       </AudioTrack>

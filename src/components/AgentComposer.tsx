@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Mic, Square } from 'lucide-react';
+import { ArrowUp, Mic, Square, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
-type Stage = 'Requested' | 'Needs choice' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Failed' | 'Unsupported' | 'Cancelled';
+type Stage = 'Requested' | 'Needs choice' | 'Needs detail' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Not found' | 'Not available' | 'Failed' | 'Unsupported' | 'Cancelled';
 type Receipt = {
   id: number; text: string; stages: Stage[]; message?: string; evidence?: string[]; approval?: ActionProposalV1;
   // Two readings of an ambiguous request. Cleared on the first pick so a choice dispatches once.
@@ -33,6 +33,9 @@ export function AgentComposer() {
   const [busy, setBusy] = useState(false);
   const [voice, setVoice] = useState<'idle' | 'starting' | 'recording' | 'transcribing'>('idle');
   const [voiceMessage, setVoiceMessage] = useState('');
+  // One quiet Sample Scout hint for the selected project. Clicking fills the input; nothing runs on its own.
+  const [suggestion, setSuggestion] = useState<{ projectId: string; text: string; command: string } | null>(null);
+  const dismissedSuggestions = useRef(new Set<string>());
   const inputRef = useRef<HTMLInputElement>(null);
   const recorder = useRef<null | (() => Uint8Array)>(null);
   const epoch = useRef(0);
@@ -41,9 +44,14 @@ export function AgentComposer() {
   const lastNote = useRef<{ projectId: string; commentId: string; text: string; author: string } | null>(null);
   // Only names Studio verified (a note author or a Room sender) ever become the referent of “she” or “they”.
   const lastCollaborator = useRef<{ projectId: string; name: string } | null>(null);
+  // The recipe file the last verified export wrote, so “check this recipe for REAPER” has a real target.
+  const lastRecipe = useRef<{ projectId: string; path: string } | null>(null);
   const recentProject = useRef('');
   const answeredChoices = useRef(new Set<number>());
   const target = project || active;
+  // With one indexed project every command already targets it, so the picker shows that
+  // instead of "Choose project" and the producer can see where a command will run.
+  const shownProject = target || (projects.length === 1 ? projects[0].id : '');
 
   useEffect(() => {
     let mounted = true;
@@ -68,9 +76,11 @@ export function AgentComposer() {
       running.current = false;
       lastNote.current = null;
       lastCollaborator.current = null;
+      lastRecipe.current = null;
       recentProject.current = '';
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
+      setSuggestion(null); dismissedSuggestions.current.clear();
       void refresh();
     }
     void refresh();
@@ -95,6 +105,15 @@ export function AgentComposer() {
   useEffect(() => {
     void api.agent.selectProject(target || null).catch(() => {});
   }, [target]);
+
+  useEffect(() => {
+    let current = true;
+    setSuggestion(null);
+    if (shownProject) void api.agent.sampleSuggestion(shownProject).then(result => {
+      if (current && result && !dismissedSuggestions.current.has(`${shownProject}:${result.command}`)) setSuggestion({ projectId: shownProject, ...result });
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [shownProject]);
 
   useEffect(() => {
     let current = true;
@@ -147,6 +166,9 @@ export function AgentComposer() {
       const handoff = playerHandoffReceipt(result, action.arguments.position);
       if (result.status === 'verified' && 'receipt' in result) {
         if (typeof projectId === 'string') recentProject.current = projectId;
+        if (action.tool === 'export_plugin_recipe' && result.receipt.filePath && typeof projectId === 'string') {
+          lastRecipe.current = { projectId, path: result.receipt.filePath };
+        }
         update(id, 'Verified', result.receipt.summary, result.receipt.evidence, undefined, result.receipt.filePath);
       } else if (result.status === 'seek_verified') {
         if (typeof projectId === 'string') recentProject.current = projectId;
@@ -159,7 +181,9 @@ export function AgentComposer() {
       } else {
         const reason = 'reason' in result ? result.reason : undefined;
         const evidence = 'evidence' in result ? result.evidence : undefined;
-        update(id, result.status === 'unsupported' ? 'Unsupported' : 'Failed',
+        // "Not found" and "Not available" are honest answers, not errors; only a broken run is "Failed".
+        update(id, result.status === 'unsupported' ? 'Unsupported' : result.status === 'not_found' ? 'Not found'
+          : result.status === 'unavailable' ? 'Not available' : 'Failed',
           reason ?? (action.tool === 'play_section' || action.tool === 'navigate_to_comment'
             ? 'Could not open that section. Check the project’s published review notes or reconnect Live.'
             : 'Studio could not verify a result. Check the project and try a more specific command.'), evidence);
@@ -212,13 +236,13 @@ export function AgentComposer() {
       return;
     }
     if (!intent || 'clarify' in intent) {
-      update(id, intent ? 'Failed' : 'Unsupported', intent?.clarify ?? 'This does not match a typed action. Try “Find the latest version” or choose a project and try again.');
+      update(id, intent ? 'Needs detail' : 'Unsupported', intent?.clarify ?? 'This does not match a typed action. Try “Find the latest version” or choose a project and try again.');
       return;
     }
     const note = lastNote.current;
     const projectId = resolveAgentProjectId(intent, projects, target, note?.projectId, recentProject.current);
     if (intent.tool !== 'list_recent_projects' && !projectId) {
-      update(id, 'Failed', intent.context === 'note' ? 'Open an accessible review note first, then retry.'
+      update(id, 'Needs detail', intent.context === 'note' ? 'Open an accessible review note first, then retry.'
         : intent.project ? 'That project name did not match a unique indexed project. Choose a project and make the request without a name.'
           : 'Which project? Choose one below and retry.');
       return;
@@ -233,7 +257,7 @@ export function AgentComposer() {
     }
     if (intent.context === 'note') {
       if (!note || note.projectId !== projectId || (intent.topic && !note.text.toLowerCase().includes(intent.topic.toLowerCase()))) {
-        update(id, 'Failed', 'Which section? Open a review note in this project first, or name its author.');
+        update(id, 'Needs detail', 'Which section? Open a review note in this project first, or name its author.');
         return;
       }
       fields.commentId = note.commentId;
@@ -241,16 +265,23 @@ export function AgentComposer() {
     if (intent.context === 'collaborator' && projectId) {
       const reference = resolveCollaboratorReference(lastCollaborator.current, projectId);
       if ('failure' in reference) {
-        update(id, 'Failed', reference.failure);
+        update(id, 'Needs detail', reference.failure);
         return;
       }
       fields.author = reference.author;
+    }
+    if (intent.context === 'recipe') {
+      if (!lastRecipe.current || lastRecipe.current.projectId !== projectId) {
+        update(id, 'Failed', 'Which recipe? Export one first (“Share the vocal chain”), or name the file, like “Check Lead Vox.wavi-recipe.json for REAPER”.');
+        return;
+      }
+      fields.path = lastRecipe.current.path;
     }
     if (intent.context === 'versionPair') {
       if (projectId !== target || !pair[0] || !pair[1] || pair[0] === pair[1]) {
         if (!target && projectId) setProject(projectId);
         setChoosingPair(true);
-        update(id, 'Failed', 'Choose two different indexed project versions below, then submit again.');
+        update(id, 'Needs detail', 'Choose two different indexed project versions below, then submit again.');
         return;
       }
       [fields.firstVersionId, fields.secondVersionId] = pair;
@@ -309,7 +340,7 @@ export function AgentComposer() {
           <div aria-live="polite" className="mb-2 text-xs text-muted-foreground">
             <strong className="text-foreground">{latest.stages.at(-1)}</strong>{latest.message && ` · ${latest.message}`}
             {latest.filePath && <button type="button" className="ml-2 underline" onClick={() => void api.shell.revealInFinder(latest.filePath!)}>
-              Reveal WAV
+              {latest.filePath.toLowerCase().endsWith('.wav') ? 'Reveal WAV' : 'Reveal file'}
             </button>}
           </div>
         )}
@@ -318,7 +349,7 @@ export function AgentComposer() {
           <input id="wavi-agent-input" ref={inputRef} value={input} maxLength={500} onChange={event => setInput(event.target.value)}
             className="min-w-40 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline focus-visible:outline-accent"
             placeholder="Find the latest version…" />
-          <select aria-label="Command project" className={control} value={target} onChange={event => { setProject(event.target.value); setActive(''); }}>
+          <select aria-label="Command project" className={control} value={shownProject} onChange={event => { setProject(event.target.value); setActive(''); }}>
             <option value="">Choose project</option>
             {projects.map(row => <option key={row.id} value={row.id}>{row.project_name}</option>)}
           </select>
@@ -328,6 +359,18 @@ export function AgentComposer() {
           </button>
           <button type="submit" aria-label="Run command" disabled={busy || !!latest?.approval || !input.trim()} className={control}><ArrowUp size={16} /></button>
         </form>
+        {suggestion && suggestion.projectId === shownProject && !input && !latest?.approval && !latest?.choices && (
+          <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            <button type="button" className="cursor-pointer truncate text-left hover:text-foreground" title={`Fill in “${suggestion.command}”`}
+              onClick={() => { setInput(suggestion.command); inputRef.current?.focus(); }}>
+              {suggestion.text}
+            </button>
+            <button type="button" aria-label="Dismiss sample suggestion" className="cursor-pointer shrink-0 rounded p-0.5 hover:text-foreground"
+              onClick={() => { dismissedSuggestions.current.add(`${suggestion.projectId}:${suggestion.command}`); setSuggestion(null); }}>
+              <X size={12} />
+            </button>
+          </div>
+        )}
         {(voice !== 'idle' || voiceMessage) && <p role="status" className="mt-1 text-xs text-muted-foreground">
           {voice === 'recording' ? 'Recording on this device…' : voice === 'transcribing' ? 'Transcribing on this device…' : voice === 'starting' ? 'Waiting for microphone…' : voiceMessage}
         </p>}
@@ -369,7 +412,7 @@ export function AgentComposer() {
         })()}
         {latest?.approval && <div className="mt-2 flex gap-2">
           <button className={control} disabled={busy} onClick={() => void execute(latest.id, latest.approval!)}>Approve</button>
-          <button className={control} onClick={() => update(latest.id, 'Failed', 'Cancelled. Nothing was approved.')}>Cancel</button>
+          <button className={control} onClick={() => update(latest.id, 'Cancelled', 'Nothing was approved.')}>Cancel</button>
         </div>}
         {receipts.length > 0 && <details className="mt-2 text-xs text-muted-foreground">
           <summary className="cursor-pointer">Execution receipts</summary>

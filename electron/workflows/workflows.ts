@@ -34,7 +34,7 @@ interface StepDefinition {
   args?: (options: WorkflowOptions) => Record<string, string> | null;
 }
 
-interface WorkflowDefinition {
+export interface WorkflowDefinition {
   title: string;
   /** Stated on every run so a client cannot present the workflow as more than it is. */
   note?: string;
@@ -148,6 +148,37 @@ const MAX_RUNS = 8;
 const isWorkflow = (value: unknown): value is WorkflowId => typeof value === 'string' && Object.prototype.hasOwnProperty.call(WORKFLOWS, value);
 const DECISIONS: readonly Decision[] = ['start', 'approve', 'skip', 'retry', 'cancel'];
 
+/**
+ * Resolve a workflow request into its concrete steps without running or storing anything.
+ * The runner starts from this, and a remote client can show it as a proposal that only the
+ * desktop may start or approve.
+ */
+export function planWorkflow(args: Record<string, unknown>):
+  | { status: 'planned'; workflow: WorkflowId; definition: WorkflowDefinition; steps: WorkflowStep[]; stepArgs: Map<string, Record<string, string>> }
+  | { status: 'denied' | 'not_found'; reason: string } {
+  if (!isWorkflow(args.workflow)) return { status: 'not_found', reason: `Unknown workflow. Available: ${Object.keys(WORKFLOWS).join(', ')}.` };
+  const definition = WORKFLOWS[args.workflow];
+  const options: WorkflowOptions = {
+    ...(typeof args.targetDaw === 'string' ? { targetDaw: args.targetDaw } : {}),
+    ...(typeof args.author === 'string' ? { author: args.author.trim() } : {}),
+  };
+  if (options.targetDaw !== undefined && !isKnownDaw(options.targetDaw)) {
+    return { status: 'not_found', reason: `Unknown DAW “${options.targetDaw}”. Use ableton, fl-studio, reaper, logic or pro-tools.` };
+  }
+  const missing = (definition.needs ?? []).filter((name) => !options[name]);
+  if (missing.length) return { status: 'denied', reason: `${definition.title} needs ${missing.includes('author') ? 'a collaborator’s name' : 'a target DAW'}.` };
+  const stepArgs = new Map<string, Record<string, string>>();
+  const steps: WorkflowStep[] = [];
+  for (const step of definition.steps) {
+    const extra = step.args ? step.args(options) : {};
+    if (extra === null) continue;
+    stepArgs.set(step.id, extra);
+    steps.push({ id: step.id, title: step.title(options), tool: step.tool, effect: step.effect,
+      approval: step.effect === 'read_only' ? 'none' : 'required', required: step.required, status: 'pending' });
+  }
+  return { status: 'planned', workflow: args.workflow, definition, steps, stepArgs };
+}
+
 export function createWorkflowRunner(deps: { execute: Execute; session: () => string | null; now?: () => number; newId?: () => string }) {
   const now = deps.now ?? Date.now;
   // Web Crypto, not node:crypto: the renderer bundles this module through studioActions,
@@ -224,29 +255,12 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
   }
 
   async function start(args: Record<string, unknown>, session: string): Promise<WorkflowResult> {
-    if (!isWorkflow(args.workflow)) return { status: 'not_found', reason: `Unknown workflow. Available: ${Object.keys(WORKFLOWS).join(', ')}.` };
-    const definition = WORKFLOWS[args.workflow];
-    const options: WorkflowOptions = {
-      ...(typeof args.targetDaw === 'string' ? { targetDaw: args.targetDaw } : {}),
-      ...(typeof args.author === 'string' ? { author: args.author.trim() } : {}),
-    };
-    if (options.targetDaw !== undefined && !isKnownDaw(options.targetDaw)) {
-      return { status: 'not_found', reason: `Unknown DAW “${options.targetDaw}”. Use ableton, fl-studio, reaper, logic or pro-tools.` };
-    }
-    const missing = (definition.needs ?? []).filter((name) => !options[name]);
-    if (missing.length) return { status: 'denied', reason: `${definition.title} needs ${missing.includes('author') ? 'a collaborator’s name' : 'a target DAW'}.` };
-    const stepArgs = new Map<string, Record<string, string>>();
-    const steps: WorkflowStep[] = [];
-    for (const step of definition.steps) {
-      const extra = step.args ? step.args(options) : {};
-      if (extra === null) continue;
-      stepArgs.set(step.id, extra);
-      steps.push({ id: step.id, title: step.title(options), tool: step.tool, effect: step.effect,
-        approval: step.effect === 'read_only' ? 'none' : 'required', required: step.required, status: 'pending' });
-    }
+    const plan = planWorkflow(args);
+    if (plan.status !== 'planned') return plan;
+    const { workflow, definition, steps, stepArgs } = plan;
     evictIdle();
     const stored: StoredRun = { session, args: stepArgs, busy: false, touched: now(), run: {
-      runId: newId(), workflow: args.workflow, title: definition.title, projectId: args.projectId as string,
+      runId: newId(), workflow, title: definition.title, projectId: args.projectId as string,
       status: 'proposed', steps, recovery: ['start', 'cancel'], ...(definition.note ? { note: definition.note } : {}),
     } };
     runs.set(stored.run.runId, stored);

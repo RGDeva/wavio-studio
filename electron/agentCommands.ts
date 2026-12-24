@@ -1,15 +1,38 @@
 import { randomUUID } from 'node:crypto';
 import type { ProjectManifest } from './projectManifest/manifest';
+import type { RecipeService } from './pluginRecipes/recipeService';
 import type { ReviewVersion } from './reviewNotes';
 import {
   baselineBefore, collaboratorActivity, crossDawBlockers, missingDependencies, projectSummary, type RecentAction,
 } from './projectIntelligence/intelligence';
+import {
+  candidateEvidence, DEFAULT_SAMPLE_LIMIT, isLibrarySample, parseSampleRole, scoutSamples, scoutSummary, sessionContextFromManifest,
+  type LibraryFile,
+} from './sampleScout/sampleScout';
+
+/** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
+export function readableTime(value: string): string {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value
+    : parsed.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+export function readableSize(bytes: number | null | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return 'size unknown';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let size = bytes / 1024, unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1; }
+  return `${size >= 10 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
+}
 
 export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private_link'
   | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics'
   | 'list_stems' | 'open_in_ableton' | 'list_unresolved_comments' | 'list_recent_projects' | 'download_activity'
   | 'find_room_contribution'
-  | 'project_summary' | 'missing_dependencies' | 'cross_daw_blockers' | 'collaborator_activity';
+  | 'project_summary' | 'missing_dependencies' | 'cross_daw_blockers' | 'collaborator_activity'
+  | 'find_samples'
+  | 'export_plugin_recipe' | 'check_plugin_recipe';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -84,6 +107,10 @@ interface CommandDependencies {
   manifest?: (projectId: string) => Promise<ProjectManifest | Failure>;
   /** Published review notes for the project, from the authenticated notes source. */
   reviewVersions?: (projectId: string) => Promise<ReviewVersion[] | Failure>;
+  /** Studio's indexed audio files across the whole library (read-only; never fetched from anywhere). */
+  sampleLibrary?: () => LibraryFile[];
+  /** Plugin chain recipes (pluginRecipes/). Export writes only through an approval token. */
+  recipes?: Pick<RecipeService, 'plan' | 'write' | 'check'>;
   now?: () => number;
 }
 
@@ -93,7 +120,27 @@ const RECENT_ACTION_LIMIT = 10;
 
 export function createAgentCommandExecutor(deps: CommandDependencies) {
   const approvals = new Map<string, { tool: AgentCommand; session: string; projectId: string; source: string; expires: number;
-    link?: { fingerprint: string; options: LinkOptions } }>();
+    link?: { fingerprint: string; options: LinkOptions }; recipe?: { track: string; fingerprint: string; fileName: string } }>();
+  type Approval = typeof approvals extends Map<string, infer A> ? A : never;
+  /** Single-use, session- and project-bound, two-minute approval tokens shared by every mutating command. */
+  const reserveApproval = (approval: Omit<Approval, 'expires'>): string | null => {
+    for (const [token, pending] of approvals) {
+      if (pending.expires <= now() || pending.session !== approval.session) approvals.delete(token);
+    }
+    if (approvals.size >= 32) return null;
+    const token = randomUUID();
+    approvals.set(token, { ...approval, expires: now() + 120_000 });
+    return token;
+  };
+  const consumeApproval = (token: string, tool: AgentCommand, session: string, projectId: string, source: string): Approval | Failure => {
+    const approval = approvals.get(token);
+    if (!approval || approval.expires <= now()) return { status: 'expired', reason: 'Approval expired or was already used. Request a new preview.' };
+    if (approval.tool !== tool || approval.session !== session || approval.projectId !== projectId || approval.source !== source) {
+      return { status: 'denied', reason: 'The approval does not match this session and project.' };
+    }
+    approvals.delete(token);
+    return approval;
+  };
   const now = deps.now ?? Date.now;
   const recentActionsByProject = new Map<string, RecentAction[]>();
   const execute = async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
@@ -139,6 +186,27 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         reviewVersions: reviewVersions && !('status' in reviewVersions) ? reviewVersions : null,
         recentActions: recentActionsByProject.get(projectId) ?? [],
       }));
+    }
+    if (tool === 'find_samples') {
+      if (!deps.sampleLibrary) return { status: 'unavailable', reason: 'The local sample index is unavailable.' };
+      const requested = typeof args.role === 'string' ? parseSampleRole(args.role) : undefined;
+      if (requested === null) {
+        return { status: 'not_found', reason: `Wavi does not know the sample role “${args.role}”. Try kick, snare, clap, hat, perc, 808, bass, vocal, chop, pad, fx, loop or one-shot.` };
+      }
+      const library = deps.sampleLibrary();
+      const projectFiles = library.filter(file => file.project_id === projectId);
+      if (!library.some(file => file.project_id !== projectId && isLibrarySample(file))) {
+        return { status: 'unavailable', reason: 'Studio has not indexed any audio outside this project yet. Add a sample folder to Studio’s watched folders first.' };
+      }
+      // Without a readable project, tempo and key are unavailable and the ranking says so; it still runs on roles.
+      const manifest = deps.manifest ? await deps.manifest(projectId) : { status: 'unavailable' as const, reason: 'Project inspection is unavailable.' };
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      const context = sessionContextFromManifest('schema' in manifest ? manifest : { reason: manifest.reason }, projectId, projectFiles, requested);
+      const limit = typeof args.limit === 'string' ? Number(args.limit) : DEFAULT_SAMPLE_LIMIT;
+      const result = scoutSamples(context, library, limit);
+      const summary = scoutSummary(project.name, context, result);
+      if (!result.candidates.length) return { status: 'not_found', reason: summary };
+      return receipt(summary, result.candidates.map(candidateEvidence));
     }
     if (tool === 'find_room_contribution') {
       if (!deps.roomContribution) return { status: 'unsupported', reason: 'Room contributions are unavailable.' };
@@ -211,13 +279,40 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         return { status: 'not_found', reason: tool === 'diff_versions' ? 'Two confirmed project versions are required.' : 'No confirmed project version is indexed.' };
       }
       if (tool === 'find_latest_version') {
-        return receipt(`Latest indexed version of ${project.name}: ${latest.label}, ${latest.created_at}.`, [latest.id]);
+        return receipt(`Latest indexed version of ${project.name}: ${latest.label}, ${readableTime(latest.created_at)}.`, [latest.id]);
       }
       const content = previous.checksum && latest.checksum
         ? (previous.checksum === latest.checksum ? 'The project-file checksums match.' : 'The project-file checksums differ.')
         : 'One or both checksums are unavailable.';
-      return receipt(`Indexed version comparison for ${project.name}: ${previous.label} (${previous.created_at}, ${previous.file_size} bytes) → ${latest.label} (${latest.created_at}, ${latest.file_size} bytes). ${content} Track/plugin edits are not available.`,
+      return receipt(`Indexed version comparison for ${project.name}: ${previous.label} (${readableTime(previous.created_at)}, ${readableSize(previous.file_size)}) → ${latest.label} (${readableTime(latest.created_at)}, ${readableSize(latest.file_size)}). ${content} Track/plugin edits are not available.`,
         [previous.id, latest.id]);
+    }
+    if (tool === 'check_plugin_recipe') {
+      if (!deps.recipes) return { status: 'unavailable', reason: 'Plugin chain recipes are unavailable.' };
+      const source = typeof args.path === 'string' ? { path: args.path } : { track: args.track as string };
+      const result = await deps.recipes.check(projectId, source, args.targetDaw as string);
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result : receipt(result.summary, result.evidence);
+    }
+    if (tool === 'export_plugin_recipe') {
+      if (!deps.recipes) return { status: 'unavailable', reason: 'Plugin chain recipes are unavailable.' };
+      if (args.approvalToken === undefined) {
+        // Preview: reads the project and builds the recipe in memory. Nothing is written.
+        const plan = await deps.recipes.plan(projectId, args.track as string);
+        if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+        if ('status' in plan) return plan;
+        const token = reserveApproval({ tool, session, projectId, source: project.source,
+          recipe: { track: args.track as string, fingerprint: plan.fingerprint, fileName: plan.fileName } });
+        if (!token) return { status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' };
+        return { status: 'preview', approval: { token, summary: plan.summary } };
+      }
+      const approval = consumeApproval(args.approvalToken as string, tool, session, projectId, project.source);
+      if ('status' in approval) return approval;
+      if (!approval.recipe) return { status: 'denied', reason: 'The approval does not match this command.' };
+      const written = await deps.recipes.write(projectId, approval.recipe.track, approval.recipe);
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in written ? written
+        : { status: 'verified', receipt: { tool, projectId, summary: written.summary, evidence: written.evidence, filePath: written.filePath } };
     }
     if (tool !== 'prepare_fl_studio_package' && tool !== 'create_private_link') {
       return { status: 'unavailable', reason: 'This command requires the versioned Wavi player.' };
@@ -235,21 +330,12 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         link = { fingerprint: plan.fingerprint, options };
         summary = `Create an invite-only Project Link for ${project.name}? ${plan.summary} Streaming and comments enabled; downloads ${options.allowDownload ? 'allowed' : 'disabled'}; ${options.expiresAt ? `expires ${options.expiresAt}` : 'no expiry'}. No invitations will be sent.`;
       }
-      for (const [token, approval] of approvals) {
-        if (approval.expires <= now() || approval.session !== session) approvals.delete(token);
-      }
-      if (approvals.size >= 32) return { status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' };
-      const token = randomUUID();
-      approvals.set(token, { tool, session, projectId, source: project.source, expires: now() + 120_000, link });
+      const token = reserveApproval({ tool, session, projectId, source: project.source, link });
+      if (!token) return { status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' };
       return { status: 'preview', approval: { token, summary } };
     }
-    const token = args.approvalToken as string;
-    const approval = approvals.get(token);
-    if (!approval || approval.expires <= now()) return { status: 'expired', reason: 'Approval expired or was already used. Request a new preview.' };
-    if (approval.tool !== tool || approval.session !== session || approval.projectId !== projectId || approval.source !== project.source) {
-      return { status: 'denied', reason: 'The approval does not match this session and project.' };
-    }
-    approvals.delete(token);
+    const approval = consumeApproval(args.approvalToken as string, tool, session, projectId, project.source);
+    if ('status' in approval) return approval;
     if (tool === 'create_private_link') {
       if (!deps.links || !approval.link) return { status: 'unavailable', reason: 'Private Project Links are not connected.' };
       if (approval.link.options.expiresAt && Date.parse(approval.link.options.expiresAt) <= now()) {

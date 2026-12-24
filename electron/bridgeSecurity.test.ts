@@ -347,6 +347,9 @@ describe('GET /v1/capabilities', () => {
       list_unresolved_comments: [{ projectId }],
       list_recent_projects: [{}],
       download_activity: [{ projectId }, { projectId, linkId: 'example' }],
+      find_samples: [{ projectId }, { projectId, role: 'kick' }, { projectId, role: 'vocal chop', limit: '5' }],
+      export_plugin_recipe: [{ projectId, track: 'Lead Vox' }, { projectId, approvalToken: 'approval-1' }],
+      check_plugin_recipe: [{ projectId, path: 'Lead Vox.wavi-recipe.json', targetDaw: 'reaper' }, { projectId, track: 'vocal', targetDaw: 'fl-studio' }],
       run_workflow: [{ projectId, workflow: 'session_preparation' }, { projectId, workflow: 'collaborator_handoff', targetDaw: 'fl-studio', author: 'Maya' },
         { projectId, runId: 'run-1', decision: 'start' }, { projectId, runId: 'run-1', decision: 'approve', approvalToken: 'approval-1' }],
     };
@@ -369,7 +372,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
-    expect(handlers.agentCommand).toHaveBeenCalledTimes(24);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(31);
     expect(handlers.runWorkflow).toHaveBeenCalledTimes(4);
   });
 });

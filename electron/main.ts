@@ -9,7 +9,7 @@ import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFil
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
 import { analyzeImportedAudio, needsAudioMetadata } from './audioMetadata';
-import { updateImportedAudioMetadata } from './db';
+import { updateImportedAudioMetadata, getSampleLibraryFiles } from './db';
 import { classifyFile } from './classifier';
 import crypto from 'crypto';
 import { roomRequest } from './roomRequest';
@@ -21,6 +21,7 @@ import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createFlRoomSeek } from './flRoomSeek';
 import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
+import { createRecipeService } from './pluginRecipes/recipeService';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
@@ -35,6 +36,7 @@ import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from '.
 import { createStudioActionExecutor } from './studioActions';
 import { createAgentCommandExecutor, isIndexedAudioStem, type AgentCommandResult, type LinkOptions } from './agentCommands';
 import { transcribeAgentVoice } from './agentLocalVoice';
+import { proactiveSampleSuggestion, sessionContextFromManifest } from './sampleScout/sampleScout';
 import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion } from './db';
@@ -2216,6 +2218,29 @@ const agentSession = () => {
   const token = getDecryptedToken();
   return token ? `${plCoordinator.generation()}:${token}` : null;
 };
+const agentManifest: NonNullable<Parameters<typeof createAgentCommandExecutor>[0]['manifest']> = async projectId => {
+  // Read-only: the project file is parsed, plug-in folder names are listed, nothing is written.
+  // Shared by agent commands and the composer's sample suggestion.
+  const row = getProjectById(projectId) as { project_name: string; file_path: string; daw_type: string | null } | undefined;
+  if (!row) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
+  const files = getFilesByProject(projectId) as Array<{ file_name: string; file_path: string; role?: string | null; local_status?: string | null }>;
+  const projectFolder = path.dirname(row.file_path);
+  return buildManifestFromDisk({
+    dawId: getAdapterForProject(row.daw_type, row.file_path).id,
+    projectName: row.project_name,
+    projectFilePath: row.file_path,
+    indexedFiles: files.map(file => {
+      const relative = path.relative(projectFolder, file.file_path);
+      return {
+        fileName: file.file_name,
+        ...(relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? { relativePath: relative.split(path.sep).join('/') } : {}),
+        role: file.role ?? null,
+        status: file.local_status ?? null,
+      };
+    }),
+    installedPlugins: await scanMacPluginFolders(),
+  });
+};
 const agentCommand = createAgentCommandExecutor({
     session: agentSession,
     project: id => {
@@ -2239,28 +2264,19 @@ const agentCommand = createAgentCommandExecutor({
     versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     versionHistory: id => getVersionsByProject(id, 'history') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     reviewVersions: projectId => reviewNotes.publishedNotes(projectId),
-    manifest: async projectId => {
-      // Read-only: the project file is parsed, plug-in folder names are listed, nothing is written.
-      const row = getProjectById(projectId) as { project_name: string; file_path: string; daw_type: string | null } | undefined;
-      if (!row) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
-      const files = getFilesByProject(projectId) as Array<{ file_name: string; file_path: string; role?: string | null; local_status?: string | null }>;
-      const projectFolder = path.dirname(row.file_path);
-      return buildManifestFromDisk({
-        dawId: getAdapterForProject(row.daw_type, row.file_path).id,
-        projectName: row.project_name,
-        projectFilePath: row.file_path,
-        indexedFiles: files.map(file => {
-          const relative = path.relative(projectFolder, file.file_path);
-          return {
-            fileName: file.file_name,
-            ...(relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? { relativePath: relative.split(path.sep).join('/') } : {}),
-            role: file.role ?? null,
-            status: file.local_status ?? null,
-          };
-        }),
-        installedPlugins: await scanMacPluginFolders(),
-      });
-    },
+    // Sample Scout reads only Studio's own index: no network, no downloads.
+    sampleLibrary: () => getSampleLibraryFiles(),
+    manifest: agentManifest,
+    // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.
+    recipes: createRecipeService({
+      project: projectId => {
+        const row = getProjectById(projectId) as { project_name: string; file_path: string; daw_type: string | null } | undefined;
+        return row ? { name: row.project_name, projectFilePath: row.file_path, dawId: getAdapterForProject(row.daw_type, row.file_path).id } : null;
+      },
+      // Received recipes are read from here as well as from project folders. Studio never writes to it.
+      inboxFolder: path.join(app.getPath('music'), 'Wavi', 'Inbox'),
+      installedPlugins: () => scanMacPluginFolders(),
+    }),
     versionPair: (id, first, second) => getConfirmedProjectVersionPair(id, first, second) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     recentProjects: since => getRecentProjectRowsDb(since) as { id: string; project_name: string }[],
     openAbleton: async (source, current) => {
@@ -2325,6 +2341,23 @@ ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
   if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
   if (projectId === null || (typeof projectId === 'string' && projectId.length <= 128 && getProjectById(projectId))) {
     agentSelectedProjectId = projectId;
+  }
+});
+// A quiet, one-line sample suggestion for the composer. Read-only: Studio's index and the
+// project file only. Returns null rather than guessing; the renderer never runs it on its own.
+ipcMain.handle('agent:sampleSuggestion', async (event, projectId: unknown) => {
+  const contents = mainWindow?.webContents;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame) return null;
+  const session = agentSession();
+  if (!session || typeof projectId !== 'string' || projectId.length > 128 || !getProjectById(projectId)) return null;
+  try {
+    const library = getSampleLibraryFiles();
+    const manifest = await agentManifest(projectId);
+    if (agentSession() !== session || !('schema' in manifest)) return null;
+    const context = sessionContextFromManifest(manifest, projectId, library.filter(file => file.project_id === projectId));
+    return proactiveSampleSuggestion(context, library);
+  } catch {
+    return null;
   }
 });
 let voiceInFlight = false;
@@ -4419,6 +4452,9 @@ ipcMain.handle('activity:getAll', () => getActivityLog(100));
 const remoteReceiver = new StudioRemoteReceiver({
   generation: plCoordinator.generation,
   navigate: reviewNotes.execute,
+  // The receiver narrows both to read-only tools and workflows and re-checks the pairing scope first.
+  agentCommand,
+  runWorkflow,
   getToken: getDecryptedToken,
   getServerUrl: () => WEB_BASE,
 });

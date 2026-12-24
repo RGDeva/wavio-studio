@@ -250,3 +250,45 @@ describe('cross-DAW and link phrasing parity with Wavi Agent', () => {
     expect(matchAgentIntent('Show me how this link performed.')).toEqual({ tool: 'link_listener_analytics' });
   });
 });
+
+describe('Sample Scout requests', () => {
+  it.each([
+    ['Find samples that fit this session.', undefined],
+    ['find me a kick that fits', 'kick'],
+    ['Any vocal chops in key?', 'vocal chop'],
+    ['What samples would work here?', undefined],
+    ['um, find me a snare sample that works with this beat', 'snare'],
+    ['Find drums that fit', 'drums'],
+    ['Find melodic samples that fit', 'melodic'],
+    ['Do I have any 808s in key?', '808'],
+    ['What loops would work here?', 'loop'],
+    ['Suggest some hi hats that fit', 'hat'],
+    ['Find samples for this session', undefined],
+    ['Sample suggestions', undefined],
+  ])('routes %s to find_samples with role %s', (utterance, role) => {
+    expect(matchAgentIntent(utterance)).toEqual(role ? { tool: 'find_samples', fields: { role } } : { tool: 'find_samples' });
+  });
+
+  it('does not read other things that "fit" as a sample search', () => {
+    expect(matchAgentIntent('Find me a plugin that fits')).not.toMatchObject({ tool: 'find_samples' });
+    expect(matchAgentIntent('Am I missing any samples?')).toEqual({ tool: 'missing_dependencies' });
+    expect(matchAgentIntent('Show me all the vocal stems.')).toMatchObject({ tool: 'list_stems' });
+  });
+});
+
+describe('plugin chain recipes', () => {
+  it('routes sharing a chain to an export preview with the spoken track', () => {
+    expect(matchAgentIntent('Share the vocal chain.')).toEqual({ tool: 'export_plugin_recipe', fields: { track: 'vocal' } });
+    expect(matchAgentIntent('Export the plugin chain on the vocal track')).toEqual({ tool: 'export_plugin_recipe', fields: { track: 'vocal' } });
+    expect(matchAgentIntent('export the fx chain from Lead Vox')).toEqual({ tool: 'export_plugin_recipe', fields: { track: 'Lead Vox' } });
+    expect(matchAgentIntent('Share the plugin chain.')).toEqual({ clarify: expect.stringContaining('Which track') });
+  });
+
+  it('routes rebuild and check questions to the read-only check, with the DAW resolved', () => {
+    expect(matchAgentIntent('Can I rebuild this chain in FL Studio?')).toEqual({ tool: 'check_plugin_recipe', context: 'recipe', fields: { targetDaw: 'fl-studio' } });
+    expect(matchAgentIntent('Check this recipe for REAPER')).toEqual({ tool: 'check_plugin_recipe', context: 'recipe', fields: { targetDaw: 'reaper' } });
+    expect(matchAgentIntent('can I rebuild the vocal chain in Logic?')).toEqual({ tool: 'check_plugin_recipe', fields: { track: 'vocal', targetDaw: 'logic' } });
+    expect(matchAgentIntent('Check Lead Vox.wavi-recipe.json for Pro Tools')).toEqual({ tool: 'check_plugin_recipe', fields: { path: 'Lead Vox.wavi-recipe.json', targetDaw: 'pro-tools' } });
+    expect(matchAgentIntent('Can I rebuild this chain in Bitwig?')).toEqual({ clarify: expect.stringContaining('which DAW') });
+  });
+});

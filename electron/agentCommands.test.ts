@@ -238,3 +238,14 @@ describe('project intelligence commands', () => {
       arguments: { projectId: 'local', author: 'Maya', track: 'harmony' } });
   });
 });
+
+describe('receipt formatting for people', () => {
+  it('shows dates and sizes the way a producer reads them', async () => {
+    const { readableTime, readableSize } = await import('./agentCommands');
+    expect(readableTime('2026-12-24T18:08:41.282Z')).toMatch(/^Dec 2[45], 2026, \d{1,2}:\d{2} (?:AM|PM)$/);
+    expect(readableTime('not a date')).toBe('not a date');
+    expect(readableSize(512)).toBe('512 B');
+    expect(readableSize(5_400_000)).toBe('5.1 MB');
+    expect(readableSize(null)).toBe('size unknown');
+  });
+});
