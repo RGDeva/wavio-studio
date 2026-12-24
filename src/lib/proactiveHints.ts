@@ -29,6 +29,8 @@ export type HintEvent = {
   stems?: StemMeasurement;
   // Only on 'sample_insight': library samples Sample Scout found to fit the project's tempo or key.
   sampleFit?: SampleFit;
+  // Only on 'take_insight': new takes Take Review would flag, measured once each stopped growing.
+  takes?: TakeProblems;
   receivedAt: number;
 };
 
@@ -59,6 +61,12 @@ export type SampleFit = {
   samples: Array<{ fileName: string; matches: Array<{ text: string; provenance: Provenance; source: string }> }>;
 };
 
+/**
+ * What Take Insight (electron/takeReview/takeInsight.ts) found in new takes of one source: each
+ * take by the name Take Review gives it, with Take Review's own labels. Only problem takes are sent.
+ */
+export type TakeProblems = { source: string; key: string; takes: Array<{ name: string; problems: string[] }> };
+
 export type ProactiveHint = {
   id: string;
   // Null when the event's project is not one the composer knows. The hint then names the file only.
@@ -73,6 +81,7 @@ export type HintQuiet = { busy: boolean; approvalPending: boolean; choicePending
 export const BOUNCE_INSIGHT_TYPE = 'bounce_insight';
 export const STEM_INSIGHT_TYPE = 'stem_insight';
 export const SAMPLE_INSIGHT_TYPE = 'sample_insight';
+export const TAKE_INSIGHT_TYPE = 'take_insight';
 /** "Details?" on a sample hint runs find_samples on the hint's project. See matchSampleIntent. */
 export const FIND_SAMPLES_COMMAND = 'Find samples that fit';
 export const CHECK_MIX_COMMAND = 'Check the latest mix';
@@ -80,14 +89,23 @@ export const MISSING_PLUGINS_COMMAND = 'Which plugins am I missing?';
 export const COMPARE_VERSIONS_COMMAND = 'Compare this version with the previous one';
 /** "Details?" on a stem hint runs check_stems on exactly that folder. See matchStemCheckIntent. */
 export const stemsCommand = (folder: string) => `Check the stems in \u201c${folder}\u201d`;
+/** "Details?" on a take hint runs review_takes on that source's last session. See matchTakeReviewIntent. */
+export const takesCommand = (source: string) => `Review the ${source.toLowerCase()} takes from the last session`;
+/** Used when the source name is not something the take phrase can carry (punctuation, more than three words). */
+export const ALL_TAKES_COMMAND = 'Review the takes from the last session';
 
-// Priorities, highest first. Stems 4: the stem hint only exists once Stem Check has finished, so it
+// Priorities, highest first. A clipped take 5, above everything: it arrives mid-session, while the
+// producer can still punch in again with the gain down, and every take recorded after it at the same
+// gain will clip too. Nothing else in this list loses material that cannot be re-rendered later. Other
+// take problems (too quiet, very short, inconsistent level) 3.5: still about the take being tracked
+// right now, so above a bounce, which can be checked any time, but below a stem hand-off.
+// Stems 4: the stem hint only exists once Stem Check has finished, so it
 // is always a concrete result, and a stem export is the hand-off step that usually follows the final
 // bounce, about files that are going to someone else. It ranks above bounce 3 so it is not hidden
 // behind a bounce from the same burst; the bounce hint comes back once it is dismissed or answered.
 // Then version 2 and missing 1, unchanged. Samples 0, lowest: a suggestion from the producer's own
 // library is nice to have, never more urgent than a render, a version or a save that lost something.
-const PRIORITY = { stems: 4, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
+const PRIORITY = { takeClipped: 5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
 
 // A DAW render or save writes several files within a few seconds. Wait until the
 // burst has gone quiet, then speak once about the most useful thing in it.
@@ -209,6 +227,31 @@ export function formatStemMeasurement(stems: StemMeasurement): string {
   return warnings.length || unknown ? parts.join(', ') : `all ${checks} checks pass`;
 }
 
+const TAKE_LABELS = ['Clipped', 'Too quiet', 'Very short', 'Inconsistent level'];
+
+function parseTakes(raw: Record<string, unknown>): TakeProblems | undefined {
+  const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+  const { source, key } = raw;
+  if (!text(source) || !text(key) || !Array.isArray(raw.takes) || !raw.takes.length) return undefined;
+  const takes: TakeProblems['takes'] = [];
+  for (const item of raw.takes) {
+    const row = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null;
+    const name = row && text(row.name) ? fileName(row.name.trim()) : '';
+    const problems = row && Array.isArray(row.problems) ? row.problems : [];
+    if (!name || !problems.length || !problems.every(label => typeof label === 'string' && TAKE_LABELS.includes(label))) return undefined;
+    takes.push({ name, problems: problems as string[] });
+  }
+  return { source: source.trim(), key, takes };
+}
+
+/** "Clipped: Lead Vox take 3; Too quiet: Lead Vox take 4", Take Review's labels in its order. */
+export function formatTakeProblems(takes: TakeProblems['takes']): string {
+  return TAKE_LABELS.map(label => {
+    const named = takes.filter(take => take.problems.includes(label)).map(take => take.name);
+    return named.length ? `${label}: ${named.join(', ')}` : '';
+  }).filter(Boolean).join('; ');
+}
+
 /** Turns raw IPC payloads into stamped events, dropping anything malformed. Keeps the history short. */
 export function recordEvent(events: HintEvent[], payload: unknown, now: number): HintEvent[] {
   if (!payload || typeof payload !== 'object') return events;
@@ -237,6 +280,10 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
     event.sampleFit = parseSampleFit(raw);
     if (!event.sampleFit || !event.projectId) return events;
   }
+  if (event.type === TAKE_INSIGHT_TYPE) {
+    event.takes = parseTakes(raw);
+    if (!event.takes || !event.projectId) return events;
+  }
   return [...events, event].filter(row => now - row.receivedAt <= EXPIRE_MS).slice(-MAX_EVENTS);
 }
 
@@ -246,8 +293,11 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
  * 10 s after the bounce must neither start a new burst (hiding the bounce hint) nor
  * restart the settle wait. A sample insight follows a save or a measured bounce the
  * same way, so it stays out of bursts too and is offered on its own (see deriveHint).
+ * A take insight is settled in main too, and the next take's file events must not push
+ * it out of the latest burst while the producer keeps recording, so it is offered on its own.
  */
-const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE]);
+const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE]);
+const ON_THEIR_OWN = new Set([SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE]);
 
 function latestBurst(events: HintEvent[]): HintEvent[] {
   const sorted = events.filter(event => !OUTSIDE_BURSTS.has(event.type)).sort((a, b) => a.receivedAt - b.receivedAt);
@@ -318,6 +368,22 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
       reason: `Studio ranked your own indexed library against ${name} on this computer. ${evidence.join('; ')}. Nothing was downloaded or moved.`,
     } };
   }
+  // Unlike a bounce insight this is news of its own: the take files themselves raise no hint.
+  // review_takes runs on a project, so a take in a project the composer does not know gets no hint.
+  if (event.type === TAKE_INSIGHT_TYPE && event.takes && known) {
+    const { source, key, takes } = event.takes;
+    const command = hasRoute(takesCommand(source)) ? takesCommand(source) : ALL_TAKES_COMMAND;
+    if (!hasRoute(command)) return null;
+    const what = takes.length === 1 ? `New ${source} take` : `${takes.length} new ${source} takes`;
+    const clipped = takes.some(take => take.problems.includes('Clipped'));
+    return { priority: clipped ? PRIORITY.takeClipped : PRIORITY.take, at: event.receivedAt, hint: {
+      id: `takes:${event.projectId}:${source.toLowerCase()}:${key}`,
+      projectId: known,
+      text: `${what} in ${name}: ${formatTakeProblems(takes)}. Details?`,
+      command,
+      reason: `Studio measured ${takes.length === 1 ? 'this take' : 'these takes'} on this computer once ${takes.length === 1 ? 'it' : 'each'} stopped growing, the way Take Review does. Wavi measures level, clipping and noise, not performance.`,
+    } };
+  }
   // A version hint needs a real project to compare in, so an unknown project gets none.
   if (event.type === 'version_created' && known && hasRoute(COMPARE_VERSIONS_COMMAND)) {
     return { priority: PRIORITY.version, at: event.receivedAt, hint: {
@@ -358,9 +424,9 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
   const { now, quiet } = options;
   if (quiet.busy || quiet.approvalPending || quiet.choicePending || quiet.inputHasText) return null;
   const burst = latestBurst(events);
-  // Sample insights were settled in main before they were sent, so they need no wait of their own,
-  // but they never jump in while a burst is still settling.
-  const samples = events.filter(event => event.type === SAMPLE_INSIGHT_TYPE && event.sampleFit);
+  // Sample and take insights were settled in main before they were sent, so they need no wait of
+  // their own, but they never jump in while a burst is still settling.
+  const samples = events.filter(event => (event.type === SAMPLE_INSIGHT_TYPE && event.sampleFit) || (event.type === TAKE_INSIGHT_TYPE && event.takes));
   if (!burst.length && !samples.length) return null;
   if (burst.length && now - burst[burst.length - 1].receivedAt < SETTLE_MS) return null;
   const names = new Map(options.projects.map(row => [row.id, row.project_name]));
@@ -375,7 +441,7 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
 
 /** When the derived hint can next change on its own (settling ends or a hint expires), so the composer can re-check. */
 export function nextReviewAt(events: HintEvent[], now: number): number | null {
-  const times = events.filter(event => event.type !== BOUNCE_INSIGHT_TYPE).flatMap(event => event.type === SAMPLE_INSIGHT_TYPE
+  const times = events.filter(event => event.type !== BOUNCE_INSIGHT_TYPE).flatMap(event => ON_THEIR_OWN.has(event.type)
     ? [event.receivedAt + EXPIRE_MS + 1] : [event.receivedAt + SETTLE_MS, event.receivedAt + EXPIRE_MS + 1]).filter(at => at > now);
   return times.length ? Math.min(...times) : null;
 }

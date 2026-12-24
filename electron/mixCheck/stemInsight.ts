@@ -78,7 +78,8 @@ export function stemCandidate(event: unknown): Candidate | null {
   return { projectId: raw.projectId, dir };
 }
 
-async function readFolder(dir: string): Promise<FolderEntry[] | null> {
+/** Audio-looking regular files directly in a folder, or null when it cannot be read. Shared with Take Insight. */
+export async function readFolder(dir: string): Promise<FolderEntry[] | null> {
   try {
     const names = await fs.promises.readdir(dir);
     const entries: FolderEntry[] = [];
