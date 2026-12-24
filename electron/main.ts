@@ -4419,6 +4419,9 @@ ipcMain.handle('activity:getAll', () => getActivityLog(100));
 const remoteReceiver = new StudioRemoteReceiver({
   generation: plCoordinator.generation,
   navigate: reviewNotes.execute,
+  // The receiver narrows both to read-only tools and workflows and re-checks the pairing scope first.
+  agentCommand,
+  runWorkflow,
   getToken: getDecryptedToken,
   getServerUrl: () => WEB_BASE,
 });

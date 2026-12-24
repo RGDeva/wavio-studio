@@ -136,6 +136,15 @@ const workflowSchema: ArgumentSchema = { oneOf: [
   object({ projectId, runId: text(64), decision: text(10), approvalToken: text(128) }, ['projectId', 'runId', 'decision']),
 ] };
 
+/** Same argument checks the desktop action executor applies, for callers that dispatch a typed command themselves (Studio Remote). */
+export function validAgentCommandArguments(tool: AgentCommand, args: Record<string, unknown>): boolean {
+  return hasOwn(agentCommandSchemas, tool) && matchesArguments(agentCommandSchemas[tool], args);
+}
+
+export function validWorkflowArguments(args: Record<string, unknown>): boolean {
+  return matchesArguments(workflowSchema, args);
+}
+
 export function studioCapabilities(projects: ReadonlyArray<{ id: string; name: string }>, abletonConnected = false, selectedProjectId: string | null = null) {
   return {
     version: 1,
