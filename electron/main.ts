@@ -1,3 +1,4 @@
+import { registerAudition } from './sampleScout/registerAudition';
 import { checkpointStatus, inviteDraft, saveCheckpoint, type InviteDraft } from './checkpoints';
 import { getDb } from './db';
 import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
@@ -2343,6 +2344,12 @@ executeStudioAction = createStudioActionExecutor({
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
 ipcMain.handle('actions:execute', (_e, input: unknown) => executeStudioAction(input));
+registerAudition({
+  contents: () => mainWindow?.webContents,
+  session: agentSession,
+  roots: () => store.get('watchedFolders', []) as string[],
+  manifest: agentManifest,
+});
 ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
   const contents = mainWindow?.webContents;
   if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;

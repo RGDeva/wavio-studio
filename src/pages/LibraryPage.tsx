@@ -13,10 +13,10 @@ import { WaveformPreview } from '../components/ui/Waveform';
 import { LibraryTransport } from '../components/LibraryTransport';
 import { SyncStatusBadge } from '../components/SyncStatusBadge';
 import type { Page, Project } from '../types';
+import { useLibraryFavorites } from '../lib/useLibraryFavorites';
 
 const PAGE_SIZE = 40;
 const INDEX_BATCH = 500;
-const FAVORITES_KEY = 'studio-library-favorites';
 const selectClass = 'control-focus h-9 rounded-md border border-border bg-background px-2.5 text-xs text-fg-secondary';
 
 async function getIndex() {
@@ -26,13 +26,6 @@ async function getIndex() {
     files.push(...page);
     if (page.length < INDEX_BATCH) return files;
   }
-}
-
-function initialFavorites(): Set<string> {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]');
-    return new Set(Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : []);
-  } catch { return new Set(); }
 }
 
 function formatTime(seconds: number | null) {
@@ -48,7 +41,6 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
   const [files, setFiles] = useState<IndexedFile[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [folders, setFolders] = useState<WatchedFolder[]>([]);
-  const [favorites, setFavorites] = useState(initialFavorites);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<LibraryFilter>('all');
   const [folder, setFolder] = useState('');
@@ -109,13 +101,7 @@ export function LibraryPage({ visible, onNavigate, onOpenProject }: {
     finally { setBusy(false); }
   };
 
-  const toggleFavorite = (id: string) => {
-    const next = new Set(favorites);
-    if (next.has(id)) next.delete(id); else next.add(id);
-    setFavorites(next);
-    try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...next])); }
-    catch { setActionError('Favorites are available for this session only.'); }
-  };
+  const { favorites, toggleFavorite } = useLibraryFavorites(setActionError);
 
   const play = async (file: IndexedFile) => {
     const audio = audioRef.current;

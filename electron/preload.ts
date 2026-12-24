@@ -287,6 +287,11 @@ contextBridge.exposeInMainWorld('waviAPI', {
   actions: {
     execute: (input: unknown) => ipcRenderer.invoke('actions:execute', input),
   },
+  scout: {
+    list: (query: unknown) => ipcRenderer.invoke('scout:list', query),
+    drag: (id: string) => ipcRenderer.invoke('scout:drag', id),
+    splice: (role: string) => ipcRenderer.invoke('scout:splice', role),
+  },
   agent: {
     selectProject: (projectId: string | null) => ipcRenderer.invoke('agent:selectProject', projectId),
     sampleSuggestion: (projectId: string) => ipcRenderer.invoke('agent:sampleSuggestion', projectId),
