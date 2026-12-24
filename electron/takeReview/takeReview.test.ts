@@ -105,6 +105,13 @@ describe('take names and grouping', () => {
     expect(asTake({ ...take1, file_path: '/Song/Stems/Lead Vox take 1.wav' })).toBeNull();
   });
 
+  it('counts a recording that Studio indexed with the generic stem role', () => {
+    // Studio's indexer marks every audio file in a project folder as role 'stem', takes included.
+    // The real app found no takes at all until this role stopped ruling a file out.
+    expect(asTake({ ...take1, role: 'stem', file_path: '/Song/Recordings/Lead Vox take 1.wav' })).toMatchObject({ source: 'Lead Vox' });
+    expect(asTake({ ...take1, role: 'stem', file_name: 'Lead Vox stem.wav', file_path: '/Song/Lead Vox stem.wav' })).toBeNull();
+  });
+
   it('takes the source from the role column (observed) or the folder when the name is only a marker', () => {
     expect(asTake({ ...take1, file_name: 'Take 3.wav', role: 'vocal_take' })).toMatchObject({ source: 'Vocal', basis: 'role' });
     expect(asTake({ ...take1, file_name: 'Take 3.wav', file_path: '/Song/Backing Vox/Take 3.wav' })).toMatchObject({ source: 'Backing Vox', basis: 'folder' });

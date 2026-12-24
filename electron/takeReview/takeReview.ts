@@ -7,7 +7,7 @@
  * It reports measurements and flags. It never says a take is the best performance
  * and never judges the singing or playing.
  *
- * Analysis goes through analyzeMixFile (or an injected analyser), one file at a time,
+ * Analysis goes through the off-thread analyzeMixFile pool (or an injected analyser), one file at a time,
  * so a move of the analyser into a worker slots in without changes here.
  */
 import path from 'node:path';
@@ -61,8 +61,12 @@ const AUDIO = /\.(wav|wave|aiff?|aifc|flac|mp3|m4a|aac|ogg|opus)$/i;
 const MEASURABLE = /\.(wav|wave|aiff?|aifc)$/i;
 /** Words that make a numbered file a sample, not a take ("Kick 01.wav"). */
 const SAMPLE_WORDS = new Set(['kick', 'snare', 'clap', 'hat', 'hats', 'hihat', 'hh', 'perc', '808', 'loop', 'loops', 'fx', 'sfx', 'riser', 'impact', 'shot', 'oneshot', 'crash', 'ride', 'tom', 'sample', 'samples']);
-/** Roles that rule a file out whatever its name says. */
-const NOT_TAKE_ROLES = new Set(['reference', 'stem', 'mix', 'master', 'sample', 'midi', 'artwork', 'lyrics', 'daw_project', 'project', 'analysis']);
+/**
+ * Roles that rule a file out whatever its name says. Not 'stem': Studio's indexer gives that
+ * role to every audio file found in a project folder, recordings included, so it says nothing
+ * about whether a file is a take. A stem is still ruled out by its name or a Stems folder.
+ */
+const NOT_TAKE_ROLES = new Set(['reference', 'mix', 'master', 'sample', 'midi', 'artwork', 'lyrics', 'daw_project', 'project', 'analysis']);
 /** Folder names that hold recordings, so a plainly numbered file there is a take. */
 const RECORDING_FOLDERS = new Set(['takes', 'vocals', 'vocal', 'vox', 'comps', 'recorded', 'recordings', 'audio files', 'audio', 'tracking', 'di']);
 
