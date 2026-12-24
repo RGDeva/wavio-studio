@@ -28,6 +28,7 @@ import { createStemInsight } from './mixCheck/stemInsight';
 import { MAX_PROJECT_BYTES as MISSING_ON_SAVE_MAX_BYTES, createMissingOnSave } from './projectIntelligence/missingOnSave';
 import { createInsightLog } from './insights/insightLog';
 import { createSampleInsight } from './sampleScout/sampleInsight';
+import { createPhoneHandoff } from './phoneHandoff';
 import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
@@ -234,6 +235,15 @@ let watcherManager: WatcherManager | null = null;
 // What the background passes below sent this run, so "What did Wavi notice?" can answer
 // from the phone after the composer hint has faded. In memory only; cleared with their reset().
 const insightLog = createInsightLog();
+// Phone requests that need this computer, kept in memory for the composer to preview. Only the
+// remote receiver adds; the window can list, take (which returns a preview action) and dismiss.
+const phoneHandoff = createPhoneHandoff({
+  project: id => {
+    const row = getProjectById(id) as { project_name?: string } | undefined;
+    return row ? { name: row.project_name ?? null } : null;
+  },
+  onChange: () => { try { mainWindow?.webContents.send('handoff:changed'); } catch { /* window closing */ } },
+});
 // Bounce Insight: after a new render settles, measure it in the background and
 // send its headline numbers on the existing watcher channel. Nothing is sent when
 // the file cannot be measured; the composer then keeps its plain "New bounce" hint.
@@ -1637,6 +1647,7 @@ function clearDesktopSession() {
   missingOnSave.reset();     // …nor a missing-items list read for it
   sampleInsight.reset();     // …nor a library ranking queued for it
   insightLog.reset();        // …and what they found stays with the old session
+  phoneHandoff.reset();      // …as does anything a phone asked this computer to do
   mainWindow?.webContents.send('auth:account', { accountId: null });
 }
 
@@ -2516,6 +2527,17 @@ ipcMain.handle('agent:sampleSuggestion', async (event, projectId: unknown) => {
     return null;
   }
 });
+// "From your phone": list, take and dismiss only. Take returns the desktop preview action for the
+// composer to run through actions:execute like a typed command; it never runs or approves anything.
+// There is no add here, so the window cannot put items in the list.
+const fromMainWindow = (event: Electron.IpcMainInvokeEvent) => {
+  const contents = mainWindow?.webContents;
+  return !!contents && event.sender === contents && event.senderFrame === contents.mainFrame && !!getDecryptedToken();
+};
+ipcMain.handle('handoff:list', event => fromMainWindow(event) ? phoneHandoff.list() : []);
+ipcMain.handle('handoff:take', (event, id: unknown) => fromMainWindow(event)
+  ? phoneHandoff.take(id) : { status: 'denied', reason: 'Sign in to Wavi Studio first.' });
+ipcMain.handle('handoff:dismiss', (event, id: unknown) => fromMainWindow(event) && phoneHandoff.dismiss(id));
 let voiceInFlight = false;
 ipcMain.handle('agent:transcribe', async (event, input: unknown) => {
   const token = getDecryptedToken();
@@ -2567,7 +2589,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); insightLog.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); insightLog.reset(); phoneHandoff.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }
@@ -4613,6 +4635,8 @@ const remoteReceiver = new StudioRemoteReceiver({
   runWorkflow,
   // A phone's typed sentence is read by the composer's matcher in the window; see remoteIntentBridge.ts.
   matchIntent: createRendererIntentMatcher({ getWindow: () => mainWindow, ipcMain }),
+  // Add only: a refused write or share waits here for the producer to preview on this computer.
+  handoff: { add: request => phoneHandoff.add(request) },
   getToken: getDecryptedToken,
   getServerUrl: () => WEB_BASE,
 });

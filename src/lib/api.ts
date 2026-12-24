@@ -3,6 +3,7 @@ import type { ReviewNotesResult } from '../../electron/reviewNotes';
 import type { SavedSkill } from '../../electron/savedSkills';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 import type { StudioActionResult } from '../../electron/studioActions';
+import type { HandoffItem, HandoffTake } from '../../electron/phoneHandoff';
 
 declare global {
   interface Window {
@@ -414,6 +415,16 @@ export interface WaviAPI {
     sampleSuggestion: (projectId: string) => Promise<{ text: string; command: string } | null>;
     transcribe: (pcm: Uint8Array) => Promise<{ transcript: string } | { reason: string }>;
   };
+  /**
+   * "From your phone": requests a paired phone made that need this computer. Take returns the
+   * desktop preview action to run through actions.execute; it never runs or approves anything.
+   * There is no add: only Studio Remote puts items here.
+   */
+  handoff: {
+    list: () => Promise<HandoffItem[]>;
+    take: (id: string) => Promise<HandoffTake>;
+    dismiss: (id: string) => Promise<boolean>;
+  };
   settings: {
     get: (key: string) => Promise<any>;
     set: (key: string, value: unknown) => Promise<void>;
@@ -521,6 +532,7 @@ const _stub: WaviAPI = {
   skills: { list: async () => [], create: async () => ({ ok: false, reason: 'Saved skills require Studio.' }) },
   actions: { execute: async () => ({ status: 'unavailable' }) },
   agent: { selectProject: async () => {}, sampleSuggestion: async () => null, transcribe: async () => ({ reason: 'Local voice requires Wavi Studio.' }) },
+  handoff: { list: async () => [], take: async () => ({ status: 'not_found', reason: 'Phone requests need Wavi Studio.' }), dismiss: async () => false },
   settings: { get: _noop, set: _noop },
   bridge: { getStatus: () => Promise.resolve(null) },
   association: {
