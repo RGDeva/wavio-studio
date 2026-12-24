@@ -49,7 +49,7 @@ describe('bounce insight', () => {
     const h = harness({ sizes: { [FILE]: [100, 500, 1000, 1000] }, versionId: 'v7' });
     await h.insight.handle(bounce());
     expect(h.analyze).toHaveBeenCalledTimes(1);
-    expect(h.analyze).toHaveBeenCalledWith(FILE, { maxDurationSeconds: MAX_INSIGHT_SECONDS });
+    expect(h.analyze).toHaveBeenCalledWith(FILE, { maxDurationSeconds: MAX_INSIGHT_SECONDS, priority: 'background' });
     // Three polls until two reads agreed.
     expect(h.time()).toBe(3 * SETTLE_POLL_MS);
     expect(h.sent).toEqual([{

@@ -18,8 +18,10 @@ export type HintEvent = {
   // Present only if the sender knows which version landed. version_created carries it
   // whenever main has a real id in scope; when it does not, see versionKey.
   versionId?: string;
-  // Evidence of plugins or files that went missing in this save. The watcher does
-  // not attach it yet; without it the missing-plugins hint is never offered.
+  // Evidence of plugins or files that went missing in this save. Main sends it on a
+  // follow-up project_changed once the save settles (electron/projectIntelligence/
+  // missingOnSave.ts), only for formats it read and only when the list changed.
+  // Without it the missing-plugins hint is never offered.
   missingDependencies?: unknown;
   // Only on 'bounce_insight': what Studio measured on this computer after the render settled.
   insight?: BounceMeasurement & { fileName: string; measuredAt?: string };

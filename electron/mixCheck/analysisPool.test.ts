@@ -17,6 +17,7 @@ import ts from 'typescript';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { analyzeMixFile } from './analysis';
 import { analyzeMixFileOffThread, closeDefaultAnalysisPool, createAnalysisPool, defaultAnalysisTimeoutMs, resolveAnalysisWorkerPath, type AnalysisPool } from './analysisPool';
+import { sanitizeAnalysisOptions } from './analysisProtocol';
 import { aiff, sine, wav } from './__tests__/wavFixture';
 
 const folder = mkdtempSync(join(tmpdir(), 'wavi-analysis-pool-'));
@@ -54,6 +55,8 @@ beforeAll(() => {
       if (filePath.includes('hang')) { for (;;) {} }
       if (filePath.includes('crash')) process.exit(3);
       if (filePath.includes('garbage')) return parentPort.postMessage({ type: 'result', id, result: { status: 'ok' } });
+      // Echoes the options the worker actually received, so a test can see what crossed the thread boundary.
+      if (filePath.includes('echo')) return parentPort.postMessage({ type: 'result', id, result: { status: 'unavailable', reason: JSON.stringify(options) } });
       parentPort.postMessage({ type: 'result', id, result: await analyzeMixFile(filePath, options) });
     });
     parentPort.postMessage({ type: 'ready' });
@@ -127,6 +130,72 @@ describe('queue', () => {
     const many = pool({ workerPath: workerJs, concurrency: 8 });
     [stereo24, mono16, aiffPath].forEach(filePath => void many.analyze(filePath));
     expect(many.stats()).toMatchObject({ running: 2, queued: 1 });
+  });
+});
+
+describe('priority', () => {
+  // Labels in the order jobs finished. One worker runs one job at a time, so this is also the start order.
+  const track = (order: string[], label: string, job: Promise<{ status: string }>) =>
+    job.then(result => { order.push(label); return result; });
+
+  it('runs queued user jobs ahead of queued background jobs, FIFO within each, without pre-empting the running job', async () => {
+    const worker = pool({ workerPath: workerJs });
+    const { stereo24, mono16, aiff: aiffPath, tiny, silence } = fixtures();
+    const order: string[] = [];
+    // A background job is already running when the producer asks for their own checks.
+    const running = track(order, 'bg-running', worker.analyze(stereo24, { priority: 'background' }));
+    const jobs = [
+      running,
+      track(order, 'bg-1', worker.analyze(mono16, { priority: 'background' })),
+      track(order, 'user-1', worker.analyze(aiffPath)),
+      track(order, 'bg-2', worker.analyze(tiny, { priority: 'background' })),
+      track(order, 'user-2', worker.analyze(silence, { priority: 'user' })),
+    ];
+    expect(worker.stats()).toMatchObject({ running: 1, queued: 4, queuedBackground: 2 });
+    const results = await Promise.all(jobs);
+    expect(order).toEqual(['bg-running', 'user-1', 'user-2', 'bg-1', 'bg-2']);
+    // The running background job finished normally; nothing was cancelled to make room.
+    expect(results[0].status).toBe('verified');
+    expect(worker.stats()).toMatchObject({ running: 0, queued: 0, queuedBackground: 0, workersStarted: 1, workersTerminated: 0 });
+  });
+
+  it('still runs background jobs once no user job is waiting', async () => {
+    const worker = pool({ workerPath: workerJs });
+    const { stereo24, mono16, aiff: aiffPath } = fixtures();
+    const order: string[] = [];
+    const user = track(order, 'user', worker.analyze(stereo24));
+    const background = [
+      track(order, 'bg-1', worker.analyze(mono16, { priority: 'background' })),
+      track(order, 'bg-2', worker.analyze(aiffPath, { priority: 'background' })),
+    ];
+    await user;
+    const results = await Promise.all(background);
+    expect(results.every(result => result.status === 'verified')).toBe(true);
+    expect(order).toEqual(['user', 'bg-1', 'bg-2']);
+    // A user job arriving later, after the background queue drained, runs straight away.
+    expect((await worker.analyze(mono16)).status).toBe('verified');
+  });
+
+  it('treats an unknown priority as a user job', async () => {
+    const worker = pool({ workerPath: workerJs });
+    const { stereo24, mono16, aiff: aiffPath } = fixtures();
+    const order: string[] = [];
+    const jobs = [
+      track(order, 'first', worker.analyze(stereo24)),
+      track(order, 'bg', worker.analyze(mono16, { priority: 'background' })),
+      track(order, 'odd', worker.analyze(aiffPath, { priority: 'urgent' as unknown as 'user' })),
+    ];
+    await Promise.all(jobs);
+    expect(order).toEqual(['first', 'odd', 'bg']);
+  });
+
+  it('never sends priority, signal or timeout to the worker as analysis options', async () => {
+    expect(sanitizeAnalysisOptions({ priority: 'background', maxDurationSeconds: 1800, timeoutMs: 5, signal: new AbortController().signal }))
+      .toEqual({ maxDurationSeconds: 1800 });
+    const worker = pool({ workerPath: testWorker });
+    const echoed = await worker.analyze(join(folder, 'echo.wav'), { priority: 'background', maxDurationSeconds: 1800, chunkFrames: 1000 });
+    expect(echoed.status).toBe('unavailable');
+    expect(JSON.parse((echoed as { reason: string }).reason)).toEqual({ maxDurationSeconds: 1800, chunkFrames: 1000 });
   });
 });
 
