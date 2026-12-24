@@ -379,3 +379,75 @@ describe('Take Review intents', () => {
     expect(matchAgentIntent('Review the mix takes', false, now)).not.toMatchObject({ tool: 'review_takes' });
   });
 });
+
+describe('Mix Version Compare intents', () => {
+  const versions = (fields?: Record<string, string>) => (fields ? { tool: 'compare_mix_versions', fields } : { tool: 'compare_mix_versions' });
+
+  it.each([
+    ['Compare this mix to the last version', versions()],
+    ['Compare this mix to the last version.', versions()],
+    ['compare my mix with the previous bounce', versions()],
+    ['Compare the mix against the older version', versions()],
+    ['compare the new bounce to the old one', versions()],
+    ['Compare the latest mix with the previous one', versions()],
+    ['compare the new version of the mix to the last one', versions()],
+    ['Compare my mix to v2', versions({ from: 'v2' })],
+    ['compare the new bounce with mix v2', versions({ from: 'mix v2' })],
+    ['Compare Mix v3 to the previous version', versions({ to: 'Mix v3' })],
+    ['Compare Mix v3 to Mix v2', versions({ from: 'Mix v2', to: 'Mix v3' })],
+    ['Compare Night Drive Mix v3 to Night Drive Mix v2', versions({ from: 'Night Drive Mix v2', to: 'Night Drive Mix v3' })],
+    ['Is Night Drive v3 louder than v2?', versions({ from: 'v2', to: 'Night Drive v3' })],
+    ['compare v3 of the mix with v2', versions({ from: 'v2', to: 'v3' })],
+    ['compare master v2 and master v3', versions({ from: 'master v2', to: 'master v3' })],
+    ['compare mix v3 vs mix v2', versions({ from: 'mix v2', to: 'mix v3' })],
+    ['What changed in the mix since v2?', versions({ from: 'v2' })],
+    ['what’s changed in the master since version 2', versions({ from: 'version 2' })],
+    ['What changed in the mix since the last version?', versions()],
+    ['What changed since mix v2?', versions({ from: 'mix v2' })],
+    ['what changed since v2 of the mix', versions({ from: 'v2' })],
+    ['What changed since the last bounce?', versions()],
+    ['what changed in the new bounce', versions()],
+    ['What changed in the mix?', versions()],
+    ['What’s new in the latest mix?', versions()],
+    ['What changed between mix v2 and mix v3?', versions({ from: 'mix v2', to: 'mix v3' })],
+    ['what is the difference between v3 and v2 of the mix', versions({ from: 'v2', to: 'v3' })],
+    ['Did the new bounce get louder?', versions()],
+    ['did the new mix get quieter than the last one', versions()],
+    ['Is the new master more limited?', versions()],
+    ['is the latest bounce more compressed than the previous version', versions()],
+    ['Did the mix get louder?', versions()],
+    ['Is v3 more compressed than v2?', versions({ from: 'v2', to: 'v3' })],
+    ['is mix v3 louder than mix v2', versions({ from: 'mix v2', to: 'mix v3' })],
+    ['Did v4 get brighter than v3?', versions({ from: 'v3', to: 'v4' })],
+    ['Is v3 louder?', versions({ to: 'v3' })],
+    ['Is Mix v3 wider than the last version?', versions({ to: 'Mix v3' })],
+  ])('routes %s', (utterance, expected) => {
+    expect(matchAgentIntent(utterance)).toEqual(expected);
+  });
+
+  it('keeps the existing Mix Check, reference and project-version routes', () => {
+    expect(matchAgentIntent('Check the latest mix')).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Is my mix too loud?')).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Is this mix ready for Spotify?')).toEqual({ tool: 'check_mix', fields: { target: 'spotify' } });
+    // A reference is somebody else's record, not a version of this mix.
+    expect(matchAgentIntent('Compare my mix to Midnight City')).toEqual({ tool: 'compare_mix_to_reference', fields: { reference: 'Midnight City' } });
+    expect(matchAgentIntent('Compare my mix to the reference')).toHaveProperty('clarify');
+    expect(matchAgentIntent('How does my mix compare to Blinding Lights?')).toMatchObject({ tool: 'compare_mix_to_reference' });
+    // Bare version names without a render word stay on Studio's project-version diff.
+    expect(matchAgentIntent('What changed since V1?')).toEqual({ tool: 'diff_versions' });
+    expect(matchAgentIntent('What changed since v2?')).toEqual({ tool: 'diff_versions' });
+    expect(matchAgentIntent("what's changed since version 2")).toEqual({ tool: 'diff_versions' });
+    expect(matchAgentIntent('Compare this version with the previous one.')).toEqual({ tool: 'diff_versions' });
+    expect(matchAgentIntent('Compare the latest two versions.')).toMatchObject({ tool: 'diff_versions' });
+    expect(matchAgentIntent('What changed between these two versions?')).toMatchObject({ tool: 'diff_versions', context: 'versionPair' });
+    expect(matchAgentIntent('What changed since yesterday?', false, new Date(2026, 11, 17))).toMatchObject({ tool: 'diff_versions' });
+    expect(matchAgentIntent('What did Maya change?')).toEqual({ tool: 'collaborator_activity', fields: { author: 'Maya' } });
+    expect(matchAgentIntent('Which vocal takes clipped?')).toMatchObject({ tool: 'review_takes' });
+    expect(matchAgentIntent('What changed in this project?')).not.toMatchObject({ tool: 'compare_mix_versions' });
+  });
+
+  it('does not read a bare comparison of two version numbers as mix versions without a render word', () => {
+    expect(matchAgentIntent('Compare v3 to v2')).not.toMatchObject({ tool: 'compare_mix_versions' });
+    expect(matchAgentIntent('Compare my mix to Version 2 by Someone')).toMatchObject({ tool: 'compare_mix_to_reference' });
+  });
+});

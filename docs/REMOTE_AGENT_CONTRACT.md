@@ -41,7 +41,9 @@ Payload:
   are never accepted inside `fields`.
 - Allowed tools (read-only): `find_latest_version`, `diff_versions`, `list_stems`, `find_stem`,
   `list_recent_projects`, `project_summary`, `missing_dependencies`, `cross_daw_blockers`,
-  `collaborator_activity`, `list_unresolved_comments`, `link_listener_analytics`, `download_activity`.
+  `collaborator_activity`, `list_unresolved_comments`, `link_listener_analytics`, `download_activity`,
+  `find_samples`, `check_plugin_recipe`, `check_mix`, `compare_mix_to_reference`, `review_takes`,
+  `compare_mix_versions` (the list is `REMOTE_READ_ONLY_TOOLS` in `electron/remoteReceiver.ts`).
 - Refused with `requires_desktop` (never executed): `create_private_link`,
   `prepare_fl_studio_package`, `open_in_ableton`, `find_room_contribution`, `play_section`, `run_workflow`.
 
