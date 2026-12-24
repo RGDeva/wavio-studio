@@ -17,7 +17,7 @@ function sineWav(hz, seconds = 1, drive = 0.37) {
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
-  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140', 'Which vocal takes clipped?', 'Review the vocal takes'];
+  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140', 'Which vocal takes clipped?', 'Review the vocal takes', 'Compare this mix to the last version', 'Did the new bounce get louder?'];
 (async () => {
   const appDir = process.argv[2], out = process.argv[3];
   const home = path.join(out, 'home');
@@ -64,8 +64,12 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
   // Hot enough to clip so Mix Check has something real to report.
   if (!process.env.E2E_SKIP_BOUNCE) {
     fs.mkdirSync(path.join(project, 'Bounces'), { recursive: true });
+    // v2 was bounced earlier at a sane level; v3 is the hot one that just landed.
+    fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v2.wav'), sineWav(440, 10, 0.3));
+    await win.waitForTimeout(3000);
     fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v3.wav'), sineWav(440, 10, 1.15));
-    await win.waitForTimeout(9000);
+    // The bounce has to settle (two equal sizes 1.5 s apart) and then be measured in the worker.
+    await win.waitForFunction(() => /Mix v3\.wav, .*LUFS/.test(document.querySelector('section[aria-label="Wavi Agent"]')?.textContent ?? ''), null, { timeout: 25000 }).catch(() => undefined);
     const hint = await win.locator('section[aria-label="Wavi Agent"]').innerText().catch(() => '');
     console.log('HINT', hint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, '03-bounce-hint.png') });

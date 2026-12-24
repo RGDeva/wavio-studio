@@ -202,6 +202,100 @@ export function matchMixCheckIntent(command: string): AgentIntent | { clarify: s
   return null;
 }
 
+// ── Mix Version Compare ──
+// The rule that keeps versions apart from references: a comparison is between versions of
+// the same mix only when its target is a version marker ("v2", "Mix v2", "version 2"), an
+// earlier one ("the last version", "the previous bounce", "the old one") or the new bounce
+// itself. Any other name ("Compare my mix to Midnight City") stays compare_mix_to_reference.
+// A bare "What changed since v2?" keeps its existing diff_versions route (project versions);
+// mix versions need a render word: "What changed in the mix since v2?", "since mix v2",
+// "since the last bounce". Questions about loudness or compression between versions
+// ("Is v3 more compressed than v2?") are always mix versions, since project files have neither.
+const VERSION_MARK = String.raw`(?:v ?\d{1,3}(?:\.\d{1,2})?|version \d{1,3})`;
+/** "Mix v3", "the master v2", "v3", "Night Drive Mix v3", "version 2 of the mix". Group 1 is the name to pass on. */
+const NAMED_VERSION = String.raw`(?:the |my |our |this )?((?:[\p{L}\p{N}'’]+ ){0,3}?(?:${RENDER_NOUN} )?${VERSION_MARK})(?: of (?:the |this |my |our )?${RENDER_NOUN})?`;
+const EARLIER_VERSION = String.raw`(?:the |my |our )?(?:last|previous|prior|older|old|earlier|original|first) (?:version|one|${RENDER_NOUN})(?: of (?:it|this|the ${RENDER_NOUN}|this ${RENDER_NOUN}|my ${RENDER_NOUN}))?`;
+const NEW_VERSION = String.raw`(?:the |my |our |this )?(?:new|newest|latest|current|last) (?:${RENDER_NOUN}|version(?: of (?:the |this |my )?${RENDER_NOUN})?)`;
+const VERSION_ADJ = String.raw`(?:louder|quieter|softer|hotter|more compressed|less compressed|more limited|less limited|more squashed|less squashed|more dynamic|less dynamic|brighter|darker|wider|narrower|longer|shorter|bassier)`;
+const CHANGED = String.raw`what(?:['’]s| has| have| is)? (?:changed|different)`;
+
+const versionNumber = (name: string) => {
+  const m = /(\d{1,3}(?:\.\d{1,2})?)$/.exec(name);
+  return m ? Number(m[1]) : null;
+};
+
+/** Two named versions in either order ("v3 and v2", "between v2 and v3"): the lower number is the older one. */
+function versionPair(first: string, second: string, ordered: boolean): AgentIntent {
+  const a = versionNumber(first), b = versionNumber(second);
+  const [to, from] = ordered || a === null || b === null || a >= b ? [first, second] : [second, first];
+  return { tool: 'compare_mix_versions', fields: { from, to } };
+}
+
+/**
+ * Mix Version Compare: "Compare this mix to the last version", "Compare Mix v3 to Mix v2",
+ * "What changed in the mix since v2?", "Did the new bounce get louder?", "Is v3 more
+ * compressed than v2?". Read-only measurements of two of the producer's own renders.
+ */
+export function matchMixVersionsIntent(command: string): AgentIntent | null {
+  const intent = (fields: Record<string, string> = {}): AgentIntent =>
+    Object.keys(fields).length ? { tool: 'compare_mix_versions', fields } : { tool: 'compare_mix_versions' };
+  const r = (source: string) => new RegExp(source, 'iu');
+  const hasRenderWord = r(String.raw`\b${RENDER_NOUN}\b`).test(command);
+  let m: RegExpExecArray | null;
+  // "Compare this mix to the last version", "compare the new bounce with the old one".
+  if (r(String.raw`^compare ${OWNER}(?:new |newest |latest |current )?${RENDER_NOUN} (?:to|with|against) ${EARLIER_VERSION}$`).test(command)
+      || r(String.raw`^compare ${NEW_VERSION} (?:to|with|against) ${EARLIER_VERSION}$`).test(command)) {
+    return intent();
+  }
+  // "Compare my mix to v2", "compare the new bounce with mix v2".
+  if ((m = r(String.raw`^compare (?:${OWNER}(?:new |newest |latest |current )?${RENDER_NOUN}|${NEW_VERSION}) (?:to|with|against) ${NAMED_VERSION}$`).exec(command))) {
+    return intent({ from: m[1] });
+  }
+  // "Compare Mix v3 to the previous version".
+  if ((m = r(String.raw`^compare ${NAMED_VERSION} (?:to|with|against) ${EARLIER_VERSION}$`).exec(command)) && hasRenderWord) {
+    return intent({ to: m[1] });
+  }
+  // "Compare Mix v3 to Mix v2", "compare v3 of the mix with v2", "compare mix v2 and mix v3".
+  if ((m = r(String.raw`^compare ${NAMED_VERSION} (to|with|against|and|vs\.?|versus) ${NAMED_VERSION}$`).exec(command)) && hasRenderWord) {
+    return versionPair(m[1], m[3], /^(?:to|with|against)$/i.test(m[2]));
+  }
+  // "What changed in the mix since v2?", "what's different in the master since the last version?"
+  if ((m = r(String.raw`^${CHANGED} (?:in|on|with) (?:the |this |my |our )?(?:new |latest |newest )?${RENDER_NOUN} since (?:${NAMED_VERSION}|${EARLIER_VERSION})$`).exec(command))) {
+    return intent(m[1] ? { from: m[1] } : {});
+  }
+  // "What changed since mix v2?", "what changed since v2 of the mix?", "since the last bounce?"
+  if ((m = r(String.raw`^${CHANGED} since (?:the |my )?(${RENDER_NOUN} ${VERSION_MARK})$`).exec(command))
+      || (m = r(String.raw`^${CHANGED} since (?:the )?(${VERSION_MARK}) of (?:the |this |my |our )?${RENDER_NOUN}$`).exec(command))) {
+    return intent({ from: m[1] });
+  }
+  if (r(String.raw`^${CHANGED} since (?:the |my |our )?(?:last|previous|prior) ${RENDER_NOUN}$`).test(command)
+      || r(String.raw`^${CHANGED} (?:in|on|with|about) ${NEW_VERSION}$`).test(command)
+      || r(String.raw`^${CHANGED} (?:in|on) (?:the |this |my |our )${RENDER_NOUN}$`).test(command)
+      || r(String.raw`^what(?:['’]s| is) new (?:in|about) ${NEW_VERSION}$`).test(command)) {
+    return intent();
+  }
+  // "What changed between mix v2 and mix v3?", "what's the difference between v2 and v3 of the mix?"
+  if (((m = r(String.raw`^what (?:changed|is different) between ${NAMED_VERSION} and ${NAMED_VERSION}$`).exec(command))
+      || (m = r(String.raw`^(?:what(?:['’]s| is) )?the difference between ${NAMED_VERSION} and ${NAMED_VERSION}$`).exec(command)))
+      && hasRenderWord) {
+    return versionPair(m[1], m[2], false);
+  }
+  // "Did the new bounce get louder?", "is the new mix more compressed than the old one?", "did the master get louder?"
+  if (r(String.raw`^(?:did|has) ${NEW_VERSION} (?:get|gotten|become|come out) ${VERSION_ADJ}(?: than ${EARLIER_VERSION})?$`).test(command)
+      || r(String.raw`^(?:is|was) ${NEW_VERSION} ${VERSION_ADJ}(?: than ${EARLIER_VERSION})?$`).test(command)
+      || r(String.raw`^(?:did|has) (?:the |my |our |this )?${RENDER_NOUN} (?:get|gotten|become) ${VERSION_ADJ}$`).test(command)) {
+    return intent();
+  }
+  // "Is v3 more compressed than v2?", "did mix v3 get louder than v2?"
+  if ((m = r(String.raw`^(?:is|was|did|has) ${NAMED_VERSION} (?:get |gotten |become )?${VERSION_ADJ} than ${NAMED_VERSION}$`).exec(command))) {
+    return intent({ from: m[2], to: m[1] });
+  }
+  if ((m = r(String.raw`^(?:is|was|did|has) ${NAMED_VERSION} (?:get |gotten |become )?${VERSION_ADJ}(?: than ${EARLIER_VERSION})?$`).exec(command))) {
+    return intent({ to: m[1] });
+  }
+  return null;
+}
+
 /** Spoken time windows for takes, as the `since` argument: a local-day cutoff or "last session". */
 function takeWindow(phrase: string | undefined, now: Date): string | null | undefined {
   if (!phrase) return undefined;
@@ -315,6 +409,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   // ── Take Review: measures the producer's own takes; never judges a performance ──
   const takeIntent = matchTakeReviewIntent(command, now);
   if (takeIntent) return takeIntent;
+  // ── Mix Version Compare: two of the producer's own renders, before references and Mix Check ──
+  const versionsIntent = matchMixVersionsIntent(command);
+  if (versionsIntent) return versionsIntent;
   // ── Mix Check: measures the producer's own render; never alters audio ──
   const mixIntent = matchMixCheckIntent(command);
   if (mixIntent) return mixIntent;

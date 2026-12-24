@@ -10,6 +10,7 @@ import {
   type LibraryFile,
 } from './sampleScout/sampleScout';
 import { checkMix, compareMixToReference, type MixCheckDeps } from './mixCheck/mixCheck';
+import { compareMixVersions, type MixVersionsDeps } from './mixCheck/mixVersions';
 import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
@@ -36,7 +37,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'find_samples'
   | 'export_plugin_recipe' | 'check_plugin_recipe'
   | 'check_mix' | 'compare_mix_to_reference'
-  | 'review_takes';
+  | 'review_takes'
+  | 'compare_mix_versions';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -119,6 +121,8 @@ interface CommandDependencies {
   mixCheck?: MixCheckDeps;
   /** Take Review (takeReview/): measures indexed takes of one project. Read-only. */
   takeReview?: TakeReviewDeps;
+  /** Mix Version Compare (mixCheck/mixVersions): measures two indexed renders of one mix. Read-only. */
+  mixVersions?: MixVersionsDeps;
   now?: () => number;
 }
 
@@ -308,6 +312,16 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const result = tool === 'check_mix'
         ? await checkMix(deps.mixCheck, { id: projectId, name: project.name }, { file, target: typeof args.target === 'string' ? args.target : undefined })
         : await compareMixToReference(deps.mixCheck, { id: projectId, name: project.name }, { reference: args.reference as string, file });
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result
+        : { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath } };
+    }
+    if (tool === 'compare_mix_versions') {
+      if (!deps.mixVersions) return { status: 'unavailable', reason: 'Mix Version Compare is unavailable.' };
+      const result = await compareMixVersions(deps.mixVersions, { id: projectId, name: project.name }, {
+        from: typeof args.from === 'string' ? args.from : undefined,
+        to: typeof args.to === 'string' ? args.to : undefined,
+      });
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result
         : { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath } };

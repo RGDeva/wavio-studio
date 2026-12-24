@@ -5,7 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { execFile } from 'child_process';
 import os from 'os';
-import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
+import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, getBounceRevisionId, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
 import { analyzeImportedAudio, needsAudioMetadata } from './audioMetadata';
@@ -23,6 +23,8 @@ import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
 import { createRecipeService } from './pluginRecipes/recipeService';
 import type { MixFileRow } from './mixCheck/mixCheck';
+import { createBounceInsight } from './mixCheck/bounceInsight';
+import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
@@ -222,6 +224,31 @@ process.on('unhandledRejection', (reason: any) => {
 let store: Store;
 let mainWindow: BrowserWindow | null = null;
 let watcherManager: WatcherManager | null = null;
+
+// Bounce Insight: after a new render settles, measure it in the background and
+// send its headline numbers on the existing watcher channel. Nothing is sent when
+// the file cannot be measured; the composer then keeps its plain "New bounce" hint.
+// It shares the Mix Check worker pool, which is FIFO, so it runs one file at a time
+// to keep a producer's own check from waiting behind more than one measurement.
+const bounceInsight = createBounceInsight({
+  now: () => Date.now(),
+  sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+  size: async filePath => {
+    try {
+      const stat = await fs.promises.stat(filePath);
+      return stat.isFile() ? stat.size : null;
+    } catch { return null; }
+  },
+  // fileChecksum answers a random UUID on a read error, so an unreadable file never dedupes as another.
+  checksum: filePath => fileChecksum(filePath).catch(() => null),
+  versionIdFor: (projectId, filePath, checksum) => getBounceRevisionId(projectId, filePath, checksum),
+  analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
+  send: event => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
+  },
+  log: message => mainLog(message),
+});
 let syncAgent: SyncAgent | null = null;
 let tray: Tray | null = null;
 let _trayRebuildTimer: ReturnType<typeof setTimeout> | null = null;
@@ -584,6 +611,8 @@ app.whenReady().then(async () => {
     // Wrapped because memory refresh is strictly secondary to indexing and
     // must never break the watcher's own notification path.
     try { brainRefresher.markDirty((event as any)?.projectId ?? null); } catch { /* non-fatal */ }
+    // Background measurement of a new render; never blocks or breaks the notification below.
+    void bounceInsight.handle(event);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       try {
@@ -1498,6 +1527,7 @@ function clearDesktopSession() {
   assistantLinkRefs.clear(); // every assistant link ref dies with the session
   multiplayerRefs.clear();   // …as does every pmember_/pcontrib_ handle
   contributionOps.clear();   // …and every retained contribution operation key
+  bounceInsight.reset();     // a measurement started for the old session is not sent
   mainWindow?.webContents.send('auth:account', { accountId: null });
 }
 
@@ -1801,7 +1831,7 @@ async function doPublishVersion(opts: { localProjectId: string }) {
 
   const result = await desktopApiPost(token, 'publish-project-version', built.body);
   if (getDecryptedToken() === token && result.versionId && !result.error) {
-    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.localProjectId });
+    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.localProjectId, versionId: typeof result.versionId === 'string' ? result.versionId : undefined });
   }
   return result;
 }
@@ -1861,7 +1891,7 @@ async function createLocalProjectLink(opts: {
     previewName = built.previewName;
   }
   if (getDecryptedToken() !== token) return { error: 'Session changed while publishing.', reason: 'stale-session' };
-  if (!opts.projectVersionId) mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.projectId });
+  if (!opts.projectVersionId) mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.projectId, versionId });
 
   // Step 2: create the Project Link referencing this exact immutable version.
   // ROUTED through the authoritative service (locked /api/desktop contract,
@@ -2274,6 +2304,8 @@ const agentCommand = createAgentCommandExecutor({
     },
     // Take Review measures this project's indexed takes only, through the same analyser.
     takeReview: { projectFiles: id => getFilesByProject(id) as MixFileRow[] },
+    // Mix Version Compare measures two of this project's indexed renders, one after the other.
+    mixVersions: { projectFiles: id => getFilesByProject(id) as MixFileRow[] },
     manifest: agentManifest,
     // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.
     recipes: createRecipeService({
@@ -2419,7 +2451,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }
@@ -4762,8 +4794,9 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
   }
 
   const projectId = c.project_id as string | null;
-  if (projectId && hasBounceRevision(projectId, c.file_path, checksum)) {
-    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId });
+  const existingVersionId = projectId ? getBounceRevisionId(projectId, c.file_path, checksum) : null;
+  if (projectId && existingVersionId) {
+    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId, versionId: existingVersionId });
     return;
   }
 

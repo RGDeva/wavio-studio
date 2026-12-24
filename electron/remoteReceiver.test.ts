@@ -247,6 +247,19 @@ describe('remote agent_command', () => {
     expect(acks[1]).toMatchObject({ status: 'completed', receipt: result });
   });
 
+  it('runs compare_mix_versions from the phone with from and to fields, and refuses unknown fields', async () => {
+    const agentCommand = vi.fn().mockResolvedValue(verified);
+    const ok = remote({ action: 'agent_command', payload: { tool: 'compare_mix_versions', projectId, fields: { from: 'v2', to: 'v3' } }, agentCommand });
+    await ok.receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('compare_mix_versions', { projectId: 'local', from: 'v2', to: 'v3' });
+    expect(ok.acks[1]).toMatchObject({ status: 'completed', receipt: verified });
+    agentCommand.mockClear();
+    const bad = remote({ action: 'agent_command', payload: { tool: 'compare_mix_versions', projectId, fields: { path: '/tmp/x.wav' } }, agentCommand });
+    await bad.receiver.pollAndExecute();
+    expect(bad.acks[1].receipt.status).toBe('denied');
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
   it('validates fields against the desktop schema', async () => {
     const agentCommand = vi.fn().mockResolvedValue(verified);
     const ok = remote({ action: 'agent_command', payload: { tool: 'cross_daw_blockers', projectId, fields: { targetDaw: 'reaper' } }, agentCommand });
@@ -449,5 +462,10 @@ describe('remote allowlist covers the newer read-only tools', () => {
     expect(REMOTE_READ_ONLY_TOOLS.has('check_mix')).toBe(true);
     expect(REMOTE_READ_ONLY_TOOLS.has('compare_mix_to_reference')).toBe(true);
     expect(REMOTE_READ_ONLY_TOOLS.has('review_takes')).toBe(true);
+  });
+
+  it('lets the phone ask what changed between mix versions, which only measures indexed renders', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('compare_mix_versions')).toBe(true);
   });
 });

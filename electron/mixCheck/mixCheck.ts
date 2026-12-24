@@ -140,7 +140,7 @@ const signedOne = (value: number) => `${value > 0 ? '+' : ''}${one(value)}`;
 const duration = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const dbOrNone = (value: number | null, unit: string) => (value === null ? `unavailable` : `${two(value)} ${unit}`);
 
-function formatEvidence(analysis: MixAnalysis, filePath: string): string[] {
+export function formatEvidence(analysis: MixAnalysis, filePath: string): string[] {
   const { format, loudness, peaks, clipping, stereo, bands } = analysis;
   const lines = [
     `file | ${filePath} | ${format.container.toUpperCase()} ${format.bitDepth}-bit ${format.encoding === 'float' ? 'float' : 'integer'}, ${format.sampleRate} Hz, ${format.channels === 1 ? 'mono' : 'stereo'}, ${duration(format.durationSeconds)} (${format.frames} frames)`,
@@ -200,9 +200,9 @@ function targetEvidence(target: DeliveryTarget): string {
   return `target | ${target.name}: ${level}${peak}. Reference, not a rule. Source: ${target.source}${target.note ? ` ${target.note}` : ''}`;
 }
 
-type Measured = { file: MixFileRow; analysis: MixAnalysis } | MixFailure;
+export type Measured = { file: MixFileRow; analysis: MixAnalysis } | MixFailure;
 
-async function measureRow(deps: MixCheckDeps, file: MixFileRow): Promise<Measured> {
+export async function measureRow(deps: Pick<MixCheckDeps, 'analyze'>, file: MixFileRow): Promise<Measured> {
   if (file.local_status === 'missing') return { status: 'unavailable', reason: `${file.file_name} is indexed but missing on disk. Restore it or re-render, then ask again.` };
   if (!MEASURABLE.test(file.file_name)) {
     return { status: 'unsupported', reason: `${file.file_name} is not WAV or AIFF. Mix Check measures uncompressed WAV and AIFF; bounce the mix as WAV and check that file.` };
@@ -256,10 +256,33 @@ export async function checkMix(deps: MixCheckDeps, project: { id: string; name: 
   };
 }
 
-const bandDelta = (mine: BandEnergy[] | null, theirs: BandEnergy[] | null) => (mine && theirs ? mine.map((band, n) => {
+export type BandDelta = { label: string; delta: number | null };
+
+/** Per-band difference in dB, mine minus theirs. Null when either file has no bands (silence). */
+export const bandDelta = (mine: BandEnergy[] | null, theirs: BandEnergy[] | null): BandDelta[] | null => (mine && theirs ? mine.map((band, n) => {
   const other = theirs[n];
   return { label: band.label, delta: band.relativeDb !== null && other?.relativeDb !== null && other ? band.relativeDb - other.relativeDb : null };
 }) : null);
+
+/** Smallest band difference worth a sentence, in dB. Band shares move a little with any edit. */
+export const BAND_DELTA_DB = 1;
+
+/** The up to three largest band differences at or above BAND_DELTA_DB, largest first. */
+export const notableBands = (bands: BandDelta[] | null) => (bands ?? [])
+  .filter((band): band is { label: string; delta: number } => band.delta !== null && Math.abs(band.delta) >= BAND_DELTA_DB)
+  .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta)).slice(0, 3);
+
+/** "With loudness matched, <subject> has 2.4 dB more low end (below 120 Hz), …", shared by reference and version comparisons. */
+export function bandSentence(subject: string, bands: BandDelta[] | null): string | null {
+  if (!bands) return null;
+  const notable = notableBands(bands);
+  return notable.length
+    ? `With loudness matched, ${subject} has ${notable.map(band => `${one(Math.abs(band.delta))} dB ${band.delta > 0 ? 'more' : 'less'} ${band.label}`).join(', ')}.`
+    : `With loudness matched, the coarse band balance is within ${BAND_DELTA_DB} dB in every band.`;
+}
+
+export const bandEvidence = (bands: BandDelta[] | null) => bands
+  ? bands.map(band => `${band.label} ${band.delta === null ? 'n/a' : `${band.delta > 0 ? '+' : ''}${one(band.delta)} dB`}`).join(', ') : 'unavailable';
 
 export async function compareMixToReference(
   deps: MixCheckDeps, project: { id: string; name: string }, args: { reference: string; file?: string },
@@ -292,11 +315,8 @@ export async function compareMixToReference(
   }
   // Band values are shares of each file's own total energy, so they are already loudness matched.
   const bands = bandDelta(a.bands, b.bands);
-  const notable = (bands ?? []).filter((band): band is { label: string; delta: number } => band.delta !== null && Math.abs(band.delta) >= 1)
-    .sort((x, y) => Math.abs(y.delta) - Math.abs(x.delta)).slice(0, 3);
-  if (bands && notable.length) {
-    sentences.push(`With loudness matched, your mix has ${notable.map(band => `${one(Math.abs(band.delta))} dB ${band.delta > 0 ? 'more' : 'less'} ${band.label}`).join(', ')}.`);
-  } else if (bands) sentences.push('With loudness matched, the coarse band balance is within 1 dB in every band.');
+  const balance = bandSentence('your mix', bands);
+  if (balance) sentences.push(balance);
   const ca = a.stereo?.correlation ?? null, cb = b.stereo?.correlation ?? null;
   if (ca !== null && cb !== null && Math.abs(ca - cb) >= 0.1) {
     sentences.push(`Stereo correlation is ${two(ca)} in your mix and ${two(cb)} in the reference (${ca < cb ? 'wider' : 'narrower'} than the reference).`);
@@ -306,7 +326,7 @@ export async function compareMixToReference(
     `integrated delta | ${lufsDelta === null ? 'unavailable' : `${two(lufsDelta)} LU`} (mix ${dbOrNone(a.loudness.integratedLufs, 'LUFS')}, reference ${dbOrNone(b.loudness.integratedLufs, 'LUFS')})`,
     `true peak delta | ${peakDelta === null ? 'unavailable' : `${two(peakDelta)} dB`} (mix ${dbOrNone(a.peaks.truePeakDbtp, 'dBTP')}, reference ${dbOrNone(b.peaks.truePeakDbtp, 'dBTP')})`,
     `loudness range | mix ${dbOrNone(a.loudness.loudnessRangeLu, 'LU')}, reference ${dbOrNone(b.loudness.loudnessRangeLu, 'LU')}`,
-    `band deltas (loudness matched) | ${bands ? bands.map(band => `${band.label} ${band.delta === null ? 'n/a' : `${band.delta > 0 ? '+' : ''}${one(band.delta)} dB`}`).join(', ') : 'unavailable'}`,
+    `band deltas (loudness matched) | ${bandEvidence(bands)}`,
     `correlation | mix ${ca === null ? 'n/a' : two(ca)}, reference ${cb === null ? 'n/a' : two(cb)}${ca !== null && cb !== null ? `, difference ${two(ca - cb)}` : ''}`,
     ...formatEvidence(a, picked.file.file_path).map(line => `mix ${line}`),
     ...formatEvidence(b, reference.file_path).map(line => `reference ${line}`),
