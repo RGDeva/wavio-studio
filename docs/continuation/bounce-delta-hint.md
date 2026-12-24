@@ -80,3 +80,10 @@ The Swift companion's corpus at `wavi-agent/eval/intent-corpus.json` needs a mat
 4. Restart Studio, bounce v4: hint says `Versus v3` (picked from the index, measured once in the background).
 5. Ask "What did Wavi notice?": the bounce line carries the `versus` text, no paths.
 6. Sign out during a bounce: no hint arrives for it.
+
+## Real-app checks (after merging the slice 11 audit fixes)
+- tsc is clean on both configs. Full suite: 136 files, 2744 tests pass.
+- Phone e2e: ALL PASSED. 0 of 26 receipts leak a path.
+- Desktop e2e: 28 commands (23 verified, 2 need detail, 3 approvals). The bounce hint reads: "New bounce in Glass Harbor: Glass Harbor Mix v3.wav, -2.9 LUFS, true peak 0.0 dBTP (over -1 dBTP), 8800 clipped runs. Versus v2: +11.2 LU louder, true peak +10.5 dB. Details?"
+- In the same run, compare_mix_versions answered "v3 is 11.2 LU louder than v2" (from -14.1 to -2.9 LUFS), which matches the hint.
+- The companion routes the Details phrase the same way as Studio (wavi-agent #23).
