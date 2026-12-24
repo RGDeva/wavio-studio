@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Mic, Square, X } from 'lucide-react';
+import { ArrowUp, Mic, Square } from 'lucide-react';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
+import { deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
+import { AgentSuggestionLine } from './AgentSuggestionLine';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
 type Stage = 'Requested' | 'Needs choice' | 'Needs detail' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Not found' | 'Not available' | 'Failed' | 'Unsupported' | 'Cancelled';
@@ -36,6 +38,10 @@ export function AgentComposer() {
   // One quiet Sample Scout hint for the selected project. Clicking fills the input; nothing runs on its own.
   const [suggestion, setSuggestion] = useState<{ projectId: string; text: string; command: string } | null>(null);
   const dismissedSuggestions = useRef(new Set<string>());
+  // Recent watcher events for proactive "what just happened" hints. They only suggest; nothing runs from them.
+  const [hintEvents, setHintEvents] = useState<HintEvent[]>([]);
+  const [hintClock, setHintClock] = useState(() => Date.now());
+  const [dismissedHints, setDismissedHints] = useState<ReadonlySet<string>>(() => new Set());
   const inputRef = useRef<HTMLInputElement>(null);
   const recorder = useRef<null | (() => Uint8Array)>(null);
   const epoch = useRef(0);
@@ -62,6 +68,15 @@ export function AgentComposer() {
       }).catch(() => {});
     };
     const focus = () => inputRef.current?.focus();
+    // One listener does both jobs: the preload's off() cannot remove a wrapped listener,
+    // so adding a second one here would leak another handler on every remount.
+    const watcherEvent = (payload: unknown) => {
+      void refresh();
+      if (!mounted) return;
+      const now = Date.now();
+      setHintEvents(rows => recordEvent(rows, payload, now));
+      setHintClock(now);
+    };
     const roomContext = (event: Event) => setRoomProject((event as CustomEvent<string>).detail);
     const activeProject = (event: Event) => {
       const id = (event as CustomEvent<string>).detail;
@@ -81,12 +96,13 @@ export function AgentComposer() {
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
       setSuggestion(null); dismissedSuggestions.current.clear();
+      setHintEvents([]); setDismissedHints(new Set());
       void refresh();
     }
     void refresh();
     api.on('agent:focus', focus);
     api.on('auth:account', clear);
-    api.on('watcher:event', refresh);
+    api.on('watcher:event', watcherEvent);
     window.addEventListener('wavi:active-project', activeProject);
     window.addEventListener('wavi:room-command-project', roomContext);
     return () => {
@@ -96,7 +112,7 @@ export function AgentComposer() {
       recorder.current = null;
       api.off('agent:focus', focus);
       api.off('auth:account', clear);
-      api.off('watcher:event', refresh);
+      api.off('watcher:event', watcherEvent);
       window.removeEventListener('wavi:active-project', activeProject);
       window.removeEventListener('wavi:room-command-project', roomContext);
     };
@@ -114,6 +130,14 @@ export function AgentComposer() {
     }).catch(() => {});
     return () => { current = false; };
   }, [shownProject]);
+
+  // Re-check when a burst settles or a hint expires; the hint itself is derived on render.
+  useEffect(() => {
+    const at = nextReviewAt(hintEvents, hintClock);
+    if (at === null) return;
+    const timer = setTimeout(() => setHintClock(Date.now()), Math.max(0, at - Date.now()));
+    return () => clearTimeout(timer);
+  }, [hintEvents, hintClock]);
 
   useEffect(() => {
     let current = true;
@@ -332,6 +356,12 @@ export function AgentComposer() {
   }
 
   const latest = receipts[0];
+  const quiet = { busy, approvalPending: !!latest?.approval, choicePending: !!latest?.choices, inputHasText: !!input };
+  const proactive = deriveHint(hintEvents, {
+    now: hintClock, projects, dismissed: dismissedHints, quiet,
+    hasRoute: command => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; },
+  });
+  const line = pickSuggestion(proactive, suggestion, shownProject, quiet);
   const control = 'rounded-md border border-border bg-surface px-2 py-1.5 text-xs text-foreground';
   return (
     <section aria-label="Wavi Agent" className="shrink-0 border-t border-border bg-background px-4 py-3">
@@ -359,18 +389,18 @@ export function AgentComposer() {
           </button>
           <button type="submit" aria-label="Run command" disabled={busy || !!latest?.approval || !input.trim()} className={control}><ArrowUp size={16} /></button>
         </form>
-        {suggestion && suggestion.projectId === shownProject && !input && !latest?.approval && !latest?.choices && (
-          <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-            <button type="button" className="cursor-pointer truncate text-left hover:text-foreground" title={`Fill in “${suggestion.command}”`}
-              onClick={() => { setInput(suggestion.command); inputRef.current?.focus(); }}>
-              {suggestion.text}
-            </button>
-            <button type="button" aria-label="Dismiss sample suggestion" className="cursor-pointer shrink-0 rounded p-0.5 hover:text-foreground"
-              onClick={() => { dismissedSuggestions.current.add(`${suggestion.projectId}:${suggestion.command}`); setSuggestion(null); }}>
-              <X size={12} />
-            </button>
-          </div>
-        )}
+        {line?.kind === 'proactive' && <AgentSuggestionLine text={line.hint.text} command={line.hint.command}
+          title={`${line.hint.reason} Fill in “${line.hint.command}”`} dismissLabel="Dismiss hint"
+          onFill={() => {
+            // Point the picker at the project the event came from so the filled command targets it.
+            // An unknown project leaves the picker alone rather than guessing.
+            if (line.hint.projectId && line.hint.projectId !== shownProject) { setProject(line.hint.projectId); setActive(''); }
+            setInput(line.hint.command); inputRef.current?.focus();
+          }}
+          onDismiss={() => { const id = line.hint.id; setDismissedHints(current => new Set(current).add(id)); }} />}
+        {line?.kind === 'sample' && <AgentSuggestionLine text={line.hint.text} command={line.hint.command} dismissLabel="Dismiss sample suggestion"
+          onFill={() => { setInput(line.hint.command); inputRef.current?.focus(); }}
+          onDismiss={() => { dismissedSuggestions.current.add(`${line.hint.projectId}:${line.hint.command}`); setSuggestion(null); }} />}
         {(voice !== 'idle' || voiceMessage) && <p role="status" className="mt-1 text-xs text-muted-foreground">
           {voice === 'recording' ? 'Recording on this device…' : voice === 'transcribing' ? 'Transcribing on this device…' : voice === 'starting' ? 'Waiting for microphone…' : voiceMessage}
         </p>}

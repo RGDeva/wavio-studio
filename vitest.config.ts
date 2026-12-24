@@ -18,6 +18,8 @@ export default defineConfig({
       'electron/agentCommands.test.ts',
       'electron/pluginRecipes/recipe.test.ts',
       'src/lib/agentIntent.test.ts',
+      'src/lib/proactiveHints.test.ts',
+      'src/components/AgentSuggestionLine.test.tsx',
       'electron/reviewNotes.test.ts',
       'electron/remoteReceiver.test.ts',
       'electron/abletonNoteSeek.test.ts',
