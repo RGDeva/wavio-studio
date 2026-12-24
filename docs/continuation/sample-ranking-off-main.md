@@ -94,3 +94,9 @@ Results: see the reply. `npx vitest run electron/sampleScout electron/packagingH
 4. When the library fits, a sample hint appears in the composer as before. The hint should be the same as a `find_samples` request for that project with no role.
 5. While the hint is computing, drag the window and type in the composer. There should be no hitch.
 6. Sign out or switch account within 3 s of saving. No sample hint should appear for the previous account.
+
+## Real-app check (integration)
+
+Desktop e2e on this branch, real Electron app with a loopback mock and isolated HOME: exit 0, 28 commands (23 verified, 2 need detail, 3 approvals).
+- The sample hint now comes through the worker and reads the same as before: "2 samples in your library fit Glass Harbor (tempo 92 BPM, observed): Kick Punchy 92 BPM.wav, Shaker Loop 92 BPM.wav. Details?".
+- The app log has no "ranking worker could not start" line, so the worker ran and the main-thread fallback was not used.
