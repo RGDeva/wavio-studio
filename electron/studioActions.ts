@@ -113,6 +113,8 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
     object({ projectId, path: text(1024), targetDaw: text(32) }),
     object({ projectId, track: text(120), targetDaw: text(32) }),
   ] },
+  check_mix: object({ projectId, file: text(1024), target: text(40) }, ['projectId']),
+  compare_mix_to_reference: object({ projectId, reference: text(1024), file: text(1024) }, ['projectId', 'reference']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -127,6 +129,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'find_samples' ? ['read_project_file', 'read_sample_library']
     : tool === 'export_plugin_recipe' ? ['read_project_file', 'write_project_folder']
     : tool === 'check_plugin_recipe' ? ['read_project_file', 'read_recipe_file', 'read_installed_plugin_names']
+    : tool === 'check_mix' ? ['read_indexed_audio']
+    : tool === 'compare_mix_to_reference' ? ['read_indexed_audio', 'read_sample_library']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
@@ -135,7 +139,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
       ...(tool === 'play_section' ? ['opened_player']
         : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
       ...(tool === 'open_in_ableton' || tool === 'export_plugin_recipe' ? ['failed', 'unsupported'] : []),
-      ...(tool === 'check_plugin_recipe' ? ['unsupported'] : []),
+      ...(['check_plugin_recipe', 'check_mix', 'compare_mix_to_reference'].includes(tool) ? ['unsupported'] : []),
       ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
       ...(['prepare_fl_studio_package', 'create_private_link', 'export_plugin_recipe'].includes(tool) ? ['preview', 'expired'] : [])] };
 }
