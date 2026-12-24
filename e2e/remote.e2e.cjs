@@ -1,7 +1,7 @@
 // Proves Studio Remote end to end in the real app: Studio pairs from its Remote page, then this
 // script acts as the phone against e2e/mock-api.cjs (claim the pairing, queue typed assistant
-// commands) and Studio runs them through its own receiver and executor when the producer clicks
-// "Check pending commands". Writes <out>/remote-transcript.txt and screenshots, and exits
+// commands) and Studio picks them up on its own through the background poll (electron/remotePoller.ts),
+// which runs the same receiver and executor as the manual "Check pending commands" button. Writes <out>/remote-transcript.txt and screenshots, and exits
 // non-zero on any failed assertion. See e2e/README.md and docs/continuation/remote-e2e.md.
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const { MOCK_PORT, buildFixture, launchApp, addFolders, dropBounces } = require('./lib.cjs');
@@ -73,34 +73,63 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     await refresh();
     await shot('paired-session');
 
-    // Queue one command as the phone, let Studio poll it from the Remote page, read the result back.
+    const pollStatus = () => win.getByTestId('remote-poll-status').innerText().catch(() => '');
+    // Wait for Studio to finish a command on its own. Nobody clicks anything here.
+    const settle = async (commandId, timeoutMs = 20000) => {
+      const started = Date.now();
+      let got;
+      do {
+        got = await phone('get-command', { commandId });
+        if (!['queued', 'running'].includes(got.data.command?.status)) break;
+        await win.waitForTimeout(500);
+      } while (Date.now() - started < timeoutMs);
+      return { got, ms: Date.now() - started };
+    };
+    // Queue one command as the phone and read the result back once the background poll ran it.
     const run = async (label, payload, session = sessionId, actionType = 'agent_command') => {
       const queued = await phone('queue-command', { sessionId: session, actionType, payload });
       if (queued.status !== 200) return { queued, command: null, raw: queued.raw };
-      await win.getByRole('button', { name: 'Check pending commands' }).click();
-      await win.getByRole('button', { name: 'Check pending commands' }).waitFor({ timeout: 60000 });
-      let got;
-      for (let i = 0; i < 30; i++) {
-        got = await phone('get-command', { commandId: queued.data.command.id });
-        if (!['queued', 'running'].includes(got.data.command?.status)) break;
-        await win.waitForTimeout(1000);
-      }
-      const status = await win.getByText(/Checked \d+ pending command|No pending commands|Could not confirm/).first().innerText().catch(() => '');
+      const { got, ms } = await settle(queued.data.command.id);
       raws.push(got.raw);
-      note(`\n> phone ${actionType} ${JSON.stringify(payload)}  (${label})\nstudio: ${status}\nraw: ${got.raw}`);
+      note(`\n> phone ${actionType} ${JSON.stringify(payload)}  (${label})\nstudio: ${await pollStatus()} (settled after ${ms} ms)\nraw: ${got.raw}`);
       return { queued, command: got.data.command, raw: got.raw };
     };
     const receiptOf = r => r.command?.receipt ?? {};
     const evidenceText = r => JSON.stringify(receiptOf(r).receipt ?? receiptOf(r));
 
+    // ── background pickup: two commands queued at once, no click on "Check pending commands" ──
+    const mixQueued = await phone('queue-command', { sessionId, actionType: 'agent_command', payload: { tool: 'check_mix', projectId: cloud.id, fields: {} } });
+    const cmpQueued = await phone('queue-command', { sessionId, actionType: 'agent_command', payload: { tool: 'compare_mix_versions', projectId: cloud.id, fields: {} } });
+    const [mixDone, cmpDone] = await Promise.all([settle(mixQueued.data.command.id), settle(cmpQueued.data.command.id)]);
+    const mix = { command: mixDone.got.data.command, raw: mixDone.got.raw };
+    const cmp = { command: cmpDone.got.data.command, raw: cmpDone.got.raw };
+    raws.push(mix.raw, cmp.raw);
+    note(`\n> phone queued check_mix and compare_mix_versions, nobody clicked\nraw: ${mix.raw}\nraw: ${cmp.raw}`);
+    check(mix.command?.status === 'completed' && cmp.command?.status === 'completed',
+      'Studio ran two queued phone commands on its own within 20 s', `${mixDone.ms} ms and ${cmpDone.ms} ms`);
+    // The page reads main's status once a second, and main records the check after the last ack.
+    let listening = '';
+    for (let i = 0; i < 10 && !/\(checked \d+ s ago\)/.test(listening); i++) { listening = await pollStatus(); await win.waitForTimeout(500); }
+    check(/^Listening for phone commands \(checked \d+ s ago\)/.test(listening), 'the Remote page says it is listening', listening);
+    await shot('listening');
+
     // ── read-only tools through the same executor ──
-    const mix = await run('check_mix', { tool: 'check_mix', projectId: cloud.id, fields: {} });
-    check(/Checked 1 pending command/.test(transcript[transcript.length - 1]), 'the Remote page reports the command it checked');
     check(mix.command?.status === 'completed' && receiptOf(mix).status === 'verified' && /Mix v3\.wav/.test(evidenceText(mix)),
       'check_mix returns the executor receipt for the latest bounce', receiptOf(mix).receipt?.summary ?? receiptOf(mix).reason);
-    const cmp = await run('compare_mix_versions', { tool: 'compare_mix_versions', projectId: cloud.id, fields: {} });
     check(receiptOf(cmp).status === 'verified' && /v2/.test(evidenceText(cmp)) && /v3/.test(evidenceText(cmp)),
       'compare_mix_versions compares v2 and v3', receiptOf(cmp).receipt?.summary ?? receiptOf(cmp).reason);
+    // The manual button still works next to the background poll. The poll may win the race to the
+    // command, in which case the button honestly says there was nothing left.
+    const manualQueued = await phone('queue-command', { sessionId, actionType: 'agent_command', payload: { tool: 'check_mix', projectId: cloud.id, fields: {} }, hold: true });
+    await phone('release-command', { commandId: manualQueued.data.command.id });
+    await win.getByRole('button', { name: 'Check pending commands' }).click();
+    await win.getByRole('button', { name: 'Check pending commands' }).waitFor({ timeout: 60000 });
+    const manualMsg = await win.getByText(/Checked \d+ pending command|No pending commands|Could not confirm/).first().innerText().catch(() => '');
+    const manual = await settle(manualQueued.data.command.id);
+    raws.push(manual.got.raw);
+    note(`\n> phone check_mix, then a click on Check pending commands\nstudio: ${manualMsg}\nraw: ${manual.got.raw}`);
+    check(/Checked 1 pending command|No pending commands/.test(manualMsg) && manual.got.data.command?.status === 'completed',
+      'the manual Check pending commands button still runs and reports', manualMsg);
     const takes = await run('review_takes', { tool: 'review_takes', projectId: cloud.id, fields: {} });
     check(receiptOf(takes).status === 'verified' && /Lead Vox take/.test(evidenceText(takes)),
       'review_takes reads the vocal takes', receiptOf(takes).receipt?.summary ?? receiptOf(takes).reason);
@@ -152,16 +181,15 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     const revokeCode = await pair();
     const doomed = await phone('claim-pairing', { pairingCode: revokeCode, mobileDeviceName: 'E2E Phone (revoked)', scopes: ['assistant:read'] });
     const doomedId = doomed.data.session.id;
+    // Held by the mock so the background poll cannot run it before the revoke lands.
     const queued = await phone('queue-command', { sessionId: doomedId, actionType: 'agent_command',
-      payload: { tool: 'check_mix', projectId: cloud.id, fields: {} } });
+      payload: { tool: 'check_mix', projectId: cloud.id, fields: {} }, hold: true });
     await refresh();
     await win.locator('div.justify-between', { hasText: 'E2E Phone (revoked)' }).last().getByRole('button', { name: 'Revoke' }).click();
     await win.waitForTimeout(1000);
     await shot('revoked-session');
-    await win.getByRole('button', { name: 'Check pending commands' }).click();
-    await win.getByRole('button', { name: 'Check pending commands' }).waitFor({ timeout: 60000 });
-    await win.waitForTimeout(500);
-    const after = await phone('get-command', { commandId: queued.data.command.id });
+    await phone('release-command', { commandId: queued.data.command.id });
+    const after = (await settle(queued.data.command.id)).got;
     note(`\n> phone agent_command check_mix on a pairing revoked after queueing\nraw: ${after.raw}`);
     check(after.data.command.status === 'failed' && !after.data.command.receipt, 'a command from a revoked pairing is refused by Studio', after.data.command.error_message);
     const late = await phone('queue-command', { sessionId: doomedId, actionType: 'agent_command', payload: { tool: 'check_mix', projectId: cloud.id, fields: {} } });
@@ -174,6 +202,15 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     // Receipts go to the cloud record: absolute paths are shown below `~`, never with the home folder.
     check(raws.length > 10 && raws.every(raw => !raw.includes(home)), 'no receipt sent to the backend contains the home folder path',
       `${raws.filter(raw => raw.includes(home)).length} of ${raws.length} leaked`);
+
+    // Revoking the last assistant pairing pauses the background poll. The narrow pairing left has no
+    // assistant scope, so it does not keep Studio listening.
+    await refresh();
+    await win.locator('div.justify-between').filter({ has: win.getByText('E2E Phone', { exact: true }) }).last()
+      .getByRole('button', { name: 'Revoke' }).click();
+    let paused = '';
+    for (let i = 0; i < 20 && !/^Paused: no active pairing/.test(paused); i++) { await win.waitForTimeout(500); paused = await pollStatus(); }
+    check(/^Paused: no active pairing/.test(paused), 'revoking the last assistant pairing pauses the background poll', paused);
 
     await shot('remote-page-after');
     await win.getByRole('button', { name: 'Activity', exact: true }).first().click();
