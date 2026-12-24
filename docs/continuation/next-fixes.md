@@ -110,3 +110,11 @@ absent. Not one of the 28 transcript commands, so the counts are unchanged. Not 
 3. Mark the note resolved on the web and ask again: the note is gone.
 4. Ask from the paired phone: the same list, with no paths.
 5. Sign out and in, ask again: "Nothing open in Glass Harbor that Wavi has measured this session." with what was not checked.
+
+## Real-app checks (d47ac77)
+- Phone e2e: ALL PASSED. 0 of 26 receipts leak a path.
+- Desktop e2e: 28 commands (23 verified, 2 need detail, 3 approvals), plus the NOTE-DETAILS and FIX-LIST steps.
+- FIX-LIST: "Verified · 3 things to fix in Glass Harbor, from what Wavi measured this session, most urgent first: 1. Glass Harbor Master.wav, delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (10460 runs) and 1 more. Next: Check “Glass Harbor Master.wav” for distribution. 2. Maya's note on published v3 (1:12 “vocal too loud in the chorus”). Next: Play from 1:12 in Glass Harbor. 3. Lead Vox take (Clipped: Lead Vox take 5). Next: Review the lead vox takes. Not checked: the project was not re-read for missing plugins or files. The log covers only this run of Studio."
+- Each item uses the same wording as the hint it came from in the same run (MASTER-HINT, NOTE-HINT, TAKE-HINT).
+- Mix v3's clipping is not listed because the newer master superseded it.
+- The companion side is wavi-agent #25.
