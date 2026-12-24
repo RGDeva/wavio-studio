@@ -73,7 +73,7 @@ const readable = (value: string | null | undefined) => {
     ? parsed.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'time unknown';
 };
 
-type Picked = { file: MixFileRow; why: string; evidence: string };
+export type Picked = { file: MixFileRow; why: string; evidence: string };
 
 /** The newest measurable render of a project, with the reason it was picked. */
 export function pickLatestRender(files: MixFileRow[]): Picked | MixFailure {
@@ -215,7 +215,7 @@ export async function measureRow(deps: Pick<MixCheckDeps, 'analyze'>, file: MixF
 }
 
 /** Resolves the mix to check: an explicit indexed file of this project, or the newest render. */
-function chooseMix(deps: MixCheckDeps, projectId: string, projectName: string, file: string | undefined): Picked | MixFailure {
+export function chooseMix(deps: MixCheckDeps, projectId: string, projectName: string, file: string | undefined): Picked | MixFailure {
   const rows = deps.projectFiles(projectId);
   if (file === undefined) return pickLatestRender(rows);
   const selected = selectIndexed(rows, file, false);

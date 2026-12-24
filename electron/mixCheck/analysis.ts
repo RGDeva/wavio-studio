@@ -20,6 +20,9 @@
  *   levels       RMS, a noise floor (the quietest 10% of 50 ms blocks), the share
  *                of time above that floor, and the longest full-scale run. Take
  *                Review reads these to compare raw recordings.
+ *   edges        leading and trailing silence (time before the first and after the
+ *                last sample above -60 dBFS) and the level of the last 50 ms.
+ *                Delivery Check reads these to spot a late start or a cut-off tail.
  *
  * The file is read in chunks so a 10 minute 48 kHz stereo render never sits in
  * memory as a whole; only 100 ms loudness sums are kept for the gating passes.
@@ -96,7 +99,28 @@ export interface MixAnalysis {
    * callers that build a MixAnalysis by hand (tests, older fakes) still type-check.
    */
   levels?: LevelStats;
+  /** Silence at the start and end and the level of the last 50 ms. Optional for the same reason as `levels`. */
+  edges?: EdgeStats;
   notes: string[];
+}
+
+/** A sample at or below this level, on every channel, counts as silence for the edge measurements. */
+export const SILENCE_THRESHOLD_DBFS = -60;
+/** Length of the closing window whose level shows whether the render was cut off. */
+export const TAIL_WINDOW_SECONDS = 0.05;
+
+export interface EdgeStats {
+  /** Seconds before the first sample above SILENCE_THRESHOLD_DBFS. The whole duration when nothing is above it. */
+  leadingSilenceSeconds: number;
+  /** Seconds after the last sample above SILENCE_THRESHOLD_DBFS. The whole duration when nothing is above it. */
+  trailingSilenceSeconds: number;
+  /** Highest sample in the last TAIL_WINDOW_SECONDS (or the whole file if shorter), in dBFS. Null for digital silence. */
+  tailPeakDbfs: number | null;
+  /** RMS of the same window, averaged over channels, in dBFS. Null for digital silence. */
+  tailRmsDbfs: number | null;
+  /** Length of the tail window actually measured, in seconds. */
+  tailWindowSeconds: number;
+  silenceThresholdDbfs: number;
 }
 
 /** Length of the short blocks the noise floor and active fraction are measured on. */
@@ -461,6 +485,12 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
   const sums = new Array<number>(channels).fill(0);
   let samplePeak = 0, truePeak = 0, clippedSamples = 0, clipRuns = 0, nonFinite = 0;
   let longestClipRun = 0, clipRunsOf3 = 0;
+  // Edges: first and last frame above the silence threshold, and a ring of the last 50 ms.
+  const silenceLevel = Math.pow(10, SILENCE_THRESHOLD_DBFS / 20);
+  const tailFrames = Math.max(1, Math.round(sampleRate * TAIL_WINDOW_SECONDS));
+  const tailPeaks = new Float64Array(tailFrames);
+  const tailSquares = new Float64Array(tailFrames);
+  let firstLoudFrame = -1, lastLoudFrame = -1, edgeFrames = 0;
   // Unweighted 50 ms blocks for the level statistics: mean square per sample, averaged over channels.
   const levelBlocks: number[] = [];
   const levelBlockFrames = Math.max(1, Math.round(sampleRate * LEVEL_BLOCK_SECONDS));
@@ -513,6 +543,22 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
   };
 
   const processChunk = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      let peak = 0, square = 0;
+      for (let channel = 0; channel < channels; channel++) {
+        const value = samples[channel][i];
+        const magnitude = Math.abs(value);
+        if (magnitude > peak) peak = magnitude;
+        square += value * value;
+      }
+      const frame = edgeFrames++;
+      if (peak > silenceLevel) {
+        if (firstLoudFrame < 0) firstLoudFrame = frame;
+        lastLoudFrame = frame;
+      }
+      tailPeaks[frame % tailFrames] = peak;
+      tailSquares[frame % tailFrames] = square / channels;
+    }
     for (let channel = 0; channel < channels; channel++) {
       const input = samples[channel];
       let run = clipRun[channel];
@@ -632,6 +678,13 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
     stereo = { correlation, sideToMidDb, effectivelyMono };
   }
   const levels = levelStats(levelBlocks, rawEnergy, globalFrame, longestClipRun, clipRunsOf3);
+  const tailWindow = Math.min(tailFrames, edgeFrames);
+  let tailPeak = 0, tailSquareSum = 0;
+  for (let n = 0; n < tailWindow; n++) {
+    if (tailPeaks[n] > tailPeak) tailPeak = tailPeaks[n];
+    tailSquareSum += tailSquares[n];
+  }
+  const edges = edgeStats({ frames: edgeFrames, sampleRate, firstLoudFrame, lastLoudFrame, tailPeak, tailMeanSquare: tailWindow ? tailSquareSum / tailWindow : 0, tailFrames: tailWindow });
   const totalBand = bandEnergy.reduce((a, b) => a + b, 0);
   const bands = totalBand > 0
     ? BAND_EDGES.map((edge, n) => ({ ...edge, relativeDb: bandEnergy[n] > 0 ? toDb(bandEnergy[n] / totalBand) : null }))
@@ -654,7 +707,29 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
     stereo,
     bands,
     levels,
+    edges,
     notes,
+  };
+}
+
+/**
+ * Edge measurements from the frame indices the analyser tracked. Exported so the rule is
+ * tested on exact numbers. Frame indices are -1 when no sample rose above the threshold.
+ */
+export function edgeStats(input: {
+  frames: number; sampleRate: number; firstLoudFrame: number; lastLoudFrame: number;
+  tailPeak: number; tailMeanSquare: number; tailFrames: number;
+}): EdgeStats {
+  const { frames, sampleRate, firstLoudFrame, lastLoudFrame, tailPeak, tailMeanSquare, tailFrames } = input;
+  const seconds = (count: number) => (sampleRate > 0 ? count / sampleRate : 0);
+  const silent = firstLoudFrame < 0 || lastLoudFrame < 0;
+  return {
+    leadingSilenceSeconds: seconds(silent ? frames : firstLoudFrame),
+    trailingSilenceSeconds: seconds(silent ? frames : Math.max(0, frames - 1 - lastLoudFrame)),
+    tailPeakDbfs: tailPeak > 0 ? ampDb(tailPeak) : null,
+    tailRmsDbfs: tailMeanSquare > 0 ? toDb(tailMeanSquare) : null,
+    tailWindowSeconds: seconds(tailFrames),
+    silenceThresholdDbfs: SILENCE_THRESHOLD_DBFS,
   };
 }
 

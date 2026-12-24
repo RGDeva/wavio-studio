@@ -452,6 +452,39 @@ describe('Mix Version Compare intents', () => {
   });
 });
 
+describe('Delivery Check intents', () => {
+  const delivery = (preset: string) => ({ tool: 'check_delivery', fields: { preset } });
+
+  it.each([
+    ['Is this master ready to deliver?', 'distribution'],
+    ['Check the master for distribution', 'distribution'],
+    ['Is this ready for the label?', 'label'],
+    ['Check this file for mastering', 'mastering_handoff'],
+    ['Is the bounce ready to send to mastering?', 'mastering_handoff'],
+    ['Is this mix ready for mastering?', 'mastering_handoff'],
+    ['Is the master ready for the distributor?', 'distribution'],
+    ['Is my master ready for delivery?', 'distribution'],
+    ['Can I send this to the label?', 'label'],
+    ['Is this master deliverable?', 'distribution'],
+    ['Run a delivery check', 'distribution'],
+  ])('routes %s to check_delivery with preset %s', (utterance, preset) => {
+    expect(matchAgentIntent(utterance)).toEqual(delivery(preset));
+  });
+
+  it('keeps platform names on check_mix and the other mix, version, take and report routes', () => {
+    expect(matchAgentIntent('Is this mix ready for Spotify?')).toEqual({ tool: 'check_mix', fields: { target: 'spotify' } });
+    expect(matchAgentIntent('Check the master for Tidal')).toEqual({ tool: 'check_mix', fields: { target: 'tidal' } });
+    expect(matchAgentIntent('Check the mix for clipping')).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Check the latest mix')).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Is this mix ready for SoundCloud?')).toMatchObject({ clarify: expect.stringContaining('Spotify') });
+    expect(matchAgentIntent('Is this ready for release?')).toMatchObject({ tool: 'run_workflow', fields: { workflow: 'release_preparation' } });
+    expect(matchAgentIntent('Compare this mix to the last version')).toEqual({ tool: 'compare_mix_versions' });
+    expect(matchAgentIntent('Which vocal takes clipped?')).toMatchObject({ tool: 'review_takes' });
+    expect(matchAgentIntent('Write a session report')).toMatchObject({ tool: 'preview_session_report' });
+    expect(matchAgentIntent('Compare my mix to Midnight City')).toEqual({ tool: 'compare_mix_to_reference', fields: { reference: 'Midnight City' } });
+  });
+});
+
 describe('session report intents', () => {
   const now = new Date(2026, 11, 24, 18, 8);
   const today = sinceCutoff('today', now)!;

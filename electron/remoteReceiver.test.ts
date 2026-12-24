@@ -247,6 +247,19 @@ describe('remote agent_command', () => {
     expect(acks[1]).toMatchObject({ status: 'completed', receipt: result });
   });
 
+  it('runs check_delivery from the phone with a preset, and refuses unknown fields', async () => {
+    const agentCommand = vi.fn().mockResolvedValue(verified);
+    const ok = remote({ action: 'agent_command', payload: { tool: 'check_delivery', projectId, fields: { preset: 'mastering_handoff' } }, agentCommand });
+    await ok.receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('check_delivery', { projectId: 'local', preset: 'mastering_handoff' }, { remote: true });
+    expect(ok.acks[1]).toMatchObject({ status: 'completed', receipt: verified });
+    agentCommand.mockClear();
+    const bad = remote({ action: 'agent_command', payload: { tool: 'check_delivery', projectId, fields: { path: '/tmp/x.wav' } }, agentCommand });
+    await bad.receiver.pollAndExecute();
+    expect(bad.acks[1].receipt.status).toBe('denied');
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
   it('runs compare_mix_versions from the phone with from and to fields, and refuses unknown fields', async () => {
     const agentCommand = vi.fn().mockResolvedValue(verified);
     const ok = remote({ action: 'agent_command', payload: { tool: 'compare_mix_versions', projectId, fields: { from: 'v2', to: 'v3' } }, agentCommand });
@@ -467,6 +480,11 @@ describe('remote allowlist covers the newer read-only tools', () => {
   it('lets the phone ask what changed between mix versions, which only measures indexed renders', async () => {
     const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
     expect(REMOTE_READ_ONLY_TOOLS.has('compare_mix_versions')).toBe(true);
+  });
+
+  it('lets the phone run a delivery check, which only measures indexed renders', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('check_delivery')).toBe(true);
   });
 
   it('lets the phone read a session report but never write one', async () => {
