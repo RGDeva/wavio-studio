@@ -104,6 +104,9 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     const takes = await run('review_takes', { tool: 'review_takes', projectId: cloud.id, fields: {} });
     check(receiptOf(takes).status === 'verified' && /Lead Vox take/.test(evidenceText(takes)),
       'review_takes reads the vocal takes', receiptOf(takes).receipt?.summary ?? receiptOf(takes).reason);
+    const delivery = await run('check_delivery', { tool: 'check_delivery', projectId: cloud.id, fields: { preset: 'distribution' } });
+    check(receiptOf(delivery).status === 'verified' && /checks? fail/.test(receiptOf(delivery).receipt?.summary ?? '') && /Mix v3\.wav/.test(evidenceText(delivery)),
+      'check_delivery measures the latest bounce against distribution guidance', receiptOf(delivery).receipt?.summary ?? receiptOf(delivery).reason);
     const samples = await run('find_samples', { tool: 'find_samples', projectId: cloud.id, fields: {} });
     check(receiptOf(samples).status === 'verified' && /Kick Punchy 92 BPM\.wav/.test(evidenceText(samples)),
       'find_samples searches the sample library', `${receiptOf(samples).status}: ${receiptOf(samples).receipt?.summary ?? receiptOf(samples).reason}`);
