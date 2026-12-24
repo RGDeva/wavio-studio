@@ -22,6 +22,9 @@ const restoreProgressListeners = new WeakMap<(data: Record<string, unknown>) => 
 const ALLOWED_CHANNELS = new Set(['watcher:event', 'sync:progress', 'auth:token-received', 'auth:account', 'update:ready', 'tray:sync-now', 'context:updated', 'copilot:tool:done', 'bounce:detected', 'version:created', 'musehub:session', 'musehub:error', 'main:ready', 'discovery:progress', 'project:open-link', 'restore:progress']);
 const ALLOWED_SETTINGS_KEYS = new Set(['theme', 'autoSync', 'syncInterval', 'serverUrl', 'autoStart', 'syncOnSave', 'chunkSizeMB', 'maxConcurrent', 'dawPaths', 'folderScanMeta']);
 ALLOWED_CHANNELS.add('agent:focus');
+ALLOWED_CHANNELS.add('auth:exchanging');
+ALLOWED_CHANNELS.add('auth:error');
+const LOGIN_ERRORS = new Set(['exchange-failed', 'account-unverified', 'profile-archive-failed', 'different-profile-account']);
 
 contextBridge.exposeInMainWorld('waviAPI', {
   room: {
@@ -364,7 +367,12 @@ contextBridge.exposeInMainWorld('waviAPI', {
   // remove that same wrapper, or every remount leaves another live listener behind.
   on: (channel: string, listener: (...args: unknown[]) => void) => {
     if (!ALLOWED_CHANNELS.has(channel)) return;
-    const wrapper = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => listener(...args);
+    const wrapper = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => {
+      if (channel === 'auth:exchanging' && args.length !== 0) return;
+      if (channel === 'auth:error' &&
+          (args.length !== 1 || typeof args[0] !== 'string' || !LOGIN_ERRORS.has(args[0]))) return;
+      listener(...args);
+    };
     let byChannel = rendererListeners.get(listener);
     if (!byChannel) { byChannel = new Map(); rendererListeners.set(listener, byChannel); }
     const previous = byChannel.get(channel);
