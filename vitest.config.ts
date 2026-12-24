@@ -35,6 +35,7 @@ export default defineConfig({
       'electron/authLogging.test.ts',
       'electron/localStatusMigration.test.ts',
       'electron/preloadArgvParsing.test.ts',
+      'electron/preloadAuth.test.ts',
       'electron/restore.security.test.ts',
       'electron/config.test.ts',
       'electron/syncScalability.test.ts',
