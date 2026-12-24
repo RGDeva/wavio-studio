@@ -37,7 +37,7 @@ def OnSysEx(event):
 
 def room_command(payload):
     global armed
-    match = re.fullmatch(rb'(arm|go|state):([a-f0-9]{16}):(WAVI-[a-f0-9]{24}):([0-9]+(?:\.[0-9]+)?):([0-9]{1,3}):([0-9]{1,8})', payload)
+    match = re.fullmatch(rb'(arm|go|state|inspect):([a-f0-9]{16}):(WAVI-[a-f0-9]{24}):([0-9]+(?:\.[0-9]+)?):([0-9]{1,3}):([0-9]{1,8})', payload)
     if not match or not device.isAssigned():
         return
     operation, nonce, title, bpm, ppq, tick = match.groups()
@@ -62,6 +62,8 @@ def room_command(payload):
                 if transport.getSongPos(midi.SONGLENGTH_ABSTICKS) == tick:
                     transport.start()
                     result = 'set:%d' % tick
+        elif operation == b'inspect' and valid:
+            result = '%d:%d:%.3f' % (int(bool(transport.isPlaying())), transport.getSongPos(midi.SONGLENGTH_ABSTICKS), mixer.getCurrentTempo())
         elif valid:
             result = '%d:%d' % (int(bool(transport.isPlaying())), transport.getSongPos(midi.SONGLENGTH_ABSTICKS))
     except (AttributeError, TypeError, ValueError):

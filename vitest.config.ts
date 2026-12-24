@@ -23,6 +23,7 @@ export default defineConfig({
       'electron/reviewNotes.test.ts',
       'electron/remoteReceiver.test.ts',
       'electron/abletonNoteSeek.test.ts',
+      'electron/dawController.test.ts',
       'electron/savedSkills.test.ts',
       'src/components/PublishedReviewNotes.test.tsx',
       'electron/launchSecurity.test.ts',

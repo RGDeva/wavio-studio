@@ -35,10 +35,7 @@ function parseMapping(input: unknown): Mapping | null {
 
 export function createFlRoomSeek({
   request = requestFlRoomTransport,
-  loadMapping = async () => {
-    const path = process.env.WAVI_FL_ROOM_MAPPING;
-    return path && isAbsolute(path) ? JSON.parse(await readFile(path, 'utf8')) as unknown : null;
-  },
+  loadMapping = loadFlMapping,
   pause = delay,
   now = () => performance.now(),
 } = {}) {
@@ -54,14 +51,7 @@ export function createFlRoomSeek({
       const tick = Math.round((mapping.mixStartSeconds + note.seconds) * ticksPerSecond);
       if (!Number.isSafeInteger(tick) || tick > 0xFFFFFF) return false;
 
-      const before = await stat(note.filePath);
-      if (!before.isFile()) return false;
-      const hash = createHash('sha256');
-      for await (const chunk of createReadStream(note.filePath)) hash.update(chunk);
-      const after = await stat(note.filePath);
-      if (hash.digest('hex') !== mapping.flpSha256 ||
-          before.ino !== after.ino || before.dev !== after.dev || before.size !== after.size ||
-          before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs || !current()) return false;
+      if (!await matchesFile(note.filePath, mapping, current)) return false;
 
       const nonce = randomBytes(8).toString('hex');
       const target = [nonce, mapping.projectTitle, mapping.constantBpm, mapping.ppq, tick].join(':');
@@ -82,4 +72,31 @@ export function createFlRoomSeek({
       busy = false;
     }
   };
+}
+
+async function matchesFile(filePath: string, mapping: Mapping, current: () => boolean) {
+  const before = await stat(filePath);
+  if (!before.isFile()) return false;
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  const after = await stat(filePath);
+  return hash.digest('hex') === mapping.flpSha256 &&
+    before.ino === after.ino && before.dev === after.dev && before.size === after.size &&
+    before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs && current();
+}
+
+export async function inspectFl(filePath: string, current: () => boolean) {
+  const mapping = parseMapping(await loadFlMapping());
+  if (!mapping || !await matchesFile(filePath, mapping, current)) return null;
+  const nonce = randomBytes(8).toString('hex');
+  const payload = ['inspect', nonce, mapping.projectTitle, mapping.constantBpm, mapping.ppq, 0].join(':');
+  const match = /^([01]):(\d{1,9}):(\d{1,3}\.\d{3})$/.exec(await requestFlRoomTransport(payload) ?? '');
+  return match && current() ? {
+    playing: match[1] === '1', recording: false, position: Number(match[2]), unit: 'ticks', tempo: Number(match[3]),
+  } : null;
+}
+
+async function loadFlMapping() {
+  const path = process.env.WAVI_FL_ROOM_MAPPING;
+  return path && isAbsolute(path) ? JSON.parse(await readFile(path, 'utf8')) as unknown : null;
 }
