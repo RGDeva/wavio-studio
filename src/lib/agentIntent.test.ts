@@ -292,3 +292,46 @@ describe('plugin chain recipes', () => {
     expect(matchAgentIntent('Can I rebuild this chain in Bitwig?')).toEqual({ clarify: expect.stringContaining('which DAW') });
   });
 });
+
+describe('Mix Check intents', () => {
+  it('routes the composer chip phrase "Check the latest mix" to check_mix with no extra fields', () => {
+    expect(matchAgentIntent('Check the latest mix')).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Check the latest mix.')).toEqual({ tool: 'check_mix' });
+  });
+
+  it.each([
+    ['Is this mix ready for Spotify?', 'spotify'],
+    ['Is it ready for Apple Music?', 'apple_music'],
+    ['Is my master loud enough for YouTube?', 'youtube'],
+    ['Check the master for Tidal', 'tidal'],
+    ['Is the master ready for club?', 'loud_master'],
+  ])('routes %s to check_mix with target %s', (utterance, target) => {
+    expect(matchAgentIntent(utterance)).toEqual({ tool: 'check_mix', fields: { target } });
+  });
+
+  it.each([
+    'Is my master too loud?', 'How loud is the master?', 'How loud is my mix?', 'Check the mix for clipping',
+    'Is the mix clipping?', 'Check my master', 'Check the mix', 'What is the loudness of my master?', 'Measure the latest bounce',
+  ])('routes %s to check_mix', utterance => {
+    expect(matchAgentIntent(utterance)).toEqual({ tool: 'check_mix' });
+  });
+
+  it('asks which platform when the destination is unknown', () => {
+    expect(matchAgentIntent('Is this mix ready for SoundCloud?')).toMatchObject({ clarify: expect.stringContaining('Spotify, Apple Music') });
+  });
+
+  it('compares with a named reference and asks which one when none is named', () => {
+    expect(matchAgentIntent('Compare my mix to Midnight City')).toEqual({ tool: 'compare_mix_to_reference', fields: { reference: 'Midnight City' } });
+    expect(matchAgentIntent('Compare the master against “Blinding Lights.wav”')).toEqual({ tool: 'compare_mix_to_reference', fields: { reference: 'Blinding Lights.wav' } });
+    expect(matchAgentIntent('Compare the mix with the reference')).toMatchObject({ clarify: expect.stringContaining('Which reference?') });
+    expect(matchAgentIntent('Compare my mix to the reference track.')).toMatchObject({ clarify: expect.stringContaining('Which reference?') });
+  });
+
+  it('leaves existing routes alone', () => {
+    expect(matchAgentIntent('Is this ready for release?')).toMatchObject({ tool: 'run_workflow', fields: { workflow: 'release_preparation' } });
+    expect(matchAgentIntent('Compare the latest two versions.')).toMatchObject({ tool: 'diff_versions' });
+    expect(matchAgentIntent('Compare this version with the previous one')).toMatchObject({ tool: 'diff_versions' });
+    expect(matchAgentIntent('Find the vocal stem on this version')).toMatchObject({ tool: 'find_stem' });
+    expect(matchAgentIntent('Share the vocal chain')).toMatchObject({ tool: 'export_plugin_recipe' });
+  });
+});

@@ -9,6 +9,7 @@ import {
   candidateEvidence, DEFAULT_SAMPLE_LIMIT, isLibrarySample, parseSampleRole, scoutSamples, scoutSummary, sessionContextFromManifest,
   type LibraryFile,
 } from './sampleScout/sampleScout';
+import { checkMix, compareMixToReference, type MixCheckDeps } from './mixCheck/mixCheck';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -32,7 +33,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'find_room_contribution'
   | 'project_summary' | 'missing_dependencies' | 'cross_daw_blockers' | 'collaborator_activity'
   | 'find_samples'
-  | 'export_plugin_recipe' | 'check_plugin_recipe';
+  | 'export_plugin_recipe' | 'check_plugin_recipe'
+  | 'check_mix' | 'compare_mix_to_reference';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -111,6 +113,8 @@ interface CommandDependencies {
   sampleLibrary?: () => LibraryFile[];
   /** Plugin chain recipes (pluginRecipes/). Export writes only through an approval token. */
   recipes?: Pick<RecipeService, 'plan' | 'write' | 'check'>;
+  /** Mix Check (mixCheck/): measures indexed renders only. Read-only. */
+  mixCheck?: MixCheckDeps;
   now?: () => number;
 }
 
@@ -293,6 +297,16 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const result = await deps.recipes.check(projectId, source, args.targetDaw as string);
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result : receipt(result.summary, result.evidence);
+    }
+    if (tool === 'check_mix' || tool === 'compare_mix_to_reference') {
+      if (!deps.mixCheck) return { status: 'unavailable', reason: 'Mix Check is unavailable.' };
+      const file = typeof args.file === 'string' ? args.file : undefined;
+      const result = tool === 'check_mix'
+        ? await checkMix(deps.mixCheck, { id: projectId, name: project.name }, { file, target: typeof args.target === 'string' ? args.target : undefined })
+        : await compareMixToReference(deps.mixCheck, { id: projectId, name: project.name }, { reference: args.reference as string, file });
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result
+        : { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath } };
     }
     if (tool === 'export_plugin_recipe') {
       if (!deps.recipes) return { status: 'unavailable', reason: 'Plugin chain recipes are unavailable.' };

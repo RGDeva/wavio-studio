@@ -2,6 +2,7 @@ import type { StudioActionResult } from '../../electron/studioActions';
 import type { WorkflowRun } from '../../electron/workflows/workflows';
 import { typedRoomContribution } from '../../electron/studioActions';
 import { parseSampleRole } from '../../electron/sampleScout/sampleScout';
+import { resolveTarget } from '../../electron/mixCheck/targets';
 
 export function playerHandoffReceipt(result: StudioActionResult, position?: unknown) {
   if (result.status !== 'opened_player') return null;
@@ -155,6 +156,52 @@ export function matchSampleIntent(command: string): AgentIntent | null {
   return null;
 }
 
+const MIX_NOUN = String.raw`(?:mix|master|mixdown|bounce|render|track|song|record|tune|beat)`;
+const RENDER_NOUN = String.raw`(?:mix|master|mixdown|bounce|render)`;
+const OWNER = String.raw`(?:this |the |my |our |that )?`;
+
+/**
+ * Mix Check: "Check the latest mix", "Is this mix ready for Spotify?", "How loud is the master?",
+ * "Compare my mix to Midnight City". Read-only measurements of the producer's own render.
+ */
+export function matchMixCheckIntent(command: string): AgentIntent | { clarify: string } | null {
+  let m: RegExpExecArray | null;
+  const withTarget = (name: string): AgentIntent | { clarify: string } => {
+    const target = resolveTarget(name.replace(/^(?:the |a |an )/i, '').replace(/ (?:upload|release|delivery|streaming)$/i, ''));
+    return target ? { tool: 'check_mix', fields: { target: target.id } }
+      : { clarify: 'Wavi has loudness references for Spotify, Apple Music, YouTube, Tidal, Amazon Music, EBU R128 broadcast and loud club or CD masters. Which one?' };
+  };
+  if ((m = new RegExp(String.raw`^compare ${OWNER}(?:latest |newest |current )?${RENDER_NOUN} (?:to|with|against) (.+)$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^(?:reference|a/b|ab) ${OWNER}${RENDER_NOUN} (?:to|with|against) (.+)$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^how does ${OWNER}${RENDER_NOUN} compare (?:to|with|against) (.+)$`, 'i').exec(command))) {
+    const reference = m[1].trim().replace(/^["“'‘](.+)["”'’]$/, '$1');
+    if (/^(?:the |a |my |our |that )?(?:reference|ref|reference track|reference song|references|other (?:track|song|mix)|a reference)$/i.test(reference)) {
+      return { clarify: 'Which reference? Name a track Studio has indexed, for example “Compare my mix to Midnight City”.' };
+    }
+    return { tool: 'compare_mix_to_reference', fields: { reference } };
+  }
+  if ((m = new RegExp(String.raw`^(?:is|are) (?:this|it|that|the|my|our)(?: ${MIX_NOUN})? (?:ready|good to go|loud enough|okay|ok) for (.+)$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^check ${OWNER}(?:latest |newest )?${MIX_NOUN} (?:for|against) (spotify|apple music|apple|youtube|youtube music|tidal|amazon music|amazon|ebu r128|r128|broadcast|club|cd)$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^how (?:will|would) ${OWNER}${MIX_NOUN} (?:play|land|do) on (.+)$`, 'i').exec(command))) {
+    const name = m[1].trim();
+    // "Is this ready for release" is the release workflow, matched earlier; anything else here names a destination.
+    if (/^(?:release|mastering|mixing|review|feedback)$/i.test(name)) return null;
+    return withTarget(name);
+  }
+  if (new RegExp(String.raw`^(?:check|measure|analy[sz]e|meter) ${OWNER}(?:latest |newest |most recent |last |final )?${RENDER_NOUN}(?: (?:loudness|levels?|lufs))?$`, 'i').test(command)
+      || new RegExp(String.raw`^(?:is|are) ${OWNER}${MIX_NOUN} (?:too loud|too quiet|loud enough|too hot|too squashed|over-?compressed)$`, 'i').test(command)
+      || new RegExp(String.raw`^how loud is ${OWNER}(?:latest |newest |final )?${MIX_NOUN}$`, 'i').test(command)
+      || new RegExp(String.raw`^what(?:['’]s| is) the (?:loudness|lufs|true peak|peak level) (?:of|on|for) ${OWNER}(?:latest |newest )?${MIX_NOUN}$`, 'i').test(command)
+      || new RegExp(String.raw`^what (?:lufs|loudness) is ${OWNER}${MIX_NOUN}$`, 'i').test(command)
+      || new RegExp(String.raw`^(?:check|scan) ${OWNER}(?:latest )?${MIX_NOUN} for (?:clipping|clips|distortion|overs|peaks|dc offset|phase(?: issues)?|mono compatibility)$`, 'i').test(command)
+      || new RegExp(String.raw`^(?:is|does) ${OWNER}${MIX_NOUN} (?:clipping|clip|have (?:any )?clipping)$`, 'i').test(command)
+      || /^check for clipping$/i.test(command)
+      || /^mix check$/i.test(command)) {
+    return { tool: 'check_mix' };
+  }
+  return null;
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -198,6 +245,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   if (/^(?:inspect|check|audit) (?:the |my |this project['’]s )?(?:missing )?dependencies$/i.test(command)) {
     return { tool: 'run_workflow', fields: { workflow: 'missing_dependency_inspection' } };
   }
+  // ── Mix Check: measures the producer's own render; never alters audio ──
+  const mixIntent = matchMixCheckIntent(command);
+  if (mixIntent) return mixIntent;
   // ── Plugin chain recipes: export previews first; checking is read-only ──
   if ((m = /^(?:share|export|save) (?:the |my |this )?(.+?) (?:plugin |fx |effects? )?chain$/i.exec(command))
       || (m = /^(?:share|export|save) (?:the |my |this )?(?:plugin |fx |effects? )?chain (?:on|from|for|of) (?:the |my )?(.+?)(?: track| channel)?$/i.exec(command))) {
