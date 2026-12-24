@@ -110,6 +110,12 @@ async function run() {
     await button('Pause comparison').click();
     await win.getByRole('switch', { name: 'Loudness Match' }).click();
     await capture('comparison');
+    const picks = () => win.getByRole('combobox', { name: /^Version [AB]/ }).evaluateAll(nodes => nodes.map(node => node.value));
+    const original = await picks();
+    assert.equal(original.length, 2);
+    fs.writeFileSync(path.join(bounces, 'Glass Harbor Mix v3.wav'), sineWav(660));
+    await win.getByRole('option', { name: 'Glass Harbor Mix v3.wav' }).first().waitFor({ state: 'attached' });
+    assert.deepEqual(await picks(), original);
     await win.reload();
     await win.getByLabel('Search library').fill('Mix v2');
     await button('Glass Harbor Mix v2.wav').waitFor();

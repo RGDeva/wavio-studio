@@ -527,7 +527,8 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                   }}>
                     {comparisonOpen ? 'Close A/B' : 'Compare A/B'}
                   </Button>
-                  {comparisonOpen && <LoudnessABPlayer key={project.id} versions={comparisonBounces} />}
+                  {comparisonOpen && <LoudnessABPlayer key={project.id} versions={comparisonBounces}
+                    defaultAId={comparisonBounces[0].id} defaultBId={comparisonBounces[1].id} />}
                 </section>
               )}
               {nextAction && (
