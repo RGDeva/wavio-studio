@@ -537,3 +537,35 @@ describe('session report intents', () => {
     expect(reader && 'tool' in reader ? resolveAgentProjectId(reader, projects, 'night', undefined, '') : null).toBe('night');
   });
 });
+
+describe('Stem Pack Check intents', () => {
+  it.each([
+    'Are my stems ready to send?',
+    'Check the stems',
+    'Check the stems for the mix engineer',
+    'Do the stems line up?',
+    'Are the stems ready for the mix engineer?',
+    'Can I send the stems to the mixer?',
+    'Check my stems before sending them to the engineer',
+    'Do all the stems line up?',
+    'Run a stem check',
+    'Are these stems good to go?',
+  ])('routes %s to check_stems', utterance => {
+    expect(matchAgentIntent(utterance)).toEqual({ tool: 'check_stems' });
+  });
+
+  it('keeps stem search, stem lists, links, delivery, mix check, versions, takes and reports on their own routes', () => {
+    expect(matchAgentIntent('Find the bass stem')).toMatchObject({ tool: 'find_stem', fields: { role: 'bass' } });
+    expect(matchAgentIntent('Show me all the vocal stems.')).toMatchObject({ tool: 'list_stems', fields: { role: 'vocal' } });
+    expect(matchAgentIntent('Find the vocal stem on this version')).toMatchObject({ tool: 'find_stem' });
+    expect(matchAgentIntent('Find the stem')).toHaveProperty('clarify');
+    expect(matchAgentIntent('Create a private link with the stems.')).toMatchObject({ tool: 'create_private_link' });
+    expect(matchAgentIntent('Check the bass stem')).not.toEqual({ tool: 'check_stems' });
+    expect(matchAgentIntent('Is this master ready to deliver?')).toEqual({ tool: 'check_delivery', fields: { preset: 'distribution' } });
+    expect(matchAgentIntent('Is the bounce ready to send to mastering?')).toEqual({ tool: 'check_delivery', fields: { preset: 'mastering_handoff' } });
+    expect(matchAgentIntent('Check the latest mix')).toEqual({ tool: 'check_mix' });
+    expect(matchAgentIntent('Compare this mix to the last version')).toEqual({ tool: 'compare_mix_versions' });
+    expect(matchAgentIntent('Review the vocal takes')).toMatchObject({ tool: 'review_takes' });
+    expect(matchAgentIntent('Make a session report')).toMatchObject({ tool: 'preview_session_report' });
+  });
+});

@@ -240,6 +240,29 @@ export function matchDeliveryIntent(command: string): AgentIntent | null {
   return null;
 }
 
+// ── Stem Pack Check ──
+// "stems" together with check, ready, line up or send means the stem set is about to go to a
+// mix engineer, so it routes to check_stems. A role ("Find the bass stem", "Show me all the
+// vocal stems") keeps find_stem and list_stems, and a link with stems keeps create_private_link.
+const STEM_SET = String.raw`(?:(?:the|my|our|these|those|this project['’]s|all(?: the| my| our)?) )?(?:(?:exported|final|bounced|new|latest) )?stems?(?: (?:pack|folder|export|files))?`;
+const STEM_DESTINATION = String.raw`(?: (?:for|to|before (?:sending (?:them )?to|i send (?:them )?to)) (?:the |a |my |our )?(?:mix(?:ing)? engineer|mixer|engineer|mix|mixing|handoff|hand-off|.+))?`;
+
+/**
+ * Stem Pack Check: "Are my stems ready to send?", "Check the stems", "Check the stems for the
+ * mix engineer", "Do the stems line up?". Read-only measurements of the project's stem set.
+ */
+export function matchStemCheckIntent(command: string): AgentIntent | null {
+  const intent: AgentIntent = { tool: 'check_stems' };
+  if (new RegExp(String.raw`^(?:is|are) ${STEM_SET} (?:ready|good to go|good|ok|okay|all set|fine)(?: to (?:send|go|share|deliver|hand off|export))?${STEM_DESTINATION}$`, 'i').test(command)
+      || new RegExp(String.raw`^(?:check|verify|validate|inspect|test|qc|audit|review) ${STEM_SET}${STEM_DESTINATION}$`, 'i').test(command)
+      || new RegExp(String.raw`^(?:do|does|will) ${STEM_SET} (?:all )?(?:line up|lineup|align|match up|match|sync up)(?: properly| correctly)?${STEM_DESTINATION}$`, 'i').test(command)
+      || new RegExp(String.raw`^(?:can|could|should) (?:i|we) send ${STEM_SET}${STEM_DESTINATION}$`, 'i').test(command)
+      || /^(?:run |do )?(?:a |the )?stems? (?:pack )?check$/i.test(command)) {
+    return intent;
+  }
+  return null;
+}
+
 // ── Mix Version Compare ──
 // The rule that keeps versions apart from references: a comparison is between versions of
 // the same mix only when its target is a version marker ("v2", "Mix v2", "version 2"), an
@@ -513,6 +536,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   // ── Session Report: a hand-off note, previewed first; the file is written only after Approve ──
   const reportIntent = matchSessionReportIntent(command, now);
   if (reportIntent) return reportIntent.project ? { ...reportIntent, project: project(reportIntent.project) } : reportIntent;
+  // ── Stem Pack Check: the stem set before it goes to a mix engineer, ahead of takes and delivery ──
+  const stemIntent = matchStemCheckIntent(command);
+  if (stemIntent) return stemIntent;
   // ── Take Review: measures the producer's own takes; never judges a performance ──
   const takeIntent = matchTakeReviewIntent(command, now);
   if (takeIntent) return takeIntent;

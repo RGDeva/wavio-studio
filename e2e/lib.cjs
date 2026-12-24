@@ -33,6 +33,12 @@ function buildFixture(appDir, out) {
   for (const [name, seconds, drive] of [['Lead Vox take 1.wav', 4, 0.4], ['Lead Vox take 2.wav', 4, 1.2], ['Lead Vox take 3.wav', 4, 0.05], ['Lead Vox take 4.wav', 1, 0.4]]) {
     fs.writeFileSync(path.join(project, 'Recordings', name), sineWav(330, seconds, drive));
   }
+  // A stem export for the mix engineer: four half-second stems of the same length, Drums driven into clipping,
+  // so Stem Check has one real problem to report. Kept tiny (about 44 KB each).
+  fs.mkdirSync(path.join(project, 'Stems'), { recursive: true });
+  for (const [name, hz, drive] of [['Drums.wav', 110, 1.2], ['Bass.wav', 55, 0.4], ['Keys.wav', 262, 0.3], ['Vox.wav', 330, 0.3]]) {
+    fs.writeFileSync(path.join(project, 'Stems', name), sineWav(hz, 0.5, drive));
+  }
   // A separate sample library outside the project, which Sample Scout searches.
   const library = path.join(home, 'Music', 'Sample Library');
   fs.mkdirSync(library, { recursive: true });
