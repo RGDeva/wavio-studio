@@ -95,6 +95,7 @@ export default defineConfig({
     'electron/projectIntelligence/intelligence.test.ts', 'electron/projectIntelligence/missingOnSave.test.ts', 'electron/workflows/workflows.test.ts',
       'electron/sampleScout/sampleScout.test.ts',
       'electron/sampleScout/sampleInsight.test.ts',
+      'electron/sampleScout/sampleRankPool.test.ts',
       'electron/mixCheck/analysis.test.ts',
       'electron/mixCheck/mixCheck.test.ts',
       'electron/mixCheck/analysisPool.test.ts',

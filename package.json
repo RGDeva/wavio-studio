@@ -102,7 +102,12 @@
       "node_modules/fsevents/**/*",
       "dist-electron/mixCheck/analysisWorker.js",
       "dist-electron/mixCheck/analysisProtocol.js",
-      "dist-electron/mixCheck/analysis.js"
+      "dist-electron/mixCheck/analysis.js",
+      "dist-electron/sampleScout/sampleRankWorker.js",
+      "dist-electron/sampleScout/sampleRankProtocol.js",
+      "dist-electron/sampleScout/insightRanking.js",
+      "dist-electron/sampleScout/sampleScout.js",
+      "dist-electron/sampleScout/libraryQuery.js"
     ],
     "publish": [
       {

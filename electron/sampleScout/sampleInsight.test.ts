@@ -4,8 +4,10 @@ import type { InspectedTrack, ProjectInspection } from '../projectManifest/inspe
 import type { LibraryFile } from './sampleScout';
 import {
   MIN_INTERVAL_MS, SAMPLE_INSIGHT_TYPE, SETTLE_MS, createSampleInsight, sessionFacts,
-  type ManifestOrFailure, type SampleInsightEvent,
+  type ManifestOrFailure, type SampleInsightDeps, type SampleInsightEvent,
 } from './sampleInsight';
+import { rankInsightSamples } from './insightRanking';
+import type { RankOutcome } from './sampleRankProtocol';
 
 const track = (name: string): InspectedTrack => ({ name, kind: 'audio', plugins: [], audioReferences: [], midiClipCount: 0 });
 
@@ -32,7 +34,7 @@ const LIBRARY = [
 const bounceInsight = (projectId = 'p1') => ({ type: 'bounce_insight', projectId, fileName: 'Mix v3.wav', integratedLufs: -9, truePeakDbtp: -1, clipRuns: 0 });
 
 /** Fake clock and timers. advance() fires due timers in time order and lets queued runs finish. */
-function harness(options: { manifests?: ManifestOrFailure[]; library?: LibraryFile[] } = {}) {
+function harness(options: { manifests?: ManifestOrFailure[]; library?: LibraryFile[]; rank?: SampleInsightDeps['rank']; log?: (message: string) => void } = {}) {
   let clock = 0;
   let reads = 0;
   let nextTimer = 0;
@@ -45,7 +47,7 @@ function harness(options: { manifests?: ManifestOrFailure[]; library?: LibraryFi
     now: () => clock,
     setTimer: (run, ms) => { const id = ++nextTimer; timers.set(id, { at: clock + ms, run }); return id; },
     clearTimer: id => { timers.delete(id as number); },
-    manifest, library, send: event => sent.push(event),
+    manifest, library, send: event => sent.push(event), rank: options.rank, log: options.log,
   });
   async function advance(ms: number) {
     const end = clock + ms;
@@ -209,5 +211,69 @@ describe('sample insight', () => {
     h.insight.handle(bounceInsight());
     await h.advance(SETTLE_MS);
     expect(h.sent).toHaveLength(1);
+  });
+
+  describe('with an off-thread ranking', () => {
+    const ranked = (manifest: ManifestOrFailure): RankOutcome =>
+      ({ status: 'ranked', ...rankInsightSamples(manifest as Parameters<typeof rankInsightSamples>[0], 'p1', LIBRARY) });
+
+    it('sends what the ranking returned, with the same event the inline path sends, and never reads rows itself', async () => {
+      const rank = vi.fn<NonNullable<SampleInsightDeps['rank']>>(async (_projectId, manifest) => ranked(manifest));
+      const offThread = harness({ rank });
+      offThread.insight.handle(bounceInsight());
+      await offThread.advance(SETTLE_MS);
+      const inline = harness();
+      inline.insight.handle(bounceInsight());
+      await inline.advance(SETTLE_MS);
+      expect(rank).toHaveBeenCalledWith('p1', expect.objectContaining({ schema: expect.anything() }), expect.any(AbortSignal));
+      expect(offThread.library).not.toHaveBeenCalled();
+      expect(offThread.sent).toEqual(inline.sent);
+      expect(offThread.sent).toHaveLength(1);
+    });
+
+    it('reset aborts a ranking in flight, and an account switch mid-run sends nothing even if the ranking finishes', async () => {
+      let finish: (outcome: RankOutcome) => void = () => undefined;
+      let signal: AbortSignal | null = null;
+      const rank = vi.fn<NonNullable<SampleInsightDeps['rank']>>((_projectId, _manifest, given) => {
+        signal = given;
+        return new Promise(resolve => { finish = resolve; });
+      });
+      const h = harness({ rank });
+      h.insight.handle(bounceInsight());
+      const advancing = h.advance(SETTLE_MS);
+      await vi.waitFor(() => expect(rank).toHaveBeenCalledTimes(1));
+      h.insight.reset();
+      expect(signal!.aborted).toBe(true);
+      // A ranking that ignores the abort and still answers is dropped.
+      finish(ranked(manifestFor({ tempoBpm: 92 })));
+      await advancing;
+      expect(h.sent).toEqual([]);
+      // The new account gets a fresh signal and its own hint.
+      rank.mockImplementation(async (_projectId, manifest, given) => { expect(given.aborted).toBe(false); return ranked(manifest); });
+      h.insight.handle(bounceInsight());
+      await h.advance(SETTLE_MS);
+      expect(h.sent).toHaveLength(1);
+    });
+
+    it('sends nothing when the ranking is unavailable or throws, and looks again on a later trigger', async () => {
+      const log = vi.fn();
+      const rank = vi.fn<NonNullable<SampleInsightDeps['rank']>>()
+        .mockResolvedValueOnce({ status: 'unavailable', reason: 'The ranking worker stopped unexpectedly (exit code 3).' })
+        .mockRejectedValueOnce(new Error('worker gone'))
+        .mockImplementation(async (_projectId, manifest) => ranked(manifest));
+      const h = harness({ rank, log });
+      h.insight.handle(bounceInsight());
+      await h.advance(SETTLE_MS);
+      expect(h.sent).toEqual([]);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('not ranked: The ranking worker stopped'));
+      h.insight.handle(bounceInsight());
+      await h.advance(MIN_INTERVAL_MS);
+      expect(h.sent).toEqual([]);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('worker gone'));
+      // A failed run does not burn the signature.
+      h.insight.handle(bounceInsight());
+      await h.advance(MIN_INTERVAL_MS);
+      expect(h.sent).toHaveLength(1);
+    });
   });
 });
