@@ -51,6 +51,7 @@
     "form-data": "^4.0.0",
     "framer-motion": "^11.3.19",
     "lucide-react": "^0.344.0",
+    "music-metadata": "13.6.1",
     "p-queue": "^8.0.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -123,7 +124,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Wavi Studio uses the microphone for on-device commands when you choose to record."
+        "NSMicrophoneUsageDescription": "Wavi Studio uses the microphone for commands, local takes and Room voice chat. Other participants hear you when you unmute."
       },
       "target": [
         {

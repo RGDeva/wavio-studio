@@ -27,7 +27,7 @@ import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native
 import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject, upsertStandaloneFile } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
-import { getFileByPath, updateImportedAudioMetadata } from './db';
+import { enqueueSyncItemIdempotent, repairStalledQueue, hasLocalProjectPath, getFileByPath, getAudioFacts, updateImportedAudioMetadata } from './db';
 import { needsAudioMetadata } from './audioMetadata';
 
 vi.mock('better-sqlite3', async () => {
@@ -47,15 +47,26 @@ it('only applies asynchronous analysis to the matching imported revision', () =>
     upsertStandaloneFile(imported);
     expect(getFileByPath(imported.file_path)).toMatchObject({ id: imported.id, checksum: 'original' });
     expect(needsAudioMetadata(imported.file_path, getFileByPath(imported.file_path)!)).toBe(true);
-    expect(updateImportedAudioMetadata(imported.id, 'original', 120, 'C major', 10)).toBe(true);
+    // Legacy columns have no provenance, even if an estimate matches them.
+    db.prepare("UPDATE files SET bpm=120, key_note='C major', duration=10 WHERE id='take'").run();
     updateFileSyncStatus(imported.id, 'synced', 'url', 'asset', {
       checksum: 'original', size: 10, modifiedAt: '2026-10-01', bpm: null, keyNote: null, duration: null,
     });
+    expect(updateImportedAudioMetadata(imported.id, 'original', 97, 'A minor', 11, {
+      title: 'Take', evidence: { title: { source: 'tag', confidence: 0.9 } },
+    } as import('./audioFacts').AudioFacts)).toBe(true);
+    expect(getAudioFacts(imported.id)?.title).toBe('Take');
+    expect(getFileById(imported.id)).toMatchObject({ key_note: 'C major' });
     expect(getFileById(imported.id)).toMatchObject({ checksum: 'original', bpm: 120, duration: 10 });
     expect(needsAudioMetadata(imported.file_path, getFileByPath(imported.file_path)!)).toBe(false);
     upsertStandaloneFile({ ...imported, checksum: 'replacement', file_size: 20, modified_at: '2026-10-02' });
+    expect(getAudioFacts(imported.id)).toBeUndefined();
     expect(updateImportedAudioMetadata(imported.id, 'original', 140, 'D major', 12)).toBe(false);
     expect(getFileById(imported.id)).toMatchObject({ checksum: 'replacement', bpm: 120, duration: 10 });
+    updateFileSyncStatus(imported.id, 'synced', 'url', 'asset', {
+      checksum: 'third', size: 30, modifiedAt: '2026-10-03', bpm: 80, keyNote: 'B minor', duration: 15,
+    });
+    expect(getFileById(imported.id)).toMatchObject({ checksum: 'third', bpm: 120, key_note: 'C major', duration: 10 });
   } finally {
     db.close();
   }
@@ -294,6 +305,19 @@ it('uses the stored mix owner when the watcher resolves an overlapping project f
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('recognizes only an exact non-missing project path outside the files index', () => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const now = new Date().toISOString();
+    upsertProject({ id: 'set', project_name: 'Set', file_path: '/Set.als', daw_type: 'ableton', file_size: 100, created_at: now, modified_at: now });
+    expect(getFileByPath('/Set.als')).toBeFalsy();
+    expect(hasLocalProjectPath('/Set.als')).toBe(true);
+    expect(hasLocalProjectPath('/Other.als')).toBe(false);
+    db.prepare("UPDATE projects SET sync_status = 'missing'").run();
+    expect(hasLocalProjectPath('/Set.als')).toBe(false);
+  } finally { db.close(); }
 });
 
 it('keeps the DAW asset and its pinned checksum together on resync', () => {
@@ -774,3 +798,66 @@ it('indexes nested exports from a watched folder, follows a move, and keeps proj
     rmSync(root, { recursive: true, force: true });
   }
 }, 35000);
+
+it.each(['early', 'late', 'restart', 'uploading'])('rescan and watcher share one waiting dependency job (%s)', mode => {
+  const db = initDatabaseForTesting(':memory:');
+  const item = { id: 'project-job', project_id: 'song', file_id: 'mix', type: 'dependency_upload', created_at: new Date().toISOString() };
+  const imported = { ...item, id: 'scan-job', project_id: '__standalone__' };
+  if (mode !== 'late') enqueueSyncItemIdempotent(imported);
+  const dates = { created_at: item.created_at, modified_at: item.created_at };
+  upsertProject({ id: item.project_id, project_name: 'Song', file_path: '/Song.als', daw_type: 'ableton', file_size: 1, ...dates });
+  upsertFile({ id: item.file_id, project_id: item.project_id, file_path: '/Mix.wav', file_name: 'Mix.wav', file_type: 'wav', file_size: 1, checksum: 'test', ...dates });
+  if (mode === 'uploading') db.prepare("UPDATE sync_queue SET status = 'uploading' WHERE id = ?").run(imported.id);
+  if (mode === 'restart') {
+    db.prepare('INSERT INTO sync_queue (id, project_id, file_id, type, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(item.id, item.project_id, item.file_id, item.type, item.created_at);
+    expect(repairStalledQueue().deduped).toBe(1);
+  } else {
+    enqueueSyncItemIdempotent(item);
+    if (mode === 'late') expect(enqueueSyncItemIdempotent(imported)).toEqual({ inserted: false, existingId: item.id });
+  }
+  expect(db.prepare("SELECT id FROM sync_queue WHERE status = 'pending'").all()).toEqual([{ id: item.id }]);
+  if (mode === 'uploading') expect(db.prepare("SELECT id FROM sync_queue WHERE status = 'uploading'").get()).toEqual({ id: imported.id });
+  db.close();
+});
+it.each(['standalone', 'project'])('expires only inferred values on %s WAV replacement', (kind) => {
+  const db = initDatabaseForTesting(':memory:');
+  const root = mkdtempSync(join(tmpdir(), 'audio-revisions-'));
+  try {
+    const filePath = join(root, 'Mix.wav');
+    const date = '2026-10-01';
+    upsertProject({ id: 'song', project_name: 'Song', file_path: join(root, 'song.rpp'),
+      daw_type: 'reaper', file_size: 100, created_at: date, modified_at: date });
+    const observe = (seconds: number) => {
+      const wav = Buffer.alloc(44 + 8000 * seconds, 128);
+      Buffer.from('524946460000000057415645666d74201000000001000100401f0000401f0000010008006461746100000000', 'hex').copy(wav);
+      wav.writeUInt32LE(wav.length - 8, 4);
+      wav.writeUInt32LE(wav.length - 44, 40);
+      writeFileSync(filePath, wav);
+      const checksum = createHash('sha256').update(wav).digest('hex');
+      const file = { id: 'mix', file_path: filePath, file_name: 'Mix.wav', file_type: 'wav',
+        file_size: wav.length, checksum, created_at: date, modified_at: date };
+      if (kind === 'project') upsertFile({ ...file, project_id: 'song' });
+      else upsertStandaloneFile(file);
+      return checksum;
+    };
+    const first = observe(3);
+    const facts = { bpm: 97, key: 'C major', duration: 3, evidence: {} } as import('./audioFacts').AudioFacts;
+    updateImportedAudioMetadata('mix', first, 97, 'C major', 3, facts);
+    db.prepare("UPDATE files SET bpm=117 WHERE id='mix'").run();
+    const second = observe(5);
+    expect(getFileById('mix')).toMatchObject({ bpm: 117, key_note: null, duration: null });
+    expect(updateImportedAudioMetadata('mix', first, 97, 'C major', 3, facts)).toBe(false);
+    updateImportedAudioMetadata('mix', second, 120, 'D minor', 5, { ...facts, bpm: 120, key: 'D minor', duration: 5 });
+    expect(getFileById('mix')).toMatchObject({ bpm: 117, key_note: 'D minor', duration: 5 });
+    for (const duration of [8, 10]) {
+      updateFileSyncStatus('mix', 'synced', 'url', 'asset', {
+        checksum: String(duration), size: 30, modifiedAt: date, bpm: 150, keyNote: 'C major', duration,
+      });
+      expect(getFileById('mix')).toMatchObject({ bpm: 117, key_note: 'C major', duration });
+    }
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

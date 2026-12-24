@@ -64,7 +64,7 @@ function Workspace({local}: {local?: Props}) {
     void refresh();
     const timer = setInterval(refresh,2000);
     return () => { active = false; clearInterval(timer); };
-  }, [project?.id]);
+  }, [project?.id, local?.files]);
   async function sync() {
     if (!project || !local) return;
     if (!checkpoints.saveCheckpoint) return local.fallbackSync();
@@ -109,7 +109,7 @@ function Workspace({local}: {local?: Props}) {
   return <>
     {local && <Button onClick={sync} loading={saving || local.syncing} title="Save a private checkpoint. This does not render a mix."><Zap/>Sync changes</Button>}
     {checkpoint && <span className="text-xs text-fg-secondary">{{none:'No checkpoint',saved:'Saved locally',queued:'Queued',syncing:'Syncing',synced:'Synced',retry:'Retry'}[checkpoint.state]}
-      {checkpoint.render === 'stale' ? ' · Render out of date' : checkpoint.render === 'missing' ? ' · No render' : ''}</span>}
+      {checkpoint.render === 'stale' ? ' · Local render out of date' : checkpoint.render === 'missing' ? ' · Local render unverified' : ' · Local render detected'}</span>}
     <Button onClick={() => resize('expanded')}><MessageCircle/>{local ? 'Room' : roomId ? 'Resume Room' : 'Join Room'}</Button>
     {local && <Button onClick={() => setShare(true)}><Share2/>Share</Button>}
     {error && <span role="alert" className="text-xs">{error}</span>}
@@ -125,7 +125,7 @@ function Workspace({local}: {local?: Props}) {
               <Button size="icon" variant="ghost" className="titlebar-no-drag" aria-label="Return to Studio" onClick={() => resize('studio')}><X/></Button></>}
           </header>
           <div className={expand ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} connected={connected}/> :
+            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} files={local?.files} connected={connected} expanded={expand}/> :
               <section className="m-4 space-y-3 text-sm">
                 {!roomId ? <><p>Join with an invite</p><Input aria-label="Room link" className="w-full" placeholder="Paste Room link or ID" value={code} onChange={e => setCode(e.target.value)}/>
                   <Button variant="primary" disabled={!roomCode(code)} onClick={() => join(roomCode(code)!)}>Join Room</Button>

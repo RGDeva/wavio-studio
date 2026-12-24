@@ -1,3 +1,4 @@
+import { registerAudition } from './sampleScout/registerAudition';
 import { checkpointStatus, inviteDraft, saveCheckpoint, type InviteDraft } from './checkpoints';
 import { getDb } from './db';
 import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
@@ -5,7 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import { execFile } from 'child_process';
 import os from 'os';
-import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
+import { initDatabase, getProjects, hasLocalProjectPath, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
 import { analyzeImportedAudio, needsAudioMetadata } from './audioMetadata';
@@ -26,6 +27,7 @@ import type { MixFileRow } from './mixCheck/mixCheck';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
+import { RemoteDelivery } from './remoteDelivery';
 import { StudioRemoteReceiver } from './remoteReceiver';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
@@ -74,7 +76,7 @@ import {
 } from './portablePackage';
 import { materializeHandoff } from './portableMaterialize';
 import { validateLaunchApplication } from './appLaunchGuard';
-import { ALL_DAW_ADAPTERS } from './adapters';
+import { ALL_DAW_ADAPTERS, KNOWN_DAW_PROJECT_EXTENSIONS } from './adapters';
 import { isExecutableExtension } from './bridgeGuard';
 import { createBrainService } from './brain/service';
 import { createBrainRefresher } from './brain/liveRefresh';
@@ -1277,8 +1279,8 @@ function queueImportedAnalysis(filePath: string, id: string, checksum: string, r
   if (pendingImportedAnalysis.get(id) === checksum) return;
   pendingImportedAnalysis.set(id, checksum);
   const fileName = path.basename(filePath);
-  void analyzeImportedAudio(filePath, checksum).then(({ bpm, key_note: key, duration }) => {
-    if ((bpm || key || duration) && updateImportedAudioMetadata(id, checksum, bpm, key, duration)) {
+  void analyzeImportedAudio(filePath, checksum).then(({ bpm, key_note: key, duration, facts }) => {
+    if ((bpm || key || duration || facts) && updateImportedAudioMetadata(id, checksum, bpm, key, duration, facts)) {
       const parts: string[] = [];
       if (bpm) parts.push(`${bpm} BPM`);
       if (key) parts.push(key);
@@ -2342,6 +2344,12 @@ executeStudioAction = createStudioActionExecutor({
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
 ipcMain.handle('actions:execute', (_e, input: unknown) => executeStudioAction(input));
+registerAudition({
+  contents: () => mainWindow?.webContents,
+  session: agentSession,
+  roots: () => store.get('watchedFolders', []) as string[],
+  manifest: agentManifest,
+});
 ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
   const contents = mainWindow?.webContents;
   if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
@@ -4465,7 +4473,16 @@ const remoteReceiver = new StudioRemoteReceiver({
   getServerUrl: () => WEB_BASE,
 });
 
-ipcMain.handle('remote:createPairing', (_e, ttlHours?: number) => remoteReceiver.createPairing(ttlHours));
+const remoteDelivery = new RemoteDelivery(
+  () => getDecryptedToken() ? plCoordinator.generation() : null,
+  current => remoteReceiver.pollAndExecute(current),
+);
+app.on('before-quit', () => remoteDelivery.setEnabled(false));
+ipcMain.handle('remote:automaticDelivery', (_e, enabled?: boolean) =>
+  typeof enabled === 'boolean' ? remoteDelivery.setEnabled(enabled) : remoteDelivery.enabled());
+
+ipcMain.handle('remote:createPairing', (_e, ttlHours?: number, assistantRead = false) =>
+  remoteReceiver.createPairing(ttlHours, assistantRead));
 ipcMain.handle('remote:listSessions', () => remoteReceiver.listSessions());
 ipcMain.handle('remote:revokeSession', (_e, sessionId: string) => remoteReceiver.revokeSession(sessionId));
 ipcMain.handle('remote:pollNow', () => remoteReceiver.pollAndExecute());
@@ -4508,7 +4525,7 @@ const USER_SAFE_PREFIXES = () => [
  */
 function validateSafePath(
   p: unknown,
-  opts: { requireFile?: boolean; requireIndexed?: boolean } = {}
+  opts: { requireFile?: boolean; requireIndexed?: boolean; allowWatchedProject?: boolean } = {}
 ): { ok: true; resolved: string } | { ok: false; error: string } {
   if (typeof p !== 'string' || p.trim() === '') return { ok: false, error: 'Path must be a non-empty string' };
   if (p.startsWith('http://') || p.startsWith('https://') || p.startsWith('file://')) {
@@ -4535,6 +4552,15 @@ function validateSafePath(
 
   if (opts.requireIndexed) {
     const indexed = getFileByPath(resolved);
+    if (!indexed && opts.allowWatchedProject && stat.isFile()
+        && KNOWN_DAW_PROJECT_EXTENSIONS.has(path.extname(resolved).toLowerCase())
+        && canonicalPathOrNull(resolved) === resolved && hasLocalProjectPath(resolved)) {
+      const folders = store.get('watchedFolders', []) as string[];
+      if (folders.some(folder => {
+        const root = canonicalPathOrNull(folder);
+        return root && resolved.startsWith(root + path.sep);
+      })) return { ok: true, resolved };
+    }
     if (!indexed) {
       return { ok: false, error: `File is not in the Wavi library. Add it first before opening.` };
     }
@@ -4578,7 +4604,7 @@ function resolvedDawApplications(): string[] {
 ipcMain.handle('shell:openPath', (_e, p: string) => {
   // requireIndexed: opening was previously allowed for ANY file under the safe
   // roots, so a script sitting anywhere in the user's home qualified.
-  const v = validateSafePath(p, { requireFile: true, requireIndexed: true });
+  const v = validateSafePath(p, { requireFile: true, requireIndexed: true, allowWatchedProject: true });
   if (!v.ok) { console.warn('[shell:openPath]', v.error); return; }
   // shell.openPath RUNS a .command, .sh, .scpt or .jar. requireFile blocks an
   // .app (a directory) but not these, so the type check is not redundant.

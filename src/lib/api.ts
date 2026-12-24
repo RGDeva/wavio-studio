@@ -129,6 +129,11 @@ export type PrioritizeResult =
   | { needsConfirmation: false; bumped: number; requeued: number; blockedPermanent: number; skippedMissing: number };
 
 export interface WaviAPI {
+  scout?: {
+    list(query: import('../../electron/sampleScout/audition').ScoutQuery): Promise<import('../../electron/sampleScout/audition').AuditionResults | null>;
+    drag(id: string): Promise<boolean>;
+    splice(role: string): Promise<boolean>;
+  };
   room?: {
     agentContext?(input: { projectId: string; roomId: string; versionId: string } | null): Promise<void>;
     size(mode: 'studio' | 'compact' | 'expanded'): Promise<void>;
@@ -230,9 +235,10 @@ export interface WaviAPI {
     getAll: () => Promise<any[]>;
   };
   remote: {
-    createPairing: (ttlHours?: number) => Promise<{ session: any; pairingCode: string; pairingExpiresAt: string }>;
+    createPairing: (ttlHours?: number, assistantRead?: boolean) => Promise<{ session: any; pairingCode: string; pairingExpiresAt: string }>;
     listSessions: () => Promise<any[]>;
     revokeSession: (sessionId: string) => Promise<any>;
+    automaticDelivery: (enabled?: boolean) => Promise<boolean>;
     pollNow: () => Promise<{ processed: number }>;
     listReferenceTakes: (reviewStatus?: 'pending' | 'approved' | 'rejected') => Promise<any[]>;
     reviewReferenceTake: (takeId: string, decision: 'approved' | 'rejected', notes?: string) => Promise<any>;
@@ -464,6 +470,7 @@ export interface WaviAPI {
     start:           (opts: Record<string, unknown>)     => Promise<Record<string, unknown>>;
     openExisting:    (restoreId: string)                 => Promise<{ ok: boolean }>;
     onProgress:      (cb: (data: Record<string, unknown>) => void) => void;
+    offProgress?:    (cb: (data: Record<string, unknown>) => void) => void;
   };
   on: (channel: string, listener: (...args: unknown[]) => void) => void;
   off: (channel: string, listener: (...args: unknown[]) => void) => void;
@@ -474,7 +481,7 @@ const remoteUnavailable = async (): Promise<never> => { throw new Error('Remote 
 const _stub: WaviAPI = {
   remote: {
     createPairing: remoteUnavailable, listSessions: remoteUnavailable, revokeSession: remoteUnavailable,
-    pollNow: remoteUnavailable, listReferenceTakes: remoteUnavailable, reviewReferenceTake: remoteUnavailable,
+    automaticDelivery: remoteUnavailable, pollNow: remoteUnavailable, listReferenceTakes: remoteUnavailable, reviewReferenceTake: remoteUnavailable,
   },
   auth: { getToken: _noop, setToken: _noop, clearToken: _noop },
   copilot: { toggle: _noop, getContext: _noop, runTool: _noop, chat: _noop, confirmTool: _noop },
@@ -541,4 +548,41 @@ const _stub: WaviAPI = {
   on: () => {},
   off: () => {},
 };
-export const api: WaviAPI = (window as any).waviAPI ?? _stub;
+type Listener = (...args: unknown[]) => void;
+type Bridge = Omit<WaviAPI, 'on' | 'off' | 'restore'> & {
+  on: (channel: string, listener: Listener) => (() => void) | undefined;
+  restore: Omit<WaviAPI['restore'], 'onProgress' | 'offProgress'>;
+};
+
+// Electron proxies the same function differently across contextBridge calls.
+// Match callbacks in the renderer; the returned disposer owns the IPC wrapper.
+export function rendererApi(bridge: Bridge): WaviAPI {
+  const listeners = new WeakMap<Listener, Map<string, () => void>>();
+  function off(channel: string, listener: Listener) {
+    const channels = listeners.get(listener);
+    channels?.get(channel)?.();
+    channels?.delete(channel);
+  }
+  function on(channel: string, listener: Listener) {
+    off(channel, listener);
+    const dispose = bridge.on(channel, listener);
+    if (!dispose) return;
+    const channels = listeners.get(listener) ?? new Map<string, () => void>();
+    channels.set(channel, dispose);
+    listeners.set(listener, channels);
+  }
+  return Object.freeze({
+    ...bridge, on, off,
+    restore: Object.freeze({
+      ...bridge.restore,
+      onProgress: (cb: (data: Record<string, unknown>) => void) => on('restore:progress', cb as Listener),
+      offProgress: (cb: (data: Record<string, unknown>) => void) => off('restore:progress', cb as Listener),
+    }),
+  });
+}
+
+const bridge = (window as Window & { waviBridge?: Bridge }).waviBridge;
+if (bridge && !window.waviAPI) {
+  Object.defineProperty(window, 'waviAPI', { value: rendererApi(bridge) });
+}
+export const api: WaviAPI = window.waviAPI ?? _stub;

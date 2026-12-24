@@ -47,7 +47,14 @@ export const MIX_EXPORT_RE = /^(mix(?:[ _-]+(?:v|version[ _-]*)?\d+)?|mixdown)\.
 
 export function findPreviewCandidate<T extends { file_path: string; modified_at?: string | null; local_status?: string | null }>(
   syncedFiles: T[], projectRoot: string, preference: 'preview' | 'latest-mix' = 'preview',
+  localProjectName?: string,
 ): T | null {
+  const isMix = (name: string) => {
+    if (MIX_EXPORT_RE.test(name)) return true;
+    if (!localProjectName || !name.toLowerCase().startsWith(localProjectName.toLowerCase())) return false;
+    const suffix = name.slice(localProjectName.length);
+    return /^[ _-]/.test(suffix) && MIX_EXPORT_RE.test(suffix.replace(/^[ _-]+/, ''));
+  };
   const isRootPreview = (file: T) => path.dirname(file.file_path) === projectRoot && PREVIEW_FILENAME_RE.test(path.basename(file.file_path));
   if (preference === 'preview') {
     const preview = syncedFiles.find(isRootPreview);
@@ -55,7 +62,7 @@ export function findPreviewCandidate<T extends { file_path: string; modified_at?
   }
   const candidates = preference === 'latest-mix' ? syncedFiles.filter(f => f.local_status !== 'missing') : syncedFiles;
   return candidates.filter(f => (preference === 'latest-mix' && isRootPreview(f)) ||
-    (MIX_EXPORT_RE.test(path.basename(f.file_path)) &&
+    (isMix(path.basename(f.file_path)) &&
       (path.dirname(f.file_path) === projectRoot ||
         /(?:^|[/\\])(?:exports?|mixes|bounces?|renders?)[/\\]/i.test(path.relative(projectRoot, f.file_path)))))
     .sort((a, b) => (b.modified_at ?? '').localeCompare(a.modified_at ?? '') ||

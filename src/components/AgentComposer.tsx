@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Mic, Square } from 'lucide-react';
+import { SampleAudition } from './SampleAudition';
+import type { ScoutQuery } from '../../electron/sampleScout/audition';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
@@ -10,6 +12,7 @@ import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
 type Stage = 'Requested' | 'Needs choice' | 'Needs detail' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Not found' | 'Not available' | 'Failed' | 'Unsupported' | 'Cancelled';
 type Receipt = {
+  scout?: ScoutQuery;
   id: number; text: string; stages: Stage[]; message?: string; evidence?: string[]; approval?: ActionProposalV1;
   // Two readings of an ambiguous request. Cleared on the first pick so a choice dispatches once.
   choices?: MeaningOption[];
@@ -61,6 +64,11 @@ export function AgentComposer() {
 
   useEffect(() => {
     let mounted = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelRefresh = () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+    };
     const refresh = () => {
       const generation = epoch.current;
       return api.projects.getAll().then(rows => {
@@ -71,8 +79,11 @@ export function AgentComposer() {
     // One listener does both jobs: the preload's off() cannot remove a wrapped listener,
     // so adding a second one here would leak another handler on every remount.
     const watcherEvent = (payload: unknown) => {
-      void refresh();
       if (!mounted) return;
+      refreshTimer ??= setTimeout(() => {
+        refreshTimer = undefined;
+        void refresh();
+      }, 500);
       const now = Date.now();
       setHintEvents(rows => recordEvent(rows, payload, now));
       setHintClock(now);
@@ -86,6 +97,7 @@ export function AgentComposer() {
     function clear(event?: unknown) {
       if ((event as { initial?: boolean } | undefined)?.initial) return;
       epoch.current++;
+      cancelRefresh();
       recorder.current?.();
       recorder.current = null;
       running.current = false;
@@ -107,6 +119,7 @@ export function AgentComposer() {
     window.addEventListener('wavi:room-command-project', roomContext);
     return () => {
       mounted = false;
+      cancelRefresh();
       epoch.current++;
       recorder.current?.();
       recorder.current = null;
@@ -192,6 +205,15 @@ export function AgentComposer() {
         if (typeof projectId === 'string') recentProject.current = projectId;
         if (action.tool === 'export_plugin_recipe' && result.receipt.filePath && typeof projectId === 'string') {
           lastRecipe.current = { projectId, path: result.receipt.filePath };
+        }
+        if (action.tool === 'find_samples' && typeof projectId === 'string') {
+          const { role, limit } = action.arguments;
+          const scout = {
+            projectId,
+            role: typeof role === 'string' ? role : undefined,
+            limit: typeof limit === 'string' ? Number(limit) : undefined,
+          };
+          setReceipts(rows => rows.map(row => row.id === id ? { ...row, scout } : row));
         }
         update(id, 'Verified', result.receipt.summary, result.receipt.evidence, undefined, result.receipt.filePath);
       } else if (result.status === 'seek_verified') {
@@ -454,6 +476,7 @@ export function AgentComposer() {
             </div>}
           </div>;
         })()}
+        {latest?.scout && <SampleAudition key={latest.id} query={latest.scout} />}
         {latest?.approval && <div className="mt-2 flex gap-2">
           <button className={control} disabled={busy} onClick={() => void execute(latest.id, latest.approval!)}>Approve</button>
           <button className={control} onClick={() => update(latest.id, 'Cancelled', 'Nothing was approved.')}>Cancel</button>

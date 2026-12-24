@@ -23,10 +23,9 @@ interface SettingsPageProps {
 
 export function SettingsPage({ onLogout }: SettingsPageProps) {
   const [autoStart, setAutoStart] = useState(false);
-  const [syncOnSave, setSyncOnSave] = useState(true);
-  const [chunkSizeMB, setChunkSizeMB] = useState(5);
   const [maxConcurrent, setMaxConcurrent] = useState(2);
-  const [planInfo, setPlanInfo] = useState<PlanInfo | null>(null);
+  const [planInfo, setPlanInfo] = useState<PlanInfo | null | undefined>(undefined);
+  const [planAttempt, setPlanAttempt] = useState(0);
   const [dawPaths, setDawPaths] = useState<Record<string, string>>({});
   const [syncPaused, setSyncPaused] = useState(false);
   const [systemPause, setSystemPause] = useState<'auth' | 'limit' | null>(null);
@@ -45,29 +44,41 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
   useEffect(() => {
     Promise.all([
       api.settings.get('autoStart'),
-      api.settings.get('syncOnSave'),
-      api.settings.get('chunkSizeMB'),
       api.settings.get('maxConcurrent'),
       api.settings.get('dawPaths'),
-    ]).then(([a, s, c, m, d]) => {
+    ]).then(([a, m, d]) => {
       if (a !== undefined) setAutoStart(a);
-      if (s !== undefined) setSyncOnSave(s);
-      if (c !== undefined) setChunkSizeMB(c);
       if (m !== undefined) setMaxConcurrent(m);
       if (d !== undefined) setDawPaths(d ?? {});
     });
-
-    // Fetch plan + usage
-    api.auth.getToken().then(async (token) => {
-      if (!token) return;
-      try {
-        const res = await fetch(`${window.waviAPI.config.apiBase}/desktop/index`, {
-          headers: { Authorization: `Bearer ${token}`, 'X-Desktop-Action': 'plan' },
-        });
-        if (res.ok) setPlanInfo(await res.json());
-      } catch { /* non-fatal */ }
-    });
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
+    let active = true;
+    setPlanInfo(undefined);
+    async function loadPlan() {
+      const token = await api.auth.getToken();
+      if (!token) return null;
+      const res = await fetch(`${api.config.apiBase}/desktop/index`, {
+        headers: { Authorization: `Bearer ${token}`, 'X-Desktop-Action': 'plan' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data?.usage && data?.limits ? data as PlanInfo : null;
+    }
+    loadPlan().catch(() => null).then(plan => {
+      clearTimeout(timeout);
+      if (active) setPlanInfo(plan);
+    });
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [planAttempt]);
 
   const handleLogout = async () => {
     setSignOutError(null);
@@ -81,6 +92,7 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
 
   const Toggle = ({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) => (
     <button
+      aria-label="Launch at login" role="switch" aria-checked={value}
       onClick={() => onChange(!value)}
       className={`relative w-10 h-5 rounded-full transition-colors ${value ? 'bg-primary' : 'bg-layer-3'}`}
     >
@@ -98,30 +110,11 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
         {/* Sync settings */}
         <Section title="Sync" icon={<Cpu className="w-4 h-4 text-primary" />}>
           <SettingRow
-            label="Sync on save"
-            description="Automatically queue upload whenever a project file is saved"
-          >
-            <Toggle value={syncOnSave} onChange={(v) => { setSyncOnSave(v); api.settings.set('syncOnSave', v); }} />
-          </SettingRow>
-          <SettingRow
-            label="Chunk size"
-            description="Upload chunk size for resumable uploads"
-          >
-            <select
-              value={chunkSizeMB}
-              onChange={(e) => { const v = Number(e.target.value); setChunkSizeMB(v); api.settings.set('chunkSizeMB', v); }}
-              className="bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-primary/50"
-            >
-              {[1, 2, 5, 10, 20].map((n) => (
-                <option key={n} value={n}>{n} MB</option>
-              ))}
-            </select>
-          </SettingRow>
-          <SettingRow
             label="Max concurrent uploads"
             description="Number of files uploaded simultaneously"
           >
             <select
+              aria-label="Max concurrent uploads"
               value={maxConcurrent}
               onChange={(e) => { const v = Number(e.target.value); setMaxConcurrent(v); api.settings.set('maxConcurrent', v); }}
               className="bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-primary/50"
@@ -251,7 +244,12 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
                   </div>
                 </>
               );
-            })() : (
+            })() : planInfo === null ? (
+              <div role="status" className="flex items-center justify-between text-xs text-fg-secondary">
+                Plan and storage details unavailable.
+                <button className="text-primary" onClick={() => setPlanAttempt(n => n + 1)}>Retry plan</button>
+              </div>
+            ) : (
               <p className="text-xs text-fg-quaternary">Loading plan info…</p>
             )}
           </div>
@@ -343,7 +341,6 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
           </div>
         </div>
 
-        <p className="text-center text-meta text-fg-quaternary">Wavi Studio v1.0.0</p>
       </div>
     </div>
   );

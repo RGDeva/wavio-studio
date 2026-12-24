@@ -14,6 +14,7 @@ declare global {
       getProjectContext: () => Promise<ProjectContext | null>;
       runTool: (toolName: string, params: Record<string, unknown>) => Promise<ToolOutput>;
       chat: (messages: Array<{ role: string; content: string }>, context: ProjectContext | null) => Promise<CopilotChatReply>;
+      revealRoomWav: (filePath: string) => Promise<boolean>;
       on: (channel: string, cb: (...args: unknown[]) => void) => void;
       off: (channel: string, cb: (...args: unknown[]) => void) => void;
     };
