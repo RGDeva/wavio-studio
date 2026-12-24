@@ -23,6 +23,12 @@ export interface WatcherEvent {
   role?: string;
   candidateId?: string;
   timestamp: string;
+  /**
+   * True when the file was found by the one-time scan of a folder's existing files (on start or
+   * when a folder is added), not by a live change. Lets proactive passes tell "already on disk"
+   * from "just written" without guessing from modification times.
+   */
+  fromScan?: boolean;
 }
 
 const EXPORT_FOLDER_NAMES = new Set(['exports', 'export', 'bounces', 'bounce', 'stems', 'stem', 'masters', 'master', 'mixes', 'mix', 'renders', 'render']);
@@ -257,9 +263,9 @@ export class WatcherManager {
             // Existing files: run through stabilization before processing
             // (avoids acting on partially-written files from a previous session)
             if (DEPENDENCY_EXTENSIONS.has(ext)) {
-              this.stableFile(abs, () => this.handleFileEvent('add', abs));
+              this.stableFile(abs, () => this.handleFileEvent('add', abs, true));
             } else {
-              this.handleFileEvent('add', abs);
+              this.handleFileEvent('add', abs, true);
             }
             totalFiles++;
             batch++;
@@ -277,13 +283,13 @@ export class WatcherManager {
     }
   }
 
-  private handleFileEvent(event: 'add' | 'change' | 'unlink', filePath: string) {
+  private handleFileEvent(event: 'add' | 'change' | 'unlink', filePath: string, fromScan = false) {
     const ext = path.extname(filePath).toLowerCase();
 
     if (DAW_EXTENSIONS.has(ext)) {
       this.handleProjectFile(event, filePath);
     } else if (DEPENDENCY_EXTENSIONS.has(ext)) {
-      this.handleDependencyFile(event, filePath);
+      this.handleDependencyFile(event, filePath, fromScan);
     }
   }
 
@@ -367,7 +373,7 @@ export class WatcherManager {
     setTimeout(() => this.scanDir(path.dirname(filePath), 0), 2000);
   }
 
-  private async handleDependencyFile(event: 'add' | 'change' | 'unlink', filePath: string) {
+  private async handleDependencyFile(event: 'add' | 'change' | 'unlink', filePath: string, fromScan = false) {
     if (event === 'unlink') {
       // Mark missing immediately; reconciliation runs on the next 'add' event
       // (chokidar fires unlink then add for renames within watched folders)
@@ -613,7 +619,7 @@ export class WatcherManager {
         }
       });
     } else {
-      this.onEvent({ type: 'dependency_found', filePath, projectId, timestamp: now });
+      this.onEvent({ type: 'dependency_found', filePath, projectId, timestamp: now, ...(fromScan ? { fromScan: true } : {}) });
     }
   }
 
@@ -720,7 +726,8 @@ export class WatcherManager {
       if (entry.isDirectory()) {
         await this.scanDir(fullPath, depth + 1);
       } else if (entry.isFile() && DEPENDENCY_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
-        this.stableFile(fullPath, () => this.handleFileEvent('add', fullPath));
+        // Files already beside the project when it was added or saved: a scan, not a live write.
+        this.stableFile(fullPath, () => this.handleFileEvent('add', fullPath, true));
       }
     }
   }

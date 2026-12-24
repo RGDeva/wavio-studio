@@ -192,6 +192,19 @@ describe('sample rank pool', () => {
     expect(hanging.stats().workersStarted).toBe(2);
   });
 
+  it('stops a worker that finished starting after its only job was cancelled', async () => {
+    const startup = testPool({ idleMs: 100 });
+    const controller = new AbortController();
+    const pending = startup.rank(projectId, manifest, { signal: controller.signal });
+    // Cancelled while the worker is still starting: there is no ready worker to stop yet.
+    expect(startup.stats()).toMatchObject({ workersStarted: 1, workersReady: 0 });
+    controller.abort();
+    expect(await pending).toEqual({ status: 'unavailable', reason: RANK_CANCELLED });
+    await vi.waitFor(() => expect(startup.stats().workersReady).toBe(1), { timeout: 5000 });
+    // With nothing to run, the idle stop ends it instead of leaving a thread and a DB connection open.
+    await vi.waitFor(() => expect(startup.stats().workersTerminated).toBe(1), { timeout: 2000 });
+  });
+
   it('drops a queued job on cancel, and an already aborted signal never queues', async () => {
     const queued = testPool();
     const running = new AbortController();
