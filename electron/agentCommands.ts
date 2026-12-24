@@ -5,6 +5,22 @@ import {
   baselineBefore, collaboratorActivity, crossDawBlockers, missingDependencies, projectSummary, type RecentAction,
 } from './projectIntelligence/intelligence';
 
+/** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
+export function readableTime(value: string): string {
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value
+    : parsed.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+export function readableSize(bytes: number | null | undefined): string {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes < 0) return 'size unknown';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB'];
+  let size = bytes / 1024, unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1; }
+  return `${size >= 10 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
+}
+
 export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private_link'
   | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics'
   | 'list_stems' | 'open_in_ableton' | 'list_unresolved_comments' | 'list_recent_projects' | 'download_activity'
@@ -211,12 +227,12 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         return { status: 'not_found', reason: tool === 'diff_versions' ? 'Two confirmed project versions are required.' : 'No confirmed project version is indexed.' };
       }
       if (tool === 'find_latest_version') {
-        return receipt(`Latest indexed version of ${project.name}: ${latest.label}, ${latest.created_at}.`, [latest.id]);
+        return receipt(`Latest indexed version of ${project.name}: ${latest.label}, ${readableTime(latest.created_at)}.`, [latest.id]);
       }
       const content = previous.checksum && latest.checksum
         ? (previous.checksum === latest.checksum ? 'The project-file checksums match.' : 'The project-file checksums differ.')
         : 'One or both checksums are unavailable.';
-      return receipt(`Indexed version comparison for ${project.name}: ${previous.label} (${previous.created_at}, ${previous.file_size} bytes) → ${latest.label} (${latest.created_at}, ${latest.file_size} bytes). ${content} Track/plugin edits are not available.`,
+      return receipt(`Indexed version comparison for ${project.name}: ${previous.label} (${readableTime(previous.created_at)}, ${readableSize(previous.file_size)}) → ${latest.label} (${readableTime(latest.created_at)}, ${readableSize(latest.file_size)}). ${content} Track/plugin edits are not available.`,
         [previous.id, latest.id]);
     }
     if (tool !== 'prepare_fl_studio_package' && tool !== 'create_private_link') {

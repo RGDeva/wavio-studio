@@ -88,10 +88,16 @@ export function crossDawBlockers(manifest: ProjectManifest, targetDawId?: string
   const lines = targets.map((entry) => `${entry.targetDisplayName}: ${entry.tier === 'stems' ? 'stems, MIDI and tempo only' : entry.tier === 'render' ? 'a single mixdown only' : entry.tier === 'none' ? 'nothing usable' : entry.tier}`);
   const missing = manifest.missingResources.map((resource) => resource.name);
   const losses = targets[0]?.losses ?? [];
+  // The opening sentence already says another DAW can't open the file, so that loss is not
+  // repeated. Only the first letter is lowered so names like DAW and MIDI keep their case.
+  const handoffLosses = losses
+    .filter((loss) => !/original project file cannot be opened/i.test(loss))
+    .map((loss) => loss.replace(/\.$/, '').split(' — ')[0])
+    .map((loss) => /^[A-Z][A-Z]/.test(loss) ? loss : loss.charAt(0).toLowerCase() + loss.slice(1));
   const summary = [
     `${manifest.projectName} is ${/^(?:[aeiou]|FL\b)/i.test(sourceName) ? 'an' : 'a'} ${sourceName} project. Another DAW can’t open the ${sourceName} file; Wavi hands off stems instead of converting it.`,
     lines.length ? `${lines.join('. ')}.` : '',
-    losses.length ? `Lost in a handoff: ${list(losses.map((loss) => loss.replace(/\.$/, '').toLowerCase()))}.` : '',
+    handoffLosses.length ? `Lost in a handoff: ${list(handoffLosses)}.` : '',
     missing.length ? `Fix first: ${list(missing)} ${missing.length === 1 ? 'is' : 'are'} missing.` : '',
   ].filter(Boolean).join(' ');
   return { status: 'verified', summary, evidence: [`manifest:${manifest.generatedAt}`, ...targets.map((entry) => `${entry.targetDawId}:${entry.tier}`)] };
