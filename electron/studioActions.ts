@@ -107,6 +107,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   list_unresolved_comments: object({ projectId }),
   list_recent_projects: object({}),
   download_activity: object({ projectId, linkId: text(128) }, ['projectId']),
+  find_samples: object({ projectId, role: text(40), limit: { type: 'string', maxLength: 2, pattern: '^[1-9][0-9]?$' } }, ['projectId']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -118,6 +119,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'project_summary' ? ['read_project_file', 'read_installed_plugin_names', 'read_review_notes']
     : tool === 'cross_daw_blockers' ? ['read_project_file']
     : tool === 'collaborator_activity' ? ['read_review_notes']
+    : tool === 'find_samples' ? ['read_project_file', 'read_sample_library']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

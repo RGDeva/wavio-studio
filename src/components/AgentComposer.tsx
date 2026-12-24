@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Mic, Square } from 'lucide-react';
+import { ArrowUp, Mic, Square, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
@@ -33,6 +33,9 @@ export function AgentComposer() {
   const [busy, setBusy] = useState(false);
   const [voice, setVoice] = useState<'idle' | 'starting' | 'recording' | 'transcribing'>('idle');
   const [voiceMessage, setVoiceMessage] = useState('');
+  // One quiet Sample Scout hint for the selected project. Clicking fills the input; nothing runs on its own.
+  const [suggestion, setSuggestion] = useState<{ projectId: string; text: string; command: string } | null>(null);
+  const dismissedSuggestions = useRef(new Set<string>());
   const inputRef = useRef<HTMLInputElement>(null);
   const recorder = useRef<null | (() => Uint8Array)>(null);
   const epoch = useRef(0);
@@ -74,6 +77,7 @@ export function AgentComposer() {
       recentProject.current = '';
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
+      setSuggestion(null); dismissedSuggestions.current.clear();
       void refresh();
     }
     void refresh();
@@ -97,6 +101,15 @@ export function AgentComposer() {
 
   useEffect(() => {
     void api.agent.selectProject(target || null).catch(() => {});
+  }, [target]);
+
+  useEffect(() => {
+    let current = true;
+    setSuggestion(null);
+    if (target) void api.agent.sampleSuggestion(target).then(result => {
+      if (current && result && !dismissedSuggestions.current.has(`${target}:${result.command}`)) setSuggestion({ projectId: target, ...result });
+    }).catch(() => {});
+    return () => { current = false; };
   }, [target]);
 
   useEffect(() => {
@@ -333,6 +346,18 @@ export function AgentComposer() {
           </button>
           <button type="submit" aria-label="Run command" disabled={busy || !!latest?.approval || !input.trim()} className={control}><ArrowUp size={16} /></button>
         </form>
+        {suggestion && suggestion.projectId === target && !input && !latest?.approval && !latest?.choices && (
+          <div className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+            <button type="button" className="cursor-pointer truncate text-left hover:text-foreground" title={`Fill in “${suggestion.command}”`}
+              onClick={() => { setInput(suggestion.command); inputRef.current?.focus(); }}>
+              {suggestion.text}
+            </button>
+            <button type="button" aria-label="Dismiss sample suggestion" className="cursor-pointer shrink-0 rounded p-0.5 hover:text-foreground"
+              onClick={() => { dismissedSuggestions.current.add(`${suggestion.projectId}:${suggestion.command}`); setSuggestion(null); }}>
+              <X size={12} />
+            </button>
+          </div>
+        )}
         {(voice !== 'idle' || voiceMessage) && <p role="status" className="mt-1 text-xs text-muted-foreground">
           {voice === 'recording' ? 'Recording on this device…' : voice === 'transcribing' ? 'Transcribing on this device…' : voice === 'starting' ? 'Waiting for microphone…' : voiceMessage}
         </p>}

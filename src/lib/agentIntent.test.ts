@@ -250,3 +250,28 @@ describe('cross-DAW and link phrasing parity with Wavi Agent', () => {
     expect(matchAgentIntent('Show me how this link performed.')).toEqual({ tool: 'link_listener_analytics' });
   });
 });
+
+describe('Sample Scout requests', () => {
+  it.each([
+    ['Find samples that fit this session.', undefined],
+    ['find me a kick that fits', 'kick'],
+    ['Any vocal chops in key?', 'vocal chop'],
+    ['What samples would work here?', undefined],
+    ['um, find me a snare sample that works with this beat', 'snare'],
+    ['Find drums that fit', 'drums'],
+    ['Find melodic samples that fit', 'melodic'],
+    ['Do I have any 808s in key?', '808'],
+    ['What loops would work here?', 'loop'],
+    ['Suggest some hi hats that fit', 'hat'],
+    ['Find samples for this session', undefined],
+    ['Sample suggestions', undefined],
+  ])('routes %s to find_samples with role %s', (utterance, role) => {
+    expect(matchAgentIntent(utterance)).toEqual(role ? { tool: 'find_samples', fields: { role } } : { tool: 'find_samples' });
+  });
+
+  it('does not read other things that "fit" as a sample search', () => {
+    expect(matchAgentIntent('Find me a plugin that fits')).not.toMatchObject({ tool: 'find_samples' });
+    expect(matchAgentIntent('Am I missing any samples?')).toEqual({ tool: 'missing_dependencies' });
+    expect(matchAgentIntent('Show me all the vocal stems.')).toMatchObject({ tool: 'list_stems' });
+  });
+});
