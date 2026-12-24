@@ -29,6 +29,12 @@ const samples = (projectId: string, measuredAt = at(13, 15)) => ({
   ],
 });
 
+/** What electron/takeReview/takeInsight.ts sends for new takes Take Review would flag. */
+const takes = (projectId: string, measuredAt = at(14, 20)) => ({
+  type: 'take_insight', projectId, source: 'Lead Vox', key: 'def456', measuredAt,
+  takes: [{ name: 'Lead Vox take 5', problems: ['Clipped'] }, { name: 'Lead Vox take 6', problems: ['Too quiet', 'Inconsistent level'] }],
+});
+
 describe('insight log', () => {
   it('keeps only well-formed insight events and never a full path', () => {
     expect(insightFromEvent(bounce('p1', 'Mix v3.wav'))).toEqual({ kind: 'bounce', projectId: 'p1', measuredAt: at(11, 42),
@@ -63,6 +69,23 @@ describe('insight log', () => {
     expect(insightFromEvent({ ...base, tempo: { bpm: 92, provenance: 'guessed' } })).toBeNull();
     expect(insightFromEvent({ ...base, samples: [base.samples[0], { ...base.samples[1], matches: [] }] })).toBeNull();
     expect(insightFromEvent({ ...base, measuredAt: 'soon' })).toBeNull();
+  });
+
+  it('keeps a take insight as take names and Take Review labels only', () => {
+    expect(insightFromEvent(takes('p1'))).toEqual({ kind: 'takes', projectId: 'p1', measuredAt: at(14, 20), source: 'Lead Vox',
+      takes: [{ name: 'Lead Vox take 5', problems: ['Clipped'] }, { name: 'Lead Vox take 6', problems: ['Too quiet', 'Inconsistent level'] }] });
+    // A path that slipped into a name is cut to the last part.
+    const pathy = takes('p1');
+    pathy.takes[0].name = '/Users/sam/Music/Glass Harbor/Recordings/Lead Vox take 5';
+    expect(JSON.stringify(insightFromEvent(pathy))).not.toMatch(/Users|Recordings/);
+    const base = takes('p1');
+    expect(insightFromEvent({ ...base, takes: [] })).toBeNull();
+    expect(insightFromEvent({ ...base, source: '' })).toBeNull();
+    expect(insightFromEvent({ ...base, measuredAt: 'later' })).toBeNull();
+    expect(insightFromEvent({ ...base, takes: [{ name: 'Lead Vox take 5', problems: [] }] })).toBeNull();
+    // Only Take Review's own labels: no judgement of the performance can be logged.
+    expect(insightFromEvent({ ...base, takes: [{ name: 'Lead Vox take 5', problems: ['Pitchy'] }] })).toBeNull();
+    expect(insightFromEvent({ ...base, takes: [{ name: 'Lead Vox take 5', problems: ['Noisy'] }] })).toBeNull();
   });
 
   it('lists a project newest first and filters by project', () => {
@@ -133,6 +156,21 @@ describe('recent_insights receipt', () => {
     expect(evidence[0]).toBe('1:15 PM | samples that fit | tempo 92 BPM, observed; key A minor, inferred | '
       + 'Kick Punchy 92 BPM.wav: tempo 92 matches (inferred: file name); Shaker Loop 92 BPM.wav: tempo 92 matches (inferred: file name) | '
       + 'ranked from your indexed library, nothing downloaded, generated or moved');
+  });
+
+  it('names new takes and their problems with Take Review wording, and says it never judges performance', () => {
+    const log = createInsightLog({ now: () => NOW });
+    log.record(stems('p1'));
+    log.record(takes('p1'));
+    const { summary, evidence } = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(summary).toBe('Since 12:05 PM Wavi noticed 2 things in Glass Harbor: '
+      + 'new Lead Vox takes to check (Clipped: Lead Vox take 5; Too quiet: Lead Vox take 6; Inconsistent level: Lead Vox take 6); '
+      + 'new stems in Stems 2 (none of 8 checks fail, 1 warning). ' + LOG_SCOPE);
+    expect(evidence[0]).toBe('2:20 PM | new takes | Lead Vox | Clipped: Lead Vox take 5; Too quiet: Lead Vox take 6; Inconsistent level: Lead Vox take 6 | '
+      + 'measured as Take Review measures; Wavi measures level, clipping and noise, not performance');
+    const single = createInsightLog({ now: () => NOW });
+    single.record({ ...takes('p1'), takes: [{ name: 'Lead Vox take 5', problems: ['Clipped'] }] });
+    expect(recentInsightsReceipt('Glass Harbor', single.snapshot('p1'), 10, NOW).summary).toContain('new Lead Vox take to check (Clipped: Lead Vox take 5)');
   });
 
   it('says plainly when nothing was noticed, and that the log covers only this run', () => {

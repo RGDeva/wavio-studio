@@ -25,6 +25,7 @@ import { createRecipeService } from './pluginRecipes/recipeService';
 import type { MixFileRow } from './mixCheck/mixCheck';
 import { createBounceInsight } from './mixCheck/bounceInsight';
 import { createStemInsight } from './mixCheck/stemInsight';
+import { createTakeInsight } from './takeReview/takeInsight';
 import { MAX_PROJECT_BYTES as MISSING_ON_SAVE_MAX_BYTES, createMissingOnSave } from './projectIntelligence/missingOnSave';
 import { createInsightLog } from './insights/insightLog';
 import { createSampleInsight } from './sampleScout/sampleInsight';
@@ -288,6 +289,24 @@ const stemInsight = createStemInsight({
     const row = getProjectById(projectId) as { project_name?: string; file_path?: string } | undefined;
     return row?.project_name ? { name: row.project_name, root: row.file_path ? path.dirname(row.file_path) : undefined } : null;
   },
+  projectFiles: projectId => getFilesByProject(projectId) as MixFileRow[],
+  analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
+  send: event => {
+    // Logged even with the window closed: Studio measured it either way.
+    insightLog.record(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
+  },
+  log: message => mainLog(message),
+});
+// Take Insight: while tracking, once a new take has stopped growing, measure it the way Take
+// Review does and send a hint only when Take Review would flag it. Same pool, background
+// priority and one-folder-at-a-time rule as Stem Insight; clean takes send nothing, and a
+// source gets at most one hint a minute.
+const takeInsight = createTakeInsight({
+  now: () => Date.now(),
+  setTimer: (run, ms) => setTimeout(run, ms),
+  clearTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
   projectFiles: projectId => getFilesByProject(projectId) as MixFileRow[],
   analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
   send: event => {
@@ -730,6 +749,8 @@ app.whenReady().then(async () => {
     void bounceInsight.handle(event);
     // Stem exports settle as a folder, then get one background Stem Check; same rule.
     stemInsight.handle(event);
+    // New takes settle (stop growing), then get one background measurement; same rule.
+    takeInsight.handle(event);
     // Background read of a saved project for missing plugins and files; same rule.
     void missingOnSave.handle(event);
 
@@ -1656,6 +1677,7 @@ function clearDesktopSession() {
   contributionOps.clear();   // …and every retained contribution operation key
   bounceInsight.reset();     // a measurement started for the old session is not sent
   stemInsight.reset();      // …nor a stem check
+  takeInsight.reset();       // …nor a take measurement or a take hint held for its rate limit
   missingOnSave.reset();     // …nor a missing-items list read for it
   sampleInsight.reset();     // …nor a library ranking queued for it
   insightLog.reset();        // …and what they found stays with the old session
@@ -2601,7 +2623,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); insightLog.reset(); phoneHandoff.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); insightLog.reset(); phoneHandoff.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }

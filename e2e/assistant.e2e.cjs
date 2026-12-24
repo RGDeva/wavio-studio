@@ -54,6 +54,25 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     console.log('STEM-HINT', stemHint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator(AGENT).screenshot({ path: path.join(out, '05-stem-hint.png') });
   }
+  // The producer records another vocal take while Studio is open, with the gain too hot. The file
+  // grows in chunks the way a DAW writes a recording. Studio waits until its size holds, measures it
+  // the way Take Review does in the background and offers the problem. A clean take would send nothing.
+  // A clipped take ranks above the stem hint, so it shows without dismissing anything.
+  if (!process.env.E2E_SKIP_TAKES) {
+    const takePath = path.join(project, 'Recordings', 'Lead Vox take 5.wav');
+    const recorded = sineWav(330, 4, 1.2);
+    const chunk = Math.ceil(recorded.length / 4);
+    fs.writeFileSync(takePath, recorded.subarray(0, chunk));
+    for (let at = chunk; at < recorded.length; at += chunk) {
+      await win.waitForTimeout(1000);
+      fs.appendFileSync(takePath, recorded.subarray(at, at + chunk));
+    }
+    await win.waitForFunction(sel => /Clipped: Lead Vox take 5/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 45000 }).catch(() => undefined);
+    const takeHint = await win.locator(AGENT).innerText().catch(() => '');
+    if (!/Clipped: Lead Vox take 5/.test(takeHint)) console.log('TAKE-HINT-MISSING: no take hint appeared for the clipped take');
+    console.log('TAKE-HINT', takeHint.replace(/\s+/g, ' ').slice(0, 300));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '06-take-hint.png') });
+  }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];
   for (const [index, command] of commands.entries()) {

@@ -41,8 +41,8 @@ export const SESSION_GAP_MS = 2 * 60 * 60 * 1000;
 export const TAKE_REVIEW_HONESTY = 'Wavi measures level, clipping and noise, not performance.';
 
 export type TakeFlag = 'clipped' | 'too_quiet' | 'noisy' | 'very_short' | 'inconsistent_level';
-const FLAG_ORDER: TakeFlag[] = ['clipped', 'too_quiet', 'noisy', 'very_short', 'inconsistent_level'];
-const FLAG_LABEL: Record<TakeFlag, string> = {
+export const FLAG_ORDER: TakeFlag[] = ['clipped', 'too_quiet', 'noisy', 'very_short', 'inconsistent_level'];
+export const FLAG_LABEL: Record<TakeFlag, string> = {
   clipped: 'Clipped', too_quiet: 'Too quiet', noisy: 'Noisy', very_short: 'Very short', inconsistent_level: 'Inconsistent level',
 };
 
@@ -58,7 +58,7 @@ export type TakeObserved = { summary: string; evidence: string[] };
 export type TakeFailure = { status: 'not_found' | 'unsupported' | 'unavailable' | 'denied'; reason: string; evidence?: string[] };
 
 const AUDIO = /\.(wav|wave|aiff?|aifc|flac|mp3|m4a|aac|ogg|opus)$/i;
-const MEASURABLE = /\.(wav|wave|aiff?|aifc)$/i;
+export const MEASURABLE = /\.(wav|wave|aiff?|aifc)$/i;
 /** Words that make a numbered file a sample, not a take ("Kick 01.wav"). */
 const SAMPLE_WORDS = new Set(['kick', 'snare', 'clap', 'hat', 'hats', 'hihat', 'hh', 'perc', '808', 'loop', 'loops', 'fx', 'sfx', 'riser', 'impact', 'shot', 'oneshot', 'crash', 'ride', 'tom', 'sample', 'samples']);
 /**
@@ -269,7 +269,7 @@ const readableRange = (start: number, end: number) => {
   return new Date(start).toDateString() === new Date(end).toDateString() ? `${readable(start)} to ${clock(end)}` : `${readable(start)} to ${readable(end)}`;
 };
 const list = (names: string[], limit = 6) => names.length <= limit ? names.join(', ') : `${names.slice(0, limit).join(', ')} and ${names.length - limit} more`;
-const takeName = (file: MixFileRow) => file.file_name.replace(/\.[^.]+$/, '');
+export const takeName = (file: MixFileRow) => file.file_name.replace(/\.[^.]+$/, '');
 
 function evidenceLine(entry: MeasuredTake): string {
   const { analysis, take, flags } = entry;
