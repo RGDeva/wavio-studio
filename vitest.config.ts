@@ -88,7 +88,7 @@ export default defineConfig({
       'electron/adapters/flMidi.test.ts',
       'electron/flRoomSeek.test.ts',
       'electron/roomContributionLookup.test.ts', 'electron/projectManifest/projectManifest.test.ts',
-    'electron/projectIntelligence/intelligence.test.ts', 'electron/workflows/workflows.test.ts',
+    'electron/projectIntelligence/intelligence.test.ts', 'electron/projectIntelligence/missingOnSave.test.ts', 'electron/workflows/workflows.test.ts',
       'electron/sampleScout/sampleScout.test.ts',
       'electron/mixCheck/analysis.test.ts',
       'electron/mixCheck/mixCheck.test.ts',

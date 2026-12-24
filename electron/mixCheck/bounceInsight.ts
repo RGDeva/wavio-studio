@@ -45,7 +45,8 @@ export interface BounceInsightDeps {
   checksum: (filePath: string) => Promise<string | null>;
   /** The id of a version already recorded for this exact content, if any. Never invented. */
   versionIdFor?: (projectId: string, filePath: string, checksum: string) => string | null;
-  analyze: (filePath: string, options: { maxDurationSeconds: number }) => Promise<AnalysisResult>;
+  /** Called with priority 'background' so the shared pool runs a producer's own checks first. */
+  analyze: (filePath: string, options: { maxDurationSeconds: number; priority: 'background' }) => Promise<AnalysisResult>;
   send: (event: BounceInsightEvent) => void;
   log?: (message: string) => void;
 }
@@ -99,9 +100,9 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
   // Content already measured (checksum) or versions already reported, so each gets one insight.
   const seen = new Set<string>();
   let generation = 0;
-  // Background passes run one at a time. The shared analysis pool is FIFO with one
-  // worker, so a background pass can make a producer's own check wait; keeping it to
-  // one job at a time bounds that wait to a single measurement.
+  // Background passes run one at a time. The shared analysis pool queues them behind
+  // any user check, but cannot pre-empt one already running, so keeping to one job
+  // at a time bounds a producer's wait to the remainder of a single measurement.
   let chain: Promise<void> = Promise.resolve();
 
   const remember = (key: string) => {
@@ -119,7 +120,7 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     const keys = [`checksum:${checksum}`, ...(versionId ? [`version:${versionId}`] : [])];
     if (keys.some(key => seen.has(key))) return;
     keys.forEach(remember);
-    const result = await deps.analyze(candidate.filePath, { maxDurationSeconds: MAX_INSIGHT_SECONDS });
+    const result = await deps.analyze(candidate.filePath, { maxDurationSeconds: MAX_INSIGHT_SECONDS, priority: 'background' });
     if (started !== generation) return;
     if (result.status !== 'verified') {
       // Unsupported encodings and over-long files land here too. Nothing is sent; the plain hint stays.
