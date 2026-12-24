@@ -183,6 +183,8 @@ describe('headline wording', () => {
       check('bit_depth', 'warn', '16-bit (24-bit preferred)'), ...Array.from({ length: 6 }, (_, n) => check(`ok${n}`, 'pass', '')),
     ];
     expect(deliveryHeadline(checks)).toBe('2 of 9 checks fail: clipping (8800 runs) and true peak (+0.0 dBTP, limit -1.0). 1 warning: 16-bit (24-bit preferred).');
+    const single = [check('clipping', 'fail', 'clipping (8800 runs)'), ...Array.from({ length: 8 }, (_, n) => check(`ok${n}`, 'pass', ''))];
+    expect(deliveryHeadline(single)).toBe('1 of 9 checks fails: clipping (8800 runs).');
     expect(DELIVERY_DISCLAIMER).toBe("Checked against common delivery guidance, not a specific distributor's contract.");
   });
 

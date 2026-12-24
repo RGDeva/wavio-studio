@@ -246,7 +246,7 @@ export function deliveryHeadline(checks: DeliveryCheck[]): string {
   const unknowns = checks.filter(check => check.status === 'unknown');
   const total = checks.length;
   const parts = [
-    fails.length ? `${fails.length} of ${total} checks fail: ${list(fails.map(check => check.short))}.`
+    fails.length ? `${fails.length} of ${total} ${fails.length === 1 ? 'checks fails' : 'checks fail'}: ${list(fails.map(check => check.short))}.`
       : warns.length || unknowns.length ? `None of the ${total} checks fail.` : `All ${total} checks pass.`,
   ];
   if (warns.length) parts.push(`${plural(warns.length, 'warning')}: ${list(warns.map(check => check.short))}.`);
