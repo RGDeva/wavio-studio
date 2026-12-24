@@ -62,6 +62,10 @@ it('only applies asynchronous analysis to the matching imported revision', () =>
     expect(getAudioFacts(imported.id)).toBeUndefined();
     expect(updateImportedAudioMetadata(imported.id, 'original', 140, 'D major', 12)).toBe(false);
     expect(getFileById(imported.id)).toMatchObject({ checksum: 'replacement', bpm: 120, duration: 10 });
+    updateFileSyncStatus(imported.id, 'synced', 'url', 'asset', {
+      checksum: 'third', size: 30, modifiedAt: '2026-10-03', bpm: 80, keyNote: 'B minor', duration: 15,
+    });
+    expect(getFileById(imported.id)).toMatchObject({ checksum: 'third', bpm: 120, key_note: 'C major', duration: 10 });
   } finally {
     db.close();
   }

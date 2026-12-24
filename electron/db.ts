@@ -1028,16 +1028,14 @@ export function updateFileSyncStatus(id: string, status: string, cloudUrl?: stri
   checksum: string; size: number; modifiedAt: string; bpm: number | null; keyNote: string | null; duration: number | null;
 }) {
   if (uploaded) {
-    db.prepare(`
-      UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?,
-        bpm = CASE WHEN checksum = @checksum THEN COALESCE(bpm, @bpm) ELSE @bpm END,
-        key_note = CASE WHEN checksum = @checksum THEN COALESCE(key_note, @key) ELSE @key END,
-        duration = CASE WHEN checksum = @checksum THEN COALESCE(duration, @duration) ELSE @duration END
-      WHERE id = @id
-    `)
-      .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, {
-        checksum: uploaded.checksum, bpm: uploaded.bpm, key: uploaded.keyNote, duration: uploaded.duration, id,
-      });
+    db.transaction(() => {
+      // Retire old inferred fields before filling gaps from the uploaded revision.
+      db.prepare(`
+        UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?
+        WHERE id = ?
+      `).run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, id);
+      updateImportedAudioMetadata(id, uploaded.checksum, uploaded.bpm, uploaded.keyNote, uploaded.duration);
+    })();
   } else {
     db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
       .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);
