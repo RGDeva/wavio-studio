@@ -28,7 +28,8 @@ it('waits through long same-size edits and ignores hidden and backup exports on 
     expect(observed).not.toHaveBeenCalled();
   }
   vi.advanceTimersByTime(1500);
-  expect(observed.mock.calls).toEqual([['add', file]]);
+  // A project scan reports files already on disk, so it marks them as found by a scan.
+  expect(observed.mock.calls).toEqual([['add', file, true]]);
   await watcher.stopAll();
 });
 
