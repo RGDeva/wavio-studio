@@ -84,6 +84,8 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'list_unresolved_comments', 'link_listener_analytics', 'download_activity',
   'find_samples', 'check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes',
   'compare_mix_versions',
+  // The phone reads the report text only: the executor answers a remote preview without an approval token.
+  'preview_session_report',
 ]);
 
 /** Tools that write locally, are visible to others, or drive this computer. The phone is told why instead. */
@@ -95,6 +97,7 @@ const REQUIRES_DESKTOP: Readonly<Record<string, string>> = {
   play_section: 'Playback runs on your computer. Use Play comment, which needs transport permission, or Wavi Studio.',
   run_workflow: 'Workflows that write or share need approval on your computer. Ask for a workflow proposal instead.',
   export_plugin_recipe: 'Saving a plugin chain recipe writes a file in your project folder, so Studio previews it and you approve it there.',
+  write_session_report: 'Saving session notes writes a file in your project folder, so Studio previews it and you approve it there.',
 };
 
 /** Workflows the phone may run outright. Every one of their steps must also be a remote read-only tool. */
@@ -145,7 +148,7 @@ interface ReceiverOptions {
   generation: () => number;
   navigate: (input: unknown, requireUniqueAuthor: boolean, authorized: () => boolean) => Promise<NavigateToCommentResult>;
   /** The desktop's typed agent command executor. Only REMOTE_READ_ONLY_TOOLS ever reach it from here. */
-  agentCommand?: (tool: AgentCommand, args: Record<string, unknown>) => Promise<AgentCommandResult>;
+  agentCommand?: (tool: AgentCommand, args: Record<string, unknown>, context?: { remote?: boolean }) => Promise<AgentCommandResult>;
   /** The desktop workflow runner. Only REMOTE_RUNNABLE_WORKFLOWS are started from here, never a decision on an existing run. */
   runWorkflow?: (args: Record<string, unknown>) => Promise<WorkflowResult>;
 }
@@ -330,7 +333,7 @@ export class StudioRemoteReceiver {
     if (!validAgentCommandArguments(command, args)) return { status: 'denied', reason: 'Invalid assistant arguments.' };
     if (!this.opts.agentCommand) return { status: 'unavailable', reason: 'The Studio assistant is unavailable on this computer.' };
     if (!live()) throw new RemoteRefusal('The pairing ended before the command ran.');
-    const result = await this.opts.agentCommand(command, args);
+    const result = await this.opts.agentCommand(command, args, { remote: true });
     if (!live()) throw new RemoteRefusal('The pairing ended while the command ran.');
     // Read-only tools never preview. If one ever did, its token must not leave this computer.
     if (result.status === 'preview') return { status: 'requires_desktop', tool, reason: 'This needs approval in Wavi Studio on your computer.' };

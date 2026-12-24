@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import type { ProjectManifest } from './projectManifest/manifest';
 import type { RecipeService } from './pluginRecipes/recipeService';
 import type { ReviewVersion } from './reviewNotes';
@@ -12,6 +13,8 @@ import {
 import { checkMix, compareMixToReference, type MixCheckDeps } from './mixCheck/mixCheck';
 import { compareMixVersions, type MixVersionsDeps } from './mixCheck/mixVersions';
 import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
+import { buildSessionReport } from './sessionReport/sessionReport';
+import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessionReport/reportFile';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -38,13 +41,18 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'export_plugin_recipe' | 'check_plugin_recipe'
   | 'check_mix' | 'compare_mix_to_reference'
   | 'review_takes'
-  | 'compare_mix_versions';
+  | 'compare_mix_versions'
+  | 'preview_session_report' | 'write_session_report';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
     /** Collaborator the receipt verified, so a follow-up “she” resolves to a real author. */
     collaborator?: string } }
-  | { status: 'preview'; approval: { token: string; summary: string } }
+  | { status: 'preview'; approval: { token: string; summary: string;
+    /** The tool the token confirms, when it is not the previewing tool itself (preview_session_report -> write_session_report). */
+    confirmTool?: AgentCommand;
+    /** Where the approved write would land, and the exact text it would write. */
+    filePath?: string; document?: string } }
   | { status: 'denied' | 'unavailable' | 'not_found' | 'ambiguous' | 'expired' | 'failed' | 'unsupported'; reason: string; evidence?: string[] };
 
 export type LinkOptions = { allowDownload: boolean; expiresAt: string | null };
@@ -132,7 +140,9 @@ const RECENT_ACTION_LIMIT = 10;
 
 export function createAgentCommandExecutor(deps: CommandDependencies) {
   const approvals = new Map<string, { tool: AgentCommand; session: string; projectId: string; source: string; expires: number;
-    link?: { fingerprint: string; options: LinkOptions }; recipe?: { track: string; fingerprint: string; fileName: string } }>();
+    link?: { fingerprint: string; options: LinkOptions }; recipe?: { track: string; fingerprint: string; fileName: string };
+    /** The exact Markdown the producer saw. The write puts these bytes on disk, nothing rebuilt. */
+    report?: { fileName: string; content: string; sha256: string } }>();
   type Approval = typeof approvals extends Map<string, infer A> ? A : never;
   /** Single-use, session- and project-bound, two-minute approval tokens shared by every mutating command. */
   const reserveApproval = (approval: Omit<Approval, 'expires'>): string | null => {
@@ -155,7 +165,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
   };
   const now = deps.now ?? Date.now;
   const recentActionsByProject = new Map<string, RecentAction[]>();
-  const execute = async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
+  const execute = async (tool: AgentCommand, args: Record<string, unknown>, context: { remote?: boolean }): Promise<AgentCommandResult> => {
     const session = deps.session();
     if (!session) return { status: 'denied', reason: 'Sign in to Wavi Studio first.' };
     if (tool === 'list_recent_projects') {
@@ -335,6 +345,45 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result : receipt(result.summary, result.evidence);
     }
+    if (tool === 'preview_session_report') {
+      if (!deps.mixCheck) return { status: 'unavailable', reason: 'Session reports are unavailable.' };
+      // Read-only: gathers the index and measures renders and takes. Nothing is written or uploaded.
+      const report = await buildSessionReport({
+        projectFiles: deps.mixCheck.projectFiles, analyze: deps.mixCheck.analyze, now,
+        versionHistory: deps.versionHistory, manifest: deps.manifest,
+      }, { id: projectId, name: project.name }, { since: typeof args.since === 'string' ? args.since : undefined });
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      if ('status' in report) return report;
+      const target = planReportTarget(path.dirname(project.source), new Date(now()));
+      const where = 'status' in target ? null : `${NOTES_FOLDER}/${target.fileName}`;
+      const shape = `${report.lineCount} lines covering ${report.window}: ${report.sections.join(', ')}${report.truncated ? ' (cut at the line limit)' : ''}.`;
+      if (context.remote) {
+        // A phone may read the report. The write is approved on the computer, so no token is made here.
+        return { status: 'verified', receipt: { tool, projectId,
+          summary: `Session report for ${project.name}, ${shape} Nothing was written. To save it in the project folder, ask Wavi Studio on your computer.`,
+          evidence: report.markdown.split('\n').filter(line => line.trim()) } };
+      }
+      if ('status' in target) return target;
+      const content = report.markdown;
+      const token = reserveApproval({ tool: 'write_session_report', session, projectId, source: project.source,
+        report: { fileName: target.fileName, content, sha256: sha256(content) } });
+      if (!token) return { status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' };
+      return { status: 'preview', approval: { token, confirmTool: 'write_session_report', filePath: target.filePath, document: content,
+        summary: `Write session notes for ${project.name} to ${where} in the project folder? ${shape} Nothing is uploaded or shared.` } };
+    }
+    if (tool === 'write_session_report') {
+      const approval = consumeApproval(args.approvalToken as string, tool, session, projectId, project.source);
+      if ('status' in approval) return approval;
+      if (!approval.report) return { status: 'denied', reason: 'The approval does not match this command.' };
+      const written = await writeReportFile(path.dirname(project.source), approval.report);
+      if ('status' in written) return written;
+      // The file is on disk by now; a receipt that hid that would be wrong.
+      if (deps.session() !== session) return { status: 'denied', reason: `The Studio session changed after Studio wrote ${NOTES_FOLDER}/${written.fileName}.` };
+      const renamed = written.fileName !== approval.report.fileName ? ` ${approval.report.fileName} already existed, so Studio used a new name.` : '';
+      return { status: 'verified', receipt: { tool, projectId, filePath: written.filePath,
+        summary: `Wrote and verified ${NOTES_FOLDER}/${written.fileName} in ${project.name}’s project folder (${written.bytes} bytes, sha256 ${written.sha256.slice(0, 12)}).${renamed} Nothing was uploaded or shared.`,
+        evidence: [written.fileName, `sha256:${written.sha256}`] } };
+    }
     if (tool === 'export_plugin_recipe') {
       if (!deps.recipes) return { status: 'unavailable', reason: 'Plugin chain recipes are unavailable.' };
       if (args.approvalToken === undefined) {
@@ -392,8 +441,9 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       ? receipt(`Verified local FL Studio handoff: ${result.assets} assets in ${result.root}. Nothing was shared.`, [result.root])
       : { status: 'unavailable', reason: 'Studio could not verify a handoff with assets. A partial folder may exist.' };
   };
-  return async (tool: AgentCommand, args: Record<string, unknown>): Promise<AgentCommandResult> => {
-    const result = await execute(tool, args);
+  /** `context.remote`: the request came from a paired phone, which never receives an approval token. */
+  return async (tool: AgentCommand, args: Record<string, unknown>, context: { remote?: boolean } = {}): Promise<AgentCommandResult> => {
+    const result = await execute(tool, args, context);
     if (result.status === 'verified' && result.receipt.projectId && !INTELLIGENCE_TOOLS.has(tool)) {
       const actions = recentActionsByProject.get(result.receipt.projectId) ?? [];
       actions.unshift({ tool, summary: result.receipt.summary, at: new Date(now()).toISOString() });

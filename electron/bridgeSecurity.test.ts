@@ -354,6 +354,8 @@ describe('GET /v1/capabilities', () => {
       compare_mix_to_reference: [{ projectId, reference: 'Midnight City' }, { projectId, reference: 'Midnight City', file: 'Night Drive Master.wav' }],
       review_takes: [{ projectId }, { projectId, source: 'vocal' }, { projectId, since: 'last session' }, { projectId, source: 'Lead Vox', since: '2026-12-24T00:00:00Z' }],
       compare_mix_versions: [{ projectId }, { projectId, from: 'v2' }, { projectId, to: 'Mix v3' }, { projectId, from: 'v2', to: 'v3' }],
+      preview_session_report: [{ projectId }, { projectId, since: 'last session' }, { projectId, since: '2026-12-24T00:00:00Z' }],
+      write_session_report: [{ projectId, approvalToken: 'approval-1' }],
       run_workflow: [{ projectId, workflow: 'session_preparation' }, { projectId, workflow: 'collaborator_handoff', targetDaw: 'fl-studio', author: 'Maya' },
         { projectId, runId: 'run-1', decision: 'start' }, { projectId, runId: 'run-1', decision: 'approve', approvalToken: 'approval-1' }],
     };
@@ -376,7 +378,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
-    expect(handlers.agentCommand).toHaveBeenCalledTimes(44);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(48);
     expect(handlers.runWorkflow).toHaveBeenCalledTimes(4);
   });
 });
