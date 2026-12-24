@@ -7,7 +7,7 @@
  * It reports measurements and flags. It never says a take is the best performance
  * and never judges the singing or playing.
  *
- * Analysis goes through the off-thread analyzeMixFile pool (or an injected analyser), one file at a time,
+ * Analysis goes through analyzeMixFile (or an injected analyser), one file at a time,
  * so a move of the analyser into a worker slots in without changes here.
  */
 import path from 'node:path';
