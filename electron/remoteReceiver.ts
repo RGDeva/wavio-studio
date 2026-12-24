@@ -82,6 +82,7 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'find_latest_version', 'diff_versions', 'list_stems', 'find_stem', 'list_recent_projects',
   'project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity',
   'list_unresolved_comments', 'link_listener_analytics', 'download_activity',
+  'find_samples', 'check_plugin_recipe',
 ]);
 
 /** Tools that write locally, are visible to others, or drive this computer. The phone is told why instead. */
@@ -92,6 +93,7 @@ const REQUIRES_DESKTOP: Readonly<Record<string, string>> = {
   find_room_contribution: 'Fetching a Room contribution saves audio on your computer. Run it from Wavi Studio.',
   play_section: 'Playback runs on your computer. Use Play comment, which needs transport permission, or Wavi Studio.',
   run_workflow: 'Workflows that write or share need approval on your computer. Ask for a workflow proposal instead.',
+  export_plugin_recipe: 'Saving a plugin chain recipe writes a file in your project folder, so Studio previews it and you approve it there.',
 };
 
 /** Workflows the phone may run outright. Every one of their steps must also be a remote read-only tool. */

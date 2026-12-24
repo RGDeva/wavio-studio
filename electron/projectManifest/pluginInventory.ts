@@ -20,10 +20,19 @@ export const MAC_PLUGIN_FOLDERS = [
 ] as const;
 
 const BUNDLE_EXTENSIONS = /\.(component|vst3?|clap)$/i;
+const EXTENSION_FORMATS: Record<string, InstalledPluginFormat> = { component: 'au', vst: 'vst2', vst3: 'vst3', clap: 'clap' };
+
+export type InstalledPluginFormat = 'au' | 'vst2' | 'vst3' | 'clap';
 
 export interface InstalledPluginInventory {
   /** Bundle names without extension, e.g. "FabFilter Pro-Q 3". */
   bundleNames: string[];
+  /**
+   * Formats each bundle name was found in, from its file extension. Optional so
+   * inventories built before formats were recorded still work; a missing entry
+   * means "format not known", not "no format".
+   */
+  bundleFormats?: Record<string, InstalledPluginFormat[]>;
   /** Folders that could not be read. An unreadable folder makes misses less certain. */
   unreadableFolders: string[];
 }
@@ -42,17 +51,28 @@ export async function scanInstalledPlugins(
   listFolder: (folder: string) => Promise<string[]>,
 ): Promise<InstalledPluginInventory> {
   const bundleNames = new Set<string>();
+  const formats = new Map<string, Set<InstalledPluginFormat>>();
   const unreadableFolders: string[] = [];
   for (const folder of folders) {
     try {
       for (const entry of await listFolder(folder)) {
-        if (BUNDLE_EXTENSIONS.test(entry)) bundleNames.add(entry.replace(BUNDLE_EXTENSIONS, ''));
+        const extension = BUNDLE_EXTENSIONS.exec(entry)?.[1].toLowerCase();
+        if (!extension) continue;
+        const name = entry.replace(BUNDLE_EXTENSIONS, '');
+        bundleNames.add(name);
+        const format = EXTENSION_FORMATS[extension];
+        if (format) formats.set(name, (formats.get(name) ?? new Set()).add(format));
       }
     } catch {
       unreadableFolders.push(folder);
     }
   }
-  return { bundleNames: [...bundleNames].sort(), unreadableFolders };
+  const sorted = [...bundleNames].sort();
+  return {
+    bundleNames: sorted,
+    bundleFormats: Object.fromEntries(sorted.filter((name) => formats.has(name)).map((name) => [name, [...formats.get(name)!].sort()])),
+    unreadableFolders,
+  };
 }
 
 export function pluginInstallation(plugin: InspectedPlugin, inventory: InstalledPluginInventory | null): PluginInstallation {

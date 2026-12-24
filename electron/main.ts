@@ -21,6 +21,7 @@ import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createFlRoomSeek } from './flRoomSeek';
 import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
+import { createRecipeService } from './pluginRecipes/recipeService';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
@@ -2266,6 +2267,16 @@ const agentCommand = createAgentCommandExecutor({
     // Sample Scout reads only Studio's own index: no network, no downloads.
     sampleLibrary: () => getSampleLibraryFiles(),
     manifest: agentManifest,
+    // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.
+    recipes: createRecipeService({
+      project: projectId => {
+        const row = getProjectById(projectId) as { project_name: string; file_path: string; daw_type: string | null } | undefined;
+        return row ? { name: row.project_name, projectFilePath: row.file_path, dawId: getAdapterForProject(row.daw_type, row.file_path).id } : null;
+      },
+      // Received recipes are read from here as well as from project folders. Studio never writes to it.
+      inboxFolder: path.join(app.getPath('music'), 'Wavi', 'Inbox'),
+      installedPlugins: () => scanMacPluginFolders(),
+    }),
     versionPair: (id, first, second) => getConfirmedProjectVersionPair(id, first, second) as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     recentProjects: since => getRecentProjectRowsDb(since) as { id: string; project_name: string }[],
     openAbleton: async (source, current) => {

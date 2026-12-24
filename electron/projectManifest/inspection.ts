@@ -24,10 +24,38 @@ export interface InspectedAudioReference {
   relative: boolean;
 }
 
+/**
+ * One slot of a track's device chain, in signal order, including devices that
+ * ship with the DAW. `plugins` above keeps listing third-party plugins only;
+ * this is the fuller view a plugin chain recipe needs. Fields the project does
+ * not carry stay absent.
+ */
+export interface InspectedDevice {
+  name: string;
+  vendor?: string;
+  format: InspectedPlugin['format'];
+  /** Ships with the DAW (a Live device, a REAPER JSFX or Cockos plugin). */
+  dawNative: boolean;
+  /** The identifier the DAW stores for a built-in device, e.g. Live's "Eq8". */
+  nativeId?: string;
+  /** Observed on/bypass state. Absent when the project does not store it. */
+  enabled?: boolean;
+  /** True for a device nested inside a Live rack. */
+  insideRack?: boolean;
+  /**
+   * Parameter values exactly as the project stores them. Live keeps the
+   * parameters a user configured on a plugin as host-normalized 0..1 values;
+   * nothing else is read, so absence means "not readable", never "default".
+   */
+  parameters?: Array<{ name: string; value: number }>;
+}
+
 export interface InspectedTrack {
   name: string;
   kind: TrackKind;
   plugins: InspectedPlugin[];
+  /** Full ordered device chain, when the parser reads one. */
+  devices?: InspectedDevice[];
   audioReferences: InspectedAudioReference[];
   midiClipCount: number;
 }
@@ -56,26 +84,111 @@ function decodeXml(text: string): string {
   return text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 }
 
+function alsPluginInfo(device: string): InspectedPlugin | null {
+  const vst3 = /<Vst3PluginInfo\b[\s\S]*?<\/Vst3PluginInfo>/.exec(device)?.[0];
+  const vst2 = /<VstPluginInfo\b[\s\S]*?<\/VstPluginInfo>/.exec(device)?.[0];
+  const au = /<AuPluginInfo\b[\s\S]*?<\/AuPluginInfo>/.exec(device)?.[0];
+  if (vst3) {
+    const name = xmlValue(vst3, 'Name');
+    const vendor = xmlValue(vst3, 'DeviceCreator');
+    return name ? { name, format: 'vst3', ...(vendor ? { vendor } : {}) } : null;
+  }
+  if (vst2) {
+    const name = xmlValue(vst2, 'PlugName');
+    return name ? { name, format: 'vst2' } : null;
+  }
+  if (au) {
+    const name = xmlValue(au, 'Name');
+    const vendor = xmlValue(au, 'Manufacturer');
+    return name ? { name, format: 'au', ...(vendor ? { vendor } : {}) } : null;
+  }
+  return null;
+}
+
 function alsPlugins(trackXml: string): InspectedPlugin[] {
   const plugins: InspectedPlugin[] = [];
   for (const match of trackXml.matchAll(/<PluginDevice\b[\s\S]*?<\/PluginDevice>/g)) {
-    const device = match[0];
-    const vst3 = /<Vst3PluginInfo\b[\s\S]*?<\/Vst3PluginInfo>/.exec(device)?.[0];
-    const vst2 = /<VstPluginInfo\b[\s\S]*?<\/VstPluginInfo>/.exec(device)?.[0];
-    const au = /<AuPluginInfo\b[\s\S]*?<\/AuPluginInfo>/.exec(device)?.[0];
-    if (vst3) {
-      const name = xmlValue(vst3, 'Name');
-      if (name) plugins.push({ name, format: 'vst3', ...(xmlValue(vst3, 'DeviceCreator') ? { vendor: xmlValue(vst3, 'DeviceCreator') } : {}) });
-    } else if (vst2) {
-      const name = xmlValue(vst2, 'PlugName');
-      if (name) plugins.push({ name, format: 'vst2' });
-    } else if (au) {
-      const name = xmlValue(au, 'Name');
-      const vendor = xmlValue(au, 'Manufacturer');
-      if (name) plugins.push({ name, format: 'au', ...(vendor ? { vendor } : {}) });
-    }
+    const plugin = alsPluginInfo(match[0]);
+    if (plugin) plugins.push(plugin);
   }
   return plugins;
+}
+
+/** Live's XML element names for built-in devices, mapped to the names Live shows. */
+export const LIVE_DEVICE_NAMES: Readonly<Record<string, string>> = {
+  Eq8: 'EQ Eight', FilterEQ3: 'EQ Three', ChannelEq: 'Channel EQ', Compressor2: 'Compressor', GlueCompressor: 'Glue Compressor',
+  MultibandDynamics: 'Multiband Dynamics', Limiter: 'Limiter', Gate: 'Gate', Reverb: 'Reverb', HybridReverb: 'Hybrid Reverb',
+  Delay: 'Delay', Echo: 'Echo', PingPongDelay: 'Ping Pong Delay', FilterDelay: 'Filter Delay', Saturator: 'Saturator',
+  Overdrive: 'Overdrive', Pedal: 'Pedal', DrumBuss: 'Drum Buss', Roar: 'Roar', Redux2: 'Redux', Vinyl: 'Vinyl Distortion',
+  AutoFilter: 'Auto Filter', AutoPan: 'Auto Pan', Chorus2: 'Chorus-Ensemble', PhaserNew: 'Phaser-Flanger', StereoGain: 'Utility',
+  Tuner: 'Tuner', SpectrumAnalyzer: 'Spectrum', Amp: 'Amp', Cabinet: 'Cabinet', Vocoder: 'Vocoder',
+  OriginalSimpler: 'Simpler', MultiSampler: 'Sampler', InstrumentVector: 'Wavetable', Operator: 'Operator', Drift: 'Drift',
+  UltraAnalog: 'Analog', AudioEffectGroupDevice: 'Audio Effect Rack', InstrumentGroupDevice: 'Instrument Rack',
+  MidiEffectGroupDevice: 'MIDI Effect Rack', DrumGroupDevice: 'Drum Rack',
+  MxDeviceAudioEffect: 'Max for Live audio effect', MxDeviceInstrument: 'Max for Live instrument', MxDeviceMidiEffect: 'Max for Live MIDI effect',
+};
+
+const MAX_DEVICE_PARAMETERS = 128;
+
+function alsEnabled(device: string): boolean | undefined {
+  const on = /<On>([\s\S]*?)<\/On>/.exec(device)?.[1];
+  const manual = on ? /<Manual\s+Value="(true|false)"/.exec(on)?.[1] : undefined;
+  return manual === undefined ? undefined : manual === 'true';
+}
+
+/** Parameters Live stored for a plugin (its configured, automatable set), as host-normalized values. */
+function alsPluginParameters(device: string): Array<{ name: string; value: number }> {
+  const parameters: Array<{ name: string; value: number }> = [];
+  for (const match of device.matchAll(/<PluginFloatParameter\b[\s\S]*?<\/PluginFloatParameter>/g)) {
+    if (parameters.length >= MAX_DEVICE_PARAMETERS) break;
+    const name = xmlValue(match[0], 'ParameterName');
+    const valueBlock = /<ParameterValue>([\s\S]*?)<\/ParameterValue>/.exec(match[0])?.[1];
+    const value = valueBlock ? Number(xmlValue(valueBlock, 'Manual')) : NaN;
+    if (name && Number.isFinite(value)) parameters.push({ name, value });
+  }
+  return parameters;
+}
+
+/**
+ * Walks the element tree of one track and returns every direct child of a
+ * <Devices> list in document order (which is Live's signal order). Devices in
+ * nested racks are included and flagged, so nothing in the chain is hidden.
+ */
+function alsDevices(trackXml: string): InspectedDevice[] {
+  const devices: InspectedDevice[] = [];
+  const stack: Array<{ tag: string; start: number; device?: InspectedDevice }> = [];
+  const finish = (device: InspectedDevice, body: string) => {
+    if (!device.dawNative) {
+      const plugin = alsPluginInfo(body);
+      if (plugin) Object.assign(device, plugin);
+      const parameters = alsPluginParameters(body);
+      if (parameters.length) device.parameters = parameters;
+    }
+    const enabled = alsEnabled(body);
+    if (enabled !== undefined) device.enabled = enabled;
+  };
+  for (const match of trackXml.matchAll(/<(\/?)([A-Za-z_][\w.-]*)\b[^>]*?(\/?)>/g)) {
+    const [whole, closing, tag, selfClosing] = match;
+    if (closing) {
+      const open = stack.pop();
+      if (open?.device) finish(open.device, trackXml.slice(open.start, (match.index ?? 0) + whole.length));
+      continue;
+    }
+    let device: InspectedDevice | undefined;
+    if (stack[stack.length - 1]?.tag === 'Devices') {
+      const insideRack = stack.some((entry) => entry.device);
+      if (tag === 'PluginDevice') {
+        device = { name: 'Unnamed plugin', format: 'unknown', dawNative: false };
+      } else {
+        device = { name: LIVE_DEVICE_NAMES[tag] ?? `Live device (${tag})`, format: 'native', dawNative: true, nativeId: tag };
+      }
+      if (insideRack) device.insideRack = true;
+      devices.push(device);
+    }
+    if (selfClosing) continue;
+    stack.push({ tag, start: match.index ?? 0, ...(device ? { device } : {}) });
+  }
+  return devices;
 }
 
 function alsAudioReferences(trackXml: string): InspectedAudioReference[] {
@@ -109,6 +222,7 @@ export function inspectAbletonXml(xml: string): ProjectInspection {
     tracks.push({
       name, kind,
       plugins: alsPlugins(body),
+      devices: alsDevices(body),
       audioReferences: alsAudioReferences(body),
       midiClipCount: (body.match(/<MidiClip\b/g) ?? []).length,
     });
@@ -171,16 +285,26 @@ export function inspectReaperText(text: string): ProjectInspection {
   const stack: string[] = [];
   let currentTrack: InspectedTrack | null = null;
   let pendingSourceKind: string | null = null;
+  // REAPER writes "BYPASS <bypassed> <offline> ..." on the line before each FX in a chain.
+  let pendingBypass: boolean | undefined;
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (line.startsWith('<')) {
       const [tag] = line.slice(1).split(/\s+/);
+      const parent = stack[stack.length - 1];
       stack.push(tag);
       if (tag === 'TRACK') {
-        currentTrack = { name: 'Track (unnamed)', kind: 'audio', plugins: [], audioReferences: [], midiClipCount: 0 };
+        currentTrack = { name: 'Track (unnamed)', kind: 'audio', plugins: [], devices: [], audioReferences: [], midiClipCount: 0 };
         inspection.tracks.push(currentTrack);
       } else if (currentTrack && ['VST', 'AU', 'CLAP', 'JS', 'DX'].includes(tag)) {
-        currentTrack.plugins.push(reaperPlugin(tag, firstArgument(line, '<' + tag)));
+        const plugin = reaperPlugin(tag, firstArgument(line, '<' + tag));
+        currentTrack.plugins.push(plugin);
+        // Only the track's own FX chain is its insert chain; take FX and input FX are not.
+        if (parent === 'FXCHAIN') {
+          currentTrack.devices?.push({ ...plugin, dawNative: plugin.format === 'native',
+            ...(pendingBypass === undefined ? {} : { enabled: !pendingBypass }) });
+        }
+        pendingBypass = undefined;
       } else if (currentTrack && tag === 'SOURCE') {
         pendingSourceKind = line.split(/\s+/)[1] ?? '';
         if (pendingSourceKind === 'MIDI') {
@@ -194,6 +318,10 @@ export function inspectReaperText(text: string): ProjectInspection {
       const closed = stack.pop();
       if (closed === 'TRACK') currentTrack = null;
       if (closed === 'SOURCE') pendingSourceKind = null;
+      continue;
+    }
+    if (currentTrack && stack[stack.length - 1] === 'FXCHAIN' && line.startsWith('BYPASS ')) {
+      pendingBypass = line.split(/\s+/)[1] === '1';
       continue;
     }
     if (currentTrack && stack[stack.length - 1] === 'TRACK' && line.startsWith('NAME ')) {

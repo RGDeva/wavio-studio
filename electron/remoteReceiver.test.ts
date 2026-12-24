@@ -438,3 +438,12 @@ describe('remote workflow_proposal', () => {
     expect(setup.acks.map(a => a.status)).toEqual(['running']);
   });
 });
+
+describe('remote allowlist covers the newer read-only tools', () => {
+  it('lets the phone find samples and check recipes, but never export one', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('find_samples')).toBe(true);
+    expect(REMOTE_READ_ONLY_TOOLS.has('check_plugin_recipe')).toBe(true);
+    expect(REMOTE_READ_ONLY_TOOLS.has('export_plugin_recipe')).toBe(false);
+  });
+});
