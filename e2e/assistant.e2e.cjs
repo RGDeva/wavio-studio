@@ -137,8 +137,57 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
       await app.close().catch(() => undefined);
       throw new Error('NOTE-HINT-MISSING: no hint appeared for the collaborator note on Glass Harbor v3');
     }
-    // Dismissed so it does not outrank the missing-items hint the save step below waits for.
-    await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
+    // Details: clicking the hint only fills the input; the producer sends it. Studio then runs play_section
+    // on the note's published version at the note's moment. No DAW runs here, so the honest outcome is the
+    // browser handoff: "Sent to browser · Wavi requested mix v3 at 1:12. Press Play in the player. Playback
+    // isn’t verified." (playerHandoffReceipt in src/lib/agentIntent.ts). The harness records the player URL
+    // in place of shell.openExternal so no real browser opens, then puts the real one back before the
+    // commands below, so their results are as before.
+    const stubbed = await app.evaluate(({ shell }) => {
+      const g = globalThis;
+      if (!g.__waviE2eOpenExternal) {
+        g.__waviE2eOpenExternal = shell.openExternal;
+        g.__waviE2eOpened = [];
+        shell.openExternal = async url => { g.__waviE2eOpened.push(String(url)); };
+      }
+      return shell.openExternal !== g.__waviE2eOpenExternal;
+    }).catch(() => false);
+    if (!stubbed) console.log('NOTE-DETAILS-STUB-MISSING: the real shell.openExternal will be used');
+    await win.locator(`${AGENT} button`, { hasText: 'Maya left a note on' }).first().click({ timeout: 5000 }).catch(() => undefined);
+    const filled = await win.inputValue('#wavi-agent-input').catch(() => '');
+    console.log('NOTE-DETAILS-FILL', JSON.stringify(filled));
+    if (/^Play from 1:12( in Glass Harbor)?$/.test(filled)) {
+      await win.click('button[aria-label="Run command"]');
+      await win.waitForFunction(sel => /^(Sent to browser|Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/
+        .test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? ''), AGENT, { timeout: 20000 }).catch(() => undefined);
+    }
+    const receipt = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    // The receipt's evidence (the published version id) sits in the collapsed Execution receipts list.
+    const evidence = await win.evaluate(sel => document.querySelector(`${sel} details li`)?.textContent ?? '', AGENT).catch(() => '');
+    const opened = await app.evaluate(({ shell }) => {
+      const g = globalThis;
+      const urls = g.__waviE2eOpened || [];
+      if (g.__waviE2eOpenExternal) { shell.openExternal = g.__waviE2eOpenExternal; delete g.__waviE2eOpenExternal; delete g.__waviE2eOpened; }
+      return urls;
+    }).catch(() => []);
+    console.log('NOTE-DETAILS', receipt.slice(0, 300), '| evidence', evidence.replace(/\s+/g, ' ').slice(0, 300), '| opened', JSON.stringify(opened));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '09-note-details.png') });
+    // Required: the only end-to-end proof that Details plays the note's moment on the note's version.
+    // The receipt must be play_section's browser handoff for v3 at 1:12, its evidence the mock's v3 id, and,
+    // when the URL was recorded, exactly one player URL for v3 at 72 s.
+    const NOTE_DETAILS = /^Sent to browser · Wavi requested mix v3 at 1:12\. Press Play in the player\. Playback isn.t verified\.$/;
+    const detailsOk = NOTE_DETAILS.test(receipt) && /Evidence: pv-e2e-3\b/.test(evidence)
+      && (!stubbed || (opened.length === 1 && /\/project-link\/e2e-v3\?t=72$/.test(opened[0])));
+    if (!detailsOk) {
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error(`NOTE-DETAILS-WRONG: expected play_section's browser handoff for v3 at 1:12, got "${receipt.slice(0, 200)}"`);
+    }
+    // Sending the filled command settles the note hint. Dismiss it only if it is somehow still up, so it
+    // does not outrank the missing-items hint the save step below waits for, and no other hint is dismissed.
+    if (/Maya left a note on/.test(await win.locator(AGENT).innerText().catch(() => ''))) {
+      await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
+    }
   }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];

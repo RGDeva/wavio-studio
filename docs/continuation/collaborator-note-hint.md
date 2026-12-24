@@ -75,9 +75,9 @@ No new route, timer, websocket or paid service.
   leaves on their own mix, or a resolved one, can raise a hint (the wording stays factual: it only
   says who left how many notes where).
 - The cadence is the existing window poll: every 20 seconds and on focus while signed in and
-  online, every cloud-linked project, no backoff. That poll predates this slice and was left
-  unchanged; it is the gentleness risk, not Note Insight. Suggested follow-up: give it backoff and a
-  longer interval, or move it to main with Note Insight as its only reader.
+  online, every cloud-linked project. Since the follow-up below it backs off per project on failure;
+  the happy-path interval is still 20 s. Moving it to main with Note Insight as its only reader is
+  still open.
 - The window's existing banner ("Maya left a review note on Glass Harbor v3.") still shows next to
   the composer hint, so a new note is announced twice. Left as is; decide whether the banner stays.
 - The API gives a published version number, not a render file name, so the hint says
@@ -108,3 +108,60 @@ No new route, timer, websocket or paid service.
 - Desktop e2e: 28 commands (23 verified, 2 need detail, 3 approvals). The hints in order were bounce, samples, stems, master, take 5, then the note. NOTE-HINT reads: "Maya left a note on Glass Harbor (published v3): 1:12 “vocal too loud in the chorus”. Play 1:12?"
 - "What did Wavi notice?" lists the note first: "Maya left a note on published v3 (1:12 “vocal too loud in the chorus”)".
 - Not verified in the real app: clicking Details. The e2e waits for the hint but does not press Details. The fill and the versionId pass-through are unit-tested.
+
+## Follow-up: poll backoff and the Details e2e step
+
+Uncommitted on the same branch, on top of `0dcc857`.
+
+### Review-note poll backoff (`src/App.tsx`, `src/lib/reviewNotePollSchedule.ts`)
+
+- Scheduling moved out of `App.tsx` into a pure module with injected clock, timer, online and
+  signed-in checks. `App.tsx` keeps the banner logic (tracker, notices, account reset) unchanged and
+  only supplies `listProjects` (cloud-linked rows, read each pass) and `poll` (one `review:listNotes`).
+- Happy path unchanged: first pass at start, then every 20 s, plus a pass on window focus. Projects
+  are still read one at a time.
+- Per project: a failed read (`unavailable`, `denied`, a throw) doubles the wait, 20, 40, 80, 160 s,
+  then 5 min at most; the first good answer goes back to 20 s. `not_found` (nothing published)
+  counts as an answer. An answer that arrives after an account switch is ignored, neither resetting
+  nor growing the wait.
+- Focus refreshes healthy projects at once but does not cut a failing project's wait short.
+- Nothing is asked while `navigator.onLine` is false or once the effect is disposed (sign out); a
+  pass already underway stops before its next read when either turns false.
+- One pass at a time and an in-flight set per project, so focus and the timer never stack requests.
+- Account switch resets every project's backoff. Projects that leave the list lose their state.
+- Due times allow 5 s of slack so a project read late in one pass stays on the 20 s beat.
+- The banner shows the same text as before. Notices are now pushed per project instead of once
+  per pass; `appendReviewNotices` sums counts and keeps the first line, so the result is the same.
+
+### e2e: pressing the note hint (`e2e/assistant.e2e.cjs`)
+
+After `NOTE-HINT`, the run clicks the hint (it has no separate Details button; the hint text is the
+button and fills the input), checks the fill is `Play from 1:12 in Glass Harbor` (or the bare
+`Play from 1:12` fallback), sends it, and waits for a final stage. No DAW runs in the e2e, so
+play_section's real outcome is the browser handoff built by `playerHandoffReceipt`:
+"Sent to browser · Wavi requested mix v3 at 1:12. Press Play in the player. Playback isn’t verified."
+with evidence `pv-e2e-3` (the mock's v3 id, proving the pinned version reached main). For this one
+step the harness swaps `shell.openExternal` in main for a recorder (no browser opens on the test
+machine) and asserts exactly one URL ending `/project-link/e2e-v3?t=72`; it restores the real one
+before the command loop. Prints `NOTE-DETAILS`, saves `09-note-details.png`, fails with
+`NOTE-DETAILS-WRONG` otherwise. If the stub cannot be installed it says `NOTE-DETAILS-STUB-MISSING`
+and still requires the handoff wording (a machine that cannot open a browser then fails honestly
+with "Not available · Could not open the version player.").
+
+Command counts: the extra command runs before the command loop and is not one of the 28 transcript
+commands, so "28 commands (23 verified, 2 need detail, 3 approvals)" is unchanged; nothing in the
+repo hardcodes those counts. The Execution receipts list holds one more row ("Sent to browser") at
+the start of the loop; it keeps 10 rows, so the oldest drops one command earlier. The note hint is
+settled by sending its command, so the old unconditional dismiss is now only done if the note hint
+is still showing, and no other hint gets dismissed by it.
+
+Not run: the e2e (by instruction). Expect, on the next real run, the NOTE-DETAILS line above.
+
+### Tests
+
+- `src/lib/reviewNotePollSchedule.test.ts` (new, in `vitest.config.ts`): 15 tests with fake timers:
+  cadence, backoff growth and cap, throws as failures, reset on success, ignored answers, focus
+  (healthy and failing), no stacked requests, offline, signed out, a pass stopped by going offline,
+  stop, account reset, pruning. Mutation-checked: removing the in-flight guard or letting focus
+  bypass backoff each fails a test.
+- `src/lib/proactiveNoteHint.test.ts`: pins the handoff wording the e2e asserts.

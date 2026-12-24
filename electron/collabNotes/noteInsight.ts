@@ -5,7 +5,8 @@
  * Source: Studio already reads published review notes, and only through one endpoint,
  * `GET /desktop/projects/:id/review-notes` (reviewNotes.ts). The window's review-note banner
  * (src/App.tsx) already asks for every cloud-linked project through `review:listNotes` every
- * 20 seconds and on focus, one project at a time. A second poller here would double that traffic
+ * 20 seconds and on focus, one project at a time (src/lib/reviewNotePollSchedule.ts: longer waits
+ * while a project's read fails, nothing while offline). A second poller here would double that traffic
  * for the same answer, so this makes no request of its own: main hands it each answer that read
  * already returned (`observe`), and it works out what is new. No new route, timer or socket.
  *

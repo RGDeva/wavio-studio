@@ -23,6 +23,7 @@ export default defineConfig({
       'src/lib/proactiveTakeHint.test.ts',
       'src/lib/proactiveSampleHint.test.ts',
       'src/lib/proactiveNoteHint.test.ts',
+      'src/lib/reviewNotePollSchedule.test.ts',
       'src/components/AgentSuggestionLine.test.tsx',
       'electron/reviewNotes.test.ts',
       'electron/remoteReceiver.test.ts',

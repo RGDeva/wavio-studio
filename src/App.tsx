@@ -18,12 +18,16 @@ import { AbletonPage } from './pages/AbletonPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
 import { api } from './lib/api';
 import { appendReviewNotices, createReviewAccountChangeTracker, createReviewNotificationTracker, type ReviewNotice } from './lib/reviewNotifications';
+import { createReviewNotePollSchedule } from './lib/reviewNotePollSchedule';
 import { studioSection } from './lib/studioNavigation';
 import { cn } from './lib/utils';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AgentComposer } from './components/AgentComposer';
 import RestoreWindow from './components/RestoreWindow';
 import type { Page, SyncProgress } from './types';
+
+/** The fields of a project row the review-note poll reads. */
+type PolledProject = { id: string; cloud_id?: string | null; project_name: string };
 
 const UiPreview = import.meta.env.DEV ? lazy(() => import('./dev/uiPreview/UiPreview')) : null;
 
@@ -131,12 +135,36 @@ export default function App() {
   useEffect(() => {
     if (!authed) return;
     let generation = 0;
-    let busy = false;
     let disposed = false;
     let track = createReviewNotificationTracker();
     const accountChanged = createReviewAccountChangeTracker();
+    const pollSchedule = createReviewNotePollSchedule<PolledProject>({
+      // Read each pass so a newly linked project is picked up without a restart.
+      listProjects: async () => (await api.projects.getAll()).filter(project => !!project.cloud_id),
+      idOf: project => project.id,
+      isOnline: () => navigator.onLine,
+      // This effect only lives while signed in; sign out disposes it.
+      isSignedIn: () => !disposed,
+      poll: async (project) => {
+        const current = generation;
+        const result = await api.review.listNotes(project.id).catch(() => null);
+        if (disposed || current !== generation) return 'ignored';
+        // not_found is a real answer (nothing published), not a fault worth backing off for.
+        if (result?.status === 'not_found') return 'answered';
+        if (result?.status !== 'ok' || !project.cloud_id) return 'failed';
+        const notes = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
+        const added = track(project.cloud_id, notes.map(({ note }) => note.commentId));
+        const notices: string[] = [];
+        for (const { note, version } of notes) {
+          if (added.delete(note.commentId)) notices.push(`${note.author} left a review note on ${project.project_name} v${version.versionNumber}.`);
+        }
+        if (notices.length) setReviewNotice(pending => appendReviewNotices(pending, notices));
+        return 'answered';
+      },
+    });
     const reset = () => {
       generation++;
+      pollSchedule.reset();
       track = createReviewNotificationTracker();
       setReviewNotice(null);
     };
@@ -144,39 +172,14 @@ export default function App() {
       const { accountId } = data as { accountId: string | null };
       if (accountChanged(accountId)) reset();
     };
-    const refresh = async () => {
-      if (busy || disposed || !navigator.onLine) return;
-      busy = true;
-      const current = generation;
-      try {
-        const projects = await api.projects.getAll();
-        const notices: string[] = [];
-        for (const project of projects) {
-          if (disposed || current !== generation) return;
-          if (!project.cloud_id) continue;
-          const result = await api.review.listNotes(project.id).catch(() => null);
-          if (disposed || current !== generation) return;
-          if (result?.status !== 'ok') continue;
-          const notes = result.versions.flatMap(version => version.notes.map(note => ({ note, version })));
-          const added = track(project.cloud_id, notes.map(({ note }) => note.commentId));
-          for (const { note, version } of notes) {
-            if (added.delete(note.commentId)) notices.push(`${note.author} left a review note on ${project.project_name} v${version.versionNumber}.`);
-          }
-        }
-        if (notices.length) {
-          setReviewNotice(pending => appendReviewNotices(pending, notices));
-        }
-      } catch { /* Retry on the next refresh. */ }
-      finally { busy = false; }
-    };
+    const refresh = () => pollSchedule.focus();
     reset();
-    void refresh();
-    const timer = window.setInterval(refresh, 20_000);
+    pollSchedule.start();
     window.addEventListener('focus', refresh);
     api.on('auth:account', handleAccount);
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      pollSchedule.stop();
       window.removeEventListener('focus', refresh);
       api.off('auth:account', handleAccount);
     };

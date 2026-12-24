@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchAgentIntent } from './agentIntent';
+import { matchAgentIntent, playerHandoffReceipt } from './agentIntent';
 import {
   EXPIRE_MS, NOTE_INSIGHT_TYPE, SETTLE_MS, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, playFromCommand, recordEvent,
   type HintEvent, type HintQuiet,
@@ -81,5 +81,14 @@ describe('proactive note hint', () => {
     expect(nextReviewAt(feed([[notes(), T]]), T)).toBe(T + EXPIRE_MS + 1);
     expect(hint(feed([[notes(), T]]), { dismissed: new Set(['notes:p1:n1']) })).toBeNull();
     expect(hint(feed([[notes(), T]]), { quiet: { ...calm, inputHasText: true } })).toBeNull();
+  });
+});
+
+describe('note hint Details receipt', () => {
+  // e2e/assistant.e2e.cjs asserts this exact wording after pressing the note hint, so a change here
+  // has to change that check too.
+  it('play_section at the note moment on a pinned version is a browser handoff that names the version and time', () => {
+    expect(playerHandoffReceipt({ status: 'opened_player', target: 'player', version: { projectId: 'p1', versionId: 'pv-e2e-3', versionNumber: 3 } }, '1:12'))
+      .toEqual({ stage: 'Sent to browser', message: 'Wavi requested mix v3 at 1:12. Press Play in the player. Playback isn\u2019t verified.', evidence: ['pv-e2e-3'] });
   });
 });
