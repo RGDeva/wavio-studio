@@ -47,7 +47,8 @@ it('only applies asynchronous analysis to the matching imported revision', () =>
     upsertStandaloneFile(imported);
     expect(getFileByPath(imported.file_path)).toMatchObject({ id: imported.id, checksum: 'original' });
     expect(needsAudioMetadata(imported.file_path, getFileByPath(imported.file_path)!)).toBe(true);
-    expect(updateImportedAudioMetadata(imported.id, 'original', 120, 'C major', 10)).toBe(true);
+    // Legacy columns have no provenance, even if an estimate matches them.
+    db.prepare("UPDATE files SET bpm=120, key_note='C major', duration=10 WHERE id='take'").run();
     updateFileSyncStatus(imported.id, 'synced', 'url', 'asset', {
       checksum: 'original', size: 10, modifiedAt: '2026-10-01', bpm: null, keyNote: null, duration: null,
     });
@@ -836,6 +837,12 @@ it.each(['standalone', 'project'])('expires only inferred values on %s WAV repla
     expect(updateImportedAudioMetadata('mix', first, 97, 'C major', 3, facts)).toBe(false);
     updateImportedAudioMetadata('mix', second, 120, 'D minor', 5, { ...facts, bpm: 120, key: 'D minor', duration: 5 });
     expect(getFileById('mix')).toMatchObject({ bpm: 117, key_note: 'D minor', duration: 5 });
+    for (const duration of [8, 10]) {
+      updateFileSyncStatus('mix', 'synced', 'url', 'asset', {
+        checksum: String(duration), size: 30, modifiedAt: date, bpm: 150, keyNote: 'C major', duration,
+      });
+      expect(getFileById('mix')).toMatchObject({ bpm: 117, key_note: 'C major', duration });
+    }
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });

@@ -536,15 +536,21 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   // Both project and standalone upserts can replace a path. Retire only
   // columns still equal to this revision's automatic values, not later edits.
   instance.exec(`
-    CREATE TRIGGER IF NOT EXISTS expire_audio_facts AFTER UPDATE OF checksum ON files
+    CREATE TABLE IF NOT EXISTS inferred_audio_fields (
+      file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      checksum TEXT NOT NULL, inferred_bpm REAL, inferred_key TEXT, inferred_duration REAL
+    );
+    DROP TRIGGER IF EXISTS expire_audio_facts;
+    CREATE TRIGGER expire_audio_facts AFTER UPDATE OF checksum ON files
     WHEN OLD.checksum IS NOT NEW.checksum
     BEGIN
       UPDATE files SET
-        bpm = CASE WHEN bpm = json_extract(a.facts, '$.bpm') THEN NULL ELSE bpm END,
-        key_note = CASE WHEN key_note = json_extract(a.facts, '$.key') THEN NULL ELSE key_note END,
-        duration = CASE WHEN duration = json_extract(a.facts, '$.duration') THEN NULL ELSE duration END
-      FROM audio_facts AS a
+        bpm = CASE WHEN bpm = a.inferred_bpm THEN NULL ELSE bpm END,
+        key_note = CASE WHEN key_note = a.inferred_key THEN NULL ELSE key_note END,
+        duration = CASE WHEN duration = a.inferred_duration THEN NULL ELSE duration END
+      FROM inferred_audio_fields AS a
       WHERE files.id = NEW.id AND a.file_id = NEW.id AND a.checksum = OLD.checksum;
+      DELETE FROM inferred_audio_fields WHERE file_id = NEW.id AND checksum = OLD.checksum;
       DELETE FROM audio_facts WHERE file_id = NEW.id AND checksum = OLD.checksum;
     END;
   `);
@@ -950,6 +956,18 @@ export function getFileByPath(filePath: string): {
 export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null,
   key: string | null, duration: number | null, facts?: import('./audioFacts').AudioFacts): boolean {
   return db.transaction(() => {
+    // Sync can fill columns before a worker supplies its full evidence bundle.
+    // Record just what this operation actually fills, never pre-existing values.
+    db.prepare(`
+      INSERT INTO inferred_audio_fields (file_id, checksum, inferred_bpm, inferred_key, inferred_duration)
+      SELECT id, checksum, CASE WHEN bpm IS NULL THEN ? END,
+        CASE WHEN key_note IS NULL THEN ? END, CASE WHEN duration IS NULL THEN ? END
+      FROM files WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
+      ON CONFLICT(file_id) DO UPDATE SET
+        inferred_bpm = COALESCE(excluded.inferred_bpm, inferred_bpm),
+        inferred_key = COALESCE(excluded.inferred_key, inferred_key),
+        inferred_duration = COALESCE(excluded.inferred_duration, inferred_duration)
+    `).run(bpm, key, duration, id, checksum);
     const updated = db.prepare(`
       UPDATE files SET bpm = COALESCE(bpm, ?), key_note = COALESCE(key_note, ?), duration = COALESCE(duration, ?)
       WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
