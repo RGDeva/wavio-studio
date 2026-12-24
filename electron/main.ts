@@ -4795,7 +4795,7 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
   // Kick the sync agent immediately
   syncAgent?.tick();
 
-  mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId });
+  mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId, versionId: projectId ? versionId : undefined });
 });
 ipcMain.handle('versions:getByProject', (_e, projectId: string) => getVersionsByProject(projectId));
 
