@@ -231,7 +231,7 @@ const versusText = (entry: Extract<InsightEntry, { kind: 'bounce' }>) => (entry.
  * "delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (2640 runs) and 1 more",
  * the composer hint's wording. The evidence line lists every failure.
  */
-function deliveryText(delivery: BounceDelivery, all: boolean): string {
+export function deliveryText(delivery: BounceDelivery, all: boolean): string {
   const { preset, checks, fails } = delivery;
   const shown = all ? fails : fails.slice(0, 2);
   const more = fails.length - shown.length;
@@ -239,7 +239,7 @@ function deliveryText(delivery: BounceDelivery, all: boolean): string {
   return `delivery (${preset}): ${fails.length} of ${checks} ${fails.length === 1 ? 'checks fails' : 'checks fail'}: ${named}`;
 }
 
-function stemCounts(entry: Extract<InsightEntry, { kind: 'stems' }>): string {
+export function stemCounts(entry: Extract<InsightEntry, { kind: 'stems' }>): string {
   const { checks, fails, warnings, unknown } = entry;
   if (!fails.length && !warnings.length && !unknown) return `all ${checks} checks pass`;
   const parts = [fails.length ? `${fails.length} of ${checks} ${fails.length === 1 ? 'checks fails' : 'checks fail'}` : `none of ${checks} checks fail`];
@@ -308,7 +308,7 @@ function detail(entry: InsightEntry): string {
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 /** "11:42 AM" for today, "Dec 23, 2026, 11:42 PM" otherwise, in the computer's own time zone. */
-function clock(value: string | number, now: number): string {
+export function clock(value: string | number, now: number): string {
   const at = new Date(value);
   return sameDay(at, new Date(now)) ? at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     : at.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });

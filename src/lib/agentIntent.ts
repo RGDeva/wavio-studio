@@ -533,6 +533,32 @@ export function matchSessionReportIntent(command: string, now: Date = new Date()
   return intent;
 }
 
+// ── Fix list ──
+// "fix", "left" and "to-do" ask what is still open, so they route to next_fixes. "What's new" and
+// "What did Wavi notice?" ask for the log itself and stay recent_insights; "Summarize this project"
+// stays project_summary; "What's missing in this project?" stays missing_dependencies.
+const FIX_SUBJECT = String.raw`(?:this|the|my|our) (?:song|track|mix|project|session|beat|record|tune|master|one)`;
+
+/**
+ * Fix list: "What should I fix next?", "What's left on this song?", "What do I still need to fix?",
+ * "What's left to do in Glass Harbor?", "Give me my fix list". `project` is the raw name when one is
+ * said; "this song" and the like mean the selected project.
+ */
+export function matchNextFixesIntent(command: string): { tool: 'next_fixes'; project?: string } | null {
+  const m = /^what should (?:i|we) (?:fix|work on|tackle|do)(?: (?:next|first|now))?(?: (?:in|on|for|with) (.+?))?$/i.exec(command)
+    ?? /^what (?:do|should|would) (?:i|we) (?:still )?(?:need|have) to (?:fix|do|work on)(?: (?:in|on|for|with) (.+?))?(?: still)?$/i.exec(command)
+    ?? /^what (?:else )?(?:still )?needs (?:fixing|to be fixed|work|doing)(?: (?:in|on|for|with) (.+?))?$/i.exec(command)
+    ?? /^what(?:['’]s| is) (?:still )?left(?: to (?:do|fix))?(?: (?:in|on|for|with) (.+?))?$/i.exec(command)
+    ?? /^(?:give me|show me|show|read me|what(?:['’]s| is)(?: on)?) (?:my |the )?(?:fix|to-?do) list(?: (?:for|in|on) (.+?))?$/i.exec(command)
+    ?? /^(?:my |the )?fix list(?: (?:for|in|on) (.+?))?$/i.exec(command);
+  if (!m) return null;
+  const target = m[1]?.trim();
+  if (!target || new RegExp(`^${FIX_SUBJECT}$`, 'i').test(target) || /^(?:this|the|my|current) project$/i.test(target)) return { tool: 'next_fixes' };
+  // "What's left on the master bus?" names no project, and is not a fix list Wavi can rank.
+  if (/^(?:this|that|the|my|our|a|an|it)\b/i.test(target)) return null;
+  return { tool: 'next_fixes', project: target };
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -646,6 +672,14 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
       || /^what(?:['’]s| is) in this (?:project|session)$/i.test(command)
       || /^(?:session|project) summary$/i.test(command)) {
     return { tool: 'project_summary' };
+  }
+  // ── Fix list: ranks what Studio already measured or read this run; measures nothing new ──
+  // Before recent insights: "What's left" asks for a to-do list, "What's new" for a log of findings.
+  const fixList = matchNextFixesIntent(command);
+  if (fixList) {
+    // A question mark is the question, not part of the project name, as for recent insights below.
+    const named = fixList.project ? project(fixList.project)?.replace(/[?!]+$/, '') : undefined;
+    return named ? { tool: 'next_fixes', project: named } : { tool: 'next_fixes' };
   }
   // ── Recent insights: what Studio's background checks already found this run; measures nothing new ──
   // Anchored so "What's new in the latest mix?" stays a version compare (matched above).

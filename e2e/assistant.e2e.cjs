@@ -189,6 +189,22 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
       await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
     }
   }
+  // The fix list, asked once everything above has landed: it ranks only what Studio already measured
+  // or read (the master's delivery failures, Maya's open note, take 5) and measures nothing new.
+  // A separate step, like NOTE-DETAILS, so the 28 transcript commands and their counts stay as they are.
+  if (!process.env.E2E_SKIP_FIX_LIST) {
+    await win.fill('#wavi-agent-input', 'What should I fix next?');
+    await win.click('button[aria-label="Run command"]');
+    await win.waitForFunction(sel => /^(Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/
+      .test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? ''), AGENT, { timeout: 20000 }).catch(() => undefined);
+    const fixList = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    console.log('FIX-LIST', fixList.slice(0, 900));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '10-fix-list.png') });
+    // Reported, not fatal: the master and take steps can be skipped, and then the list is honestly shorter.
+    const expected = [/Glass Harbor Master\.wav, delivery \(distribution\)/, /Maya's note on published v3/, /Lead Vox take 5/];
+    const absent = expected.filter(pattern => !pattern.test(fixList)).map(String);
+    if (absent.length) console.log('FIX-LIST-INCOMPLETE', absent.join(' '));
+  }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];
   for (const [index, command] of commands.entries()) {

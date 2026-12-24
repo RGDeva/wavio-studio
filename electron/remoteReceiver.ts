@@ -89,6 +89,8 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'compare_mix_versions', 'check_delivery', 'check_stems',
   // Studio's in-memory log of what it measured this run; file names and counts only.
   'recent_insights',
+  // A ranked fix list from that log and the published review notes; names only, measures nothing.
+  'next_fixes',
   // The phone reads the report text only: the executor answers a remote preview without an approval token.
   'preview_session_report',
 ]);
@@ -121,7 +123,7 @@ export const REMOTE_TOOL_LABELS: Readonly<Record<string, string>> = {
   find_samples: 'Sample Scout', check_plugin_recipe: 'Plugin Recipe Check', check_mix: 'Mix Check',
   compare_mix_to_reference: 'Reference Compare', review_takes: 'Take Review', compare_mix_versions: 'Mix Version Compare',
   check_delivery: 'Delivery Check', check_stems: 'Stem Check', preview_session_report: 'Session Report Preview',
-  recent_insights: 'Recent Insights',
+  recent_insights: 'Recent Insights', next_fixes: 'Fix List',
 };
 
 /**
@@ -131,6 +133,7 @@ export const REMOTE_TOOL_LABELS: Readonly<Record<string, string>> = {
  */
 export const REMOTE_TEXT_EXAMPLES: readonly string[] = [
   'What did Wavi notice?',
+  'What should I fix next?',
   'Are my stems ready to send?',
   'Check the latest mix',
   'Is this master ready to deliver?',

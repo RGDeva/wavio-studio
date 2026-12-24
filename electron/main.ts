@@ -2453,9 +2453,13 @@ const agentManifest: NonNullable<Parameters<typeof createAgentCommandExecutor>[0
     installedPlugins: await scanMacPluginFolders(),
   });
 };
+// The composer's matcher, read through the window (remoteIntentBridge.ts). One listener serves the
+// phone's typed sentences and next_fixes, which offers a next command only when it routes exactly.
+const rendererIntentMatcher = createRendererIntentMatcher({ getWindow: () => mainWindow, ipcMain });
 const agentCommand = createAgentCommandExecutor({
     session: agentSession,
     insights: projectId => insightLog.snapshot(projectId),
+    matchIntent: rendererIntentMatcher,
     project: id => {
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;
@@ -4697,7 +4701,7 @@ const remoteReceiver = new StudioRemoteReceiver({
   agentCommand,
   runWorkflow,
   // A phone's typed sentence is read by the composer's matcher in the window; see remoteIntentBridge.ts.
-  matchIntent: createRendererIntentMatcher({ getWindow: () => mainWindow, ipcMain }),
+  matchIntent: rendererIntentMatcher,
   // Add only: a refused write or share waits here for the producer to preview on this computer.
   handoff: { add: request => phoneHandoff.add(request) },
   getToken: getDecryptedToken,

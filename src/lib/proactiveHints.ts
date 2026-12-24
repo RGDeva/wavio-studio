@@ -9,6 +9,7 @@
  * the composer only fills the input when the producer clicks.
  */
 import { matchAgentIntent } from './agentIntent';
+import { intentRoutesExactly } from '../../electron/agentRoute';
 
 /** A watcher event as the renderer receives it, stamped with when it arrived. */
 export type HintEvent = {
@@ -148,11 +149,8 @@ function routedProject(command: string): string | undefined {
  * run what the hint states or fall back.
  */
 export function routesExactly(command: string, tool: string, fields: Record<string, string>): boolean {
-  const intent = matchAgentIntent(command);
-  if (!intent || !('tool' in intent) || intent.tool !== tool) return false;
-  const got = (intent as { fields?: Record<string, unknown> }).fields ?? {};
-  const keys = Object.keys(fields);
-  return Object.keys(got).length === keys.length && keys.every(key => got[key] === fields[key]);
+  // The same check the main process runs on the matcher's answer for next_fixes (electron/agentRoute.ts).
+  return intentRoutesExactly(matchAgentIntent(command), { tool, fields });
 }
 /** "Details?" on a stem hint runs check_stems on exactly that folder. See matchStemCheckIntent. */
 export const stemsCommand = (folder: string) => `Check the stems in \u201c${folder}\u201d`;
