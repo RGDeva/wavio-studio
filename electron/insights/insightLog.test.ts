@@ -194,9 +194,31 @@ describe('recent_insights receipt', () => {
     expect(both.evidence[1]).toBe('Dec 23, 2026, 11:10 PM | new bounce | Old.wav | -2.9 LUFS, true peak -1.0 dBTP, no clipping');
   });
 
+  it('keeps how a bounce measured against the earlier one, by name only, and says it in the receipt', () => {
+    const versus = { fileName: '/Users/sam/Music/Glass Harbor/Bounces/Glass Harbor Mix v2.wav', label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' };
+    expect(insightFromEvent({ ...bounce('p1', 'Glass Harbor Mix v3.wav'), versus })).toEqual({ kind: 'bounce', projectId: 'p1', measuredAt: at(11, 42),
+      fileName: 'Glass Harbor Mix v3.wav', integratedLufs: -2.94, truePeakDbtp: 0.02, clipRuns: 8800,
+      versus: { fileName: 'Glass Harbor Mix v2.wav', label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' } });
+    // A half-filled comparison is dropped; the bounce itself is still a finding.
+    expect(insightFromEvent({ ...bounce('p1', 'a.wav'), versus: { fileName: 'b.wav', label: 'v2' } })).not.toHaveProperty('versus');
+    expect(insightFromEvent({ ...bounce('p1', 'a.wav'), versus: 'louder' })).not.toHaveProperty('versus');
+    const log = createInsightLog({ now: () => NOW });
+    log.record(bounce('p1', 'Glass Harbor Mix v2.wav', at(11, 30)));
+    log.record({ ...bounce('p1', 'Glass Harbor Mix v3.wav'), versus });
+    const { summary, evidence } = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(summary).toBe('Since 11:30 AM Wavi noticed 2 things in Glass Harbor: '
+      + 'new bounce Glass Harbor Mix v3.wav (-2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs; versus v2: +1.8 LU louder, true peak +0.6 dB); '
+      + 'new bounce Glass Harbor Mix v2.wav (-2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs). ' + LOG_SCOPE);
+    expect(evidence).toEqual([
+      '11:42 AM | new bounce | Glass Harbor Mix v3.wav | -2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs | versus v2: +1.8 LU louder, true peak +0.6 dB (Glass Harbor Mix v2.wav; measurements, not a judgement)',
+      '11:30 AM | new bounce | Glass Harbor Mix v2.wav | -2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs',
+    ]);
+    expect(JSON.stringify({ summary, evidence })).not.toContain('/Users');
+  });
+
   it('runs through the agent executor as a read of the log, never as a recorded action', async () => {
     const log = createInsightLog({ now: () => NOW });
-    log.record(bounce('p1', 'Glass Harbor Mix v3.wav'));
+    log.record({ ...bounce('p1', 'Glass Harbor Mix v3.wav'), versus: { fileName: 'Glass Harbor Mix v2.wav', label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' } });
     const execute = createAgentCommandExecutor({
       session: () => 'session', now: () => NOW,
       project: id => (id === 'p1' ? { name: 'Glass Harbor', source: '/Users/sam/Music/Glass Harbor/Glass Harbor.als' } : null),
@@ -206,7 +228,8 @@ describe('recent_insights receipt', () => {
     const result = await execute('recent_insights', { projectId: 'p1', limit: '3' });
     expect(result).toMatchObject({ status: 'verified', receipt: { tool: 'recent_insights', projectId: 'p1',
       summary: expect.stringMatching(/^Since 11:42 AM Wavi noticed 1 thing in Glass Harbor: new bounce Glass Harbor Mix v3\.wav/),
-      evidence: ['11:42 AM | new bounce | Glass Harbor Mix v3.wav | -2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs'] } });
+      evidence: ['11:42 AM | new bounce | Glass Harbor Mix v3.wav | -2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs | versus v2: +1.8 LU louder, true peak +0.6 dB (Glass Harbor Mix v2.wav; measurements, not a judgement)'] } });
+    expect((result as { receipt: { summary: string } }).receipt.summary).toContain('; versus v2: +1.8 LU louder, true peak +0.6 dB)');
     expect(await execute('recent_insights', { projectId: 'nope' })).toMatchObject({ status: 'not_found' });
     const noLog = createAgentCommandExecutor({ session: () => 'session', project: () => ({ name: 'G', source: '/g.als' }),
       versions: () => [], files: () => [], package: async () => null });
