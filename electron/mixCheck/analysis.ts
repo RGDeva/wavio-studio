@@ -17,6 +17,9 @@
  *                so small that the file is effectively mono.
  *   band balance coarse energy split of the mid signal into five bands, as dB
  *                relative to the total. A shape, not a frequency response.
+ *   levels       RMS, a noise floor (the quietest 10% of 50 ms blocks), the share
+ *                of time above that floor, and the longest full-scale run. Take
+ *                Review reads these to compare raw recordings.
  *
  * The file is read in chunks so a 10 minute 48 kHz stereo render never sits in
  * memory as a whole; only 100 ms loudness sums are kept for the gating passes.
@@ -88,7 +91,37 @@ export interface MixAnalysis {
   } | null;
   /** Null for silence. */
   bands: BandEnergy[] | null;
+  /**
+   * Plain level statistics, unweighted. Always set by this analyser; optional only so
+   * callers that build a MixAnalysis by hand (tests, older fakes) still type-check.
+   */
+  levels?: LevelStats;
   notes: string[];
+}
+
+/** Length of the short blocks the noise floor and active fraction are measured on. */
+export const LEVEL_BLOCK_SECONDS = 0.05;
+/** The noise floor is the mean power of this share of blocks, the quietest ones. */
+export const NOISE_FLOOR_FRACTION = 0.1;
+/** A block counts as active when it is this far above the noise floor. */
+export const ACTIVITY_MARGIN_DB = 12;
+/** Blocks quieter than this are digital silence, not noise, whatever the floor. */
+export const ACTIVITY_ABSOLUTE_FLOOR_DBFS = -90;
+
+export interface LevelStats {
+  /** RMS of the whole file, averaged over channels, in dBFS (a full-scale sine reads -3). Null for digital silence. */
+  rmsDbfs: number | null;
+  /**
+   * Mean power of the quietest 10% of 50 ms blocks, in dBFS RMS. Null when those blocks
+   * are digital silence or the file is shorter than one block.
+   */
+  noiseFloorDbfs: number | null;
+  /** Share of 50 ms blocks louder than the noise floor plus ACTIVITY_MARGIN_DB, 0 to 1. */
+  activeFraction: number;
+  /** Longest run of consecutive full-scale samples on one rail, in any channel. */
+  longestClipRun: number;
+  /** Runs of three or more consecutive full-scale samples, all channels. */
+  clipRunsOf3: number;
 }
 
 export type MixAnalysisFailure = { status: 'unsupported' | 'unavailable'; reason: string };
@@ -427,6 +460,11 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
   const clipRun = new Array<number>(channels).fill(0);
   const sums = new Array<number>(channels).fill(0);
   let samplePeak = 0, truePeak = 0, clippedSamples = 0, clipRuns = 0, nonFinite = 0;
+  let longestClipRun = 0, clipRunsOf3 = 0;
+  // Unweighted 50 ms blocks for the level statistics: mean square per sample, averaged over channels.
+  const levelBlocks: number[] = [];
+  const levelBlockFrames = Math.max(1, Math.round(sampleRate * LEVEL_BLOCK_SECONDS));
+  let levelAccumulator = 0, levelFill = 0, rawEnergy = 0;
   let sumLL = 0, sumRR = 0, sumLR = 0;
   const clipLevel = layout.encoding === 'float' ? 1 : 1 - Math.pow(2, 1 - layout.bitDepth);
 
@@ -490,6 +528,8 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
           run = run * rail > 0 ? run + rail : rail;
           const length = Math.abs(run);
           if (length === 2) { clippedSamples += 2; clipRuns++; } else if (length > 2) clippedSamples++;
+          if (length === 3) clipRunsOf3++;
+          if (length > longestClipRun) longestClipRun = length;
         } else run = 0;
       }
       clipRun[channel] = run;
@@ -498,6 +538,17 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
       trackTruePeak(channel, input, count);
       runBiquad(kFilters[0], kStates[channel][0], input, scratch);
       runBiquad(kFilters[1], kStates[channel][1], scratch, weighted[channel]);
+    }
+    for (let i = 0; i < count; i++) {
+      let raw = 0;
+      for (let channel = 0; channel < channels; channel++) raw += samples[channel][i] * samples[channel][i];
+      raw /= channels;
+      rawEnergy += raw;
+      levelAccumulator += raw;
+      if (++levelFill === levelBlockFrames) {
+        levelBlocks.push(levelAccumulator / levelFill);
+        levelAccumulator = 0; levelFill = 0;
+      }
     }
     for (let i = 0; i < count; i++) {
       let energy = 0;
@@ -580,6 +631,7 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
     const effectivelyMono = (sumLL > 0 || sumRR > 0) && (sideEnergy === 0 || (midEnergy > 0 && sideEnergy / midEnergy < 1e-4));
     stereo = { correlation, sideToMidDb, effectivelyMono };
   }
+  const levels = levelStats(levelBlocks, rawEnergy, globalFrame, longestClipRun, clipRunsOf3);
   const totalBand = bandEnergy.reduce((a, b) => a + b, 0);
   const bands = totalBand > 0
     ? BAND_EDGES.map((edge, n) => ({ ...edge, relativeDb: bandEnergy[n] > 0 ? toDb(bandEnergy[n] / totalBand) : null }))
@@ -601,8 +653,28 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
     dcOffset: sums.map(sum => (frames ? sum / Math.max(1, globalFrame) : 0)),
     stereo,
     bands,
+    levels,
     notes,
   };
+}
+
+/**
+ * Noise floor and active fraction from 50 ms block powers. Exported so the rule is tested
+ * on exact numbers, not only through decoded audio. A trailing partial block is ignored.
+ */
+export function levelStats(blockPowers: number[], totalEnergy: number, frames: number, longestClipRun = 0, clipRunsOf3 = 0): LevelStats {
+  const rmsDbfs = frames > 0 && totalEnergy > 0 ? toDb(totalEnergy / frames) : null;
+  let noiseFloorDbfs: number | null = null;
+  let activeFraction = 0;
+  if (blockPowers.length) {
+    const sorted = [...blockPowers].sort((a, b) => a - b);
+    const quietest = sorted.slice(0, Math.max(1, Math.round(sorted.length * NOISE_FLOOR_FRACTION)));
+    const floorPower = quietest.reduce((a, b) => a + b, 0) / quietest.length;
+    noiseFloorDbfs = floorPower > 0 ? toDb(floorPower) : null;
+    const threshold = Math.max(noiseFloorDbfs ?? -Infinity, ACTIVITY_ABSOLUTE_FLOOR_DBFS) + ACTIVITY_MARGIN_DB;
+    activeFraction = blockPowers.filter(power => power > 0 && toDb(power) > threshold).length / blockPowers.length;
+  }
+  return { rmsDbfs, noiseFloorDbfs, activeFraction, longestClipRun, clipRunsOf3 };
 }
 
 function bufferReader(buffer: Buffer): Reader {

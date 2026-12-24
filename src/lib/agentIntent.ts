@@ -202,6 +202,73 @@ export function matchMixCheckIntent(command: string): AgentIntent | { clarify: s
   return null;
 }
 
+/** Spoken time windows for takes, as the `since` argument: a local-day cutoff or "last session". */
+function takeWindow(phrase: string | undefined, now: Date): string | null | undefined {
+  if (!phrase) return undefined;
+  const p = phrase.toLowerCase();
+  if (/^(?:last|this|latest) session$/.test(p)) return 'last session';
+  if (p === 'tonight' || p === 'this evening') return sinceCutoff('today', now);
+  if (p === 'last night') return sinceCutoff('yesterday', now);
+  return sinceCutoff(p, now);
+}
+
+const TAKE_TIME = String.raw`(?:,? (?:from|since|recorded|in|during|of) (?:the |my |our )?|,? )(today|tonight|this morning|this evening|yesterday|last night|last week|(?:last|this|latest) session)`;
+const TAKE_DAY = String.raw`(?:(today|tonight|yesterday)['’]s |(?:the |my |our )?(?:(last|latest) session['’]s) )`;
+const TAKE_DET = String.raw`(?:(?:all |any |some )?(?:of )?(?:the |my |our |these |those )?)`;
+/** Up to three words naming a source, like "vocal", "lead vox" or "guitar". */
+const TAKE_SOURCE = String.raw`((?:[\p{L}\p{N}]+ ){0,3}?)`;
+const TAKE_PROBLEM = String.raw`(?:clipped|clip|clipping|are clipping|were clipping|have clipping|have clips|are too quiet|were too quiet|are quiet|are too low|are noisy|were noisy|have (?:a |any )?noise(?: problems?| issues?)?|have hiss|are too short|are false starts|are clean|have (?:problems|issues)|need (?:a )?(?:look|attention|redoing))`;
+const TAKE_FILLER_WORDS = new Set(['recorded', 'new', 'latest', 'recent', 'raw', 'all', 'last', 'newest']);
+
+/**
+ * Take Review: "Which vocal takes clipped?", "Which takes are too quiet?", "Review the vocal takes",
+ * "Check the takes from today", "Any takes with a noise problem?". Read-only measurements of the
+ * producer's own takes; never a judgement of the performance.
+ */
+export function matchTakeReviewIntent(command: string, now: Date = new Date()): AgentIntent | null {
+  if (!/\btakes?\b|\bcomps\b/i.test(command)) return null;
+  if (/^take review$/i.test(command)) return { tool: 'review_takes' };
+  let rest = command;
+  let since: string | undefined;
+  // A window can sit at the end ("…takes from today") or before the question ("Which takes from today clipped?").
+  const time = new RegExp(`${TAKE_TIME}$`, 'iu').exec(rest)
+    ?? new RegExp(String.raw`,? (?:from|since|recorded) (?:the |my |our )?(today|tonight|this morning|this evening|yesterday|last night|last week|(?:last|this|latest) session)(?= )`, 'iu').exec(rest);
+  if (time) {
+    const window = takeWindow(time[1], now);
+    if (window === null) return null;
+    since = window;
+    rest = rest.slice(0, time.index) + rest.slice(time.index + time[0].length);
+  }
+  const NOUN = String.raw`(?:takes?|comps)`;
+  const patterns = [
+    new RegExp(String.raw`^(?:review|check|analy[sz]e|measure|scan|meter|look (?:at|over)|go (?:through|over)|run through) ${TAKE_DET}${TAKE_DAY}?${TAKE_SOURCE}${NOUN}(?: (?:for|from) (?:clipping|clips|noise|hiss|levels?|problems|issues|false starts))?$`, 'iu'),
+    new RegExp(String.raw`^(?:which|what) (?:of )?(?:the |my |our |these |those )?${TAKE_DAY}?${TAKE_SOURCE}${NOUN} ${TAKE_PROBLEM}$`, 'iu'),
+    new RegExp(String.raw`^(?:did|do|does) any (?:of )?(?:the |my |our |these |those )?${TAKE_DAY}?${TAKE_SOURCE}${NOUN} (?:clip|have (?:any )?clipping|have (?:a |any )?noise(?: problems?| issues?)?|have hiss|sound noisy|come out too quiet|have (?:problems|issues))$`, 'iu'),
+    new RegExp(String.raw`^(?:is|are) (?:any (?:of )?)?(?:the |my |our |these |those )?${TAKE_DAY}?${TAKE_SOURCE}${NOUN} (?:clipping|clipped|too quiet|too low|noisy|too noisy|too short)$`, 'iu'),
+    new RegExp(String.raw`^(?:any|are there any|got any) ${TAKE_DAY}?${TAKE_SOURCE}${NOUN} (?:with|that have|that has) (?:a |any )?(?:noise|hiss|clipping|clips|level|levels?)(?: problems?| issues?)?$`, 'iu'),
+    new RegExp(String.raw`^(?:any|are there any|got any) (?:noisy|clipped|clipping|quiet|short) ${TAKE_DAY}?${TAKE_SOURCE}${NOUN}$`, 'iu'),
+    new RegExp(String.raw`^how (?:are|do) (?:the |my |our )?${TAKE_DAY}?${TAKE_SOURCE}${NOUN} (?:look|measure|measuring|looking)$`, 'iu'),
+  ];
+  for (const pattern of patterns) {
+    const m = pattern.exec(rest);
+    if (!m) continue;
+    const day = m[1] ?? (m[2] ? 'last session' : undefined);
+    if (day && !since) {
+      const window = takeWindow(day, now);
+      if (window === null) return null;
+      since = window;
+    }
+    const source = (m[3] ?? '').trim().split(' ').filter(word => word && !TAKE_FILLER_WORDS.has(word.toLowerCase())).join(' ');
+    // "Check the mix takes" or "the stem takes" are not take sources.
+    if (/^(?:mix|master|stem|stems|bounce|reference)$/i.test(source)) return null;
+    const fields: Record<string, string> = {};
+    if (source) fields.source = source.toLowerCase();
+    if (since) fields.since = since;
+    return Object.keys(fields).length ? { tool: 'review_takes', fields } : { tool: 'review_takes' };
+  }
+  return null;
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -245,6 +312,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   if (/^(?:inspect|check|audit) (?:the |my |this project['’]s )?(?:missing )?dependencies$/i.test(command)) {
     return { tool: 'run_workflow', fields: { workflow: 'missing_dependency_inspection' } };
   }
+  // ── Take Review: measures the producer's own takes; never judges a performance ──
+  const takeIntent = matchTakeReviewIntent(command, now);
+  if (takeIntent) return takeIntent;
   // ── Mix Check: measures the producer's own render; never alters audio ──
   const mixIntent = matchMixCheckIntent(command);
   if (mixIntent) return mixIntent;

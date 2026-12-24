@@ -2272,6 +2272,8 @@ const agentCommand = createAgentCommandExecutor({
       projectFiles: id => getFilesByProject(id) as MixFileRow[],
       libraryFiles: () => getSampleLibraryFiles(),
     },
+    // Take Review measures this project's indexed takes only, through the same analyser.
+    takeReview: { projectFiles: id => getFilesByProject(id) as MixFileRow[] },
     manifest: agentManifest,
     // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.
     recipes: createRecipeService({
