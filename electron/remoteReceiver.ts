@@ -4,7 +4,7 @@ import { getProjects, logActivity } from './db';
 import crypto from 'crypto';
 import type { AgentCommand, AgentCommandResult } from './agentCommands';
 import { validAgentCommandArguments, validWorkflowArguments } from './studioActions';
-import { planWorkflow, type WorkflowId, type WorkflowResult } from './workflows/workflows';
+import { planWorkflow, type WorkflowContext, type WorkflowId, type WorkflowResult } from './workflows/workflows';
 
 export type RemoteActionType =
   | 'find_latest_mix'
@@ -103,6 +103,8 @@ const REQUIRES_DESKTOP: Readonly<Record<string, string>> = {
 /** Workflows the phone may run outright. Every one of their steps must also be a remote read-only tool. */
 export const REMOTE_RUNNABLE_WORKFLOWS: ReadonlySet<WorkflowId> = new Set<WorkflowId>([
   'session_preparation', 'missing_dependency_inspection', 'release_preparation',
+  // From a phone its note step is the remote preview: the text with no token. Saving it needs the computer.
+  'mix_handoff',
 ]);
 
 /** A refusal whose message is safe to send back to the phone. */
@@ -175,7 +177,7 @@ interface ReceiverOptions {
   /** The desktop's typed agent command executor. Only REMOTE_READ_ONLY_TOOLS ever reach it from here. */
   agentCommand?: (tool: AgentCommand, args: Record<string, unknown>, context?: { remote?: boolean }) => Promise<AgentCommandResult>;
   /** The desktop workflow runner. Only REMOTE_RUNNABLE_WORKFLOWS are started from here, never a decision on an existing run. */
-  runWorkflow?: (args: Record<string, unknown>) => Promise<WorkflowResult>;
+  runWorkflow?: (args: Record<string, unknown>, context?: WorkflowContext) => Promise<WorkflowResult>;
 }
 
 export class StudioRemoteReceiver {
@@ -385,17 +387,18 @@ export class StudioRemoteReceiver {
     const { live } = await this.authorizedSession(cmd, current, [ASSISTANT_READ_SCOPE],
       'Studio Remote is not allowed to use the assistant. Pair again with assistant access.');
     const payload = isPlainObject(cmd.payload) ? cmd.payload : {};
-    const { workflow, projectId, targetDaw, author } = payload;
-    if (Object.keys(payload).some(key => !['workflow', 'projectId', 'targetDaw', 'author'].includes(key))) {
+    const { workflow, projectId, targetDaw, author, reader } = payload;
+    if (Object.keys(payload).some(key => !['workflow', 'projectId', 'targetDaw', 'author', 'reader'].includes(key))) {
       return { status: 'denied', reason: 'Invalid workflow arguments.' };
     }
     if (typeof projectId !== 'string' || !uuid.test(projectId)) return { status: 'denied', reason: 'Select a cloud project by ID.' };
     const local = this.localProjectFor(projectId);
     if (local.status !== 'found') return local;
     const args: Record<string, unknown> = { projectId: local.project.id, workflow,
-      ...(targetDaw !== undefined ? { targetDaw } : {}), ...(author !== undefined ? { author } : {}) };
+      ...(targetDaw !== undefined ? { targetDaw } : {}), ...(author !== undefined ? { author } : {}), ...(reader !== undefined ? { reader } : {}) };
     if (!validWorkflowArguments(args)) return { status: 'denied', reason: 'Invalid workflow arguments.' };
-    const plan = planWorkflow(args);
+    // Planned as the phone would run it: a preview step is read-only there because it never gets a token.
+    const plan = planWorkflow(args, { remote: true });
     if (plan.status !== 'planned') return plan;
     const desktopOnly = plan.steps.filter(step => step.effect !== 'read_only' || !REMOTE_READ_ONLY_TOOLS.has(step.tool));
     if (!REMOTE_RUNNABLE_WORKFLOWS.has(plan.workflow) || desktopOnly.length) {
@@ -412,7 +415,7 @@ export class StudioRemoteReceiver {
     }
     if (!this.opts.runWorkflow) return { status: 'unavailable', reason: 'Studio workflows are unavailable on this computer.' };
     if (!live()) throw new RemoteRefusal('The pairing ended before the workflow ran.');
-    const result = await this.opts.runWorkflow(args);
+    const result = await this.opts.runWorkflow(args, { remote: true });
     if (!live()) throw new RemoteRefusal('The pairing ended while the workflow ran.');
     if (result.status === 'workflow' && result.run.steps.some(step => step.effect !== 'read_only' || step.approvalToken)) {
       return { status: 'requires_desktop', reason: 'This workflow needs approval in Wavi Studio on your computer.' };

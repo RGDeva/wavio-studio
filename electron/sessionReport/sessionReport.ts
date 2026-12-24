@@ -174,7 +174,7 @@ export function resolveWindow(since: string | undefined, now: number, activity: 
  * or the window is invalid; every missing source just drops or empties its own section.
  */
 export async function buildSessionReport(
-  deps: SessionReportDeps, project: { id: string; name: string }, args: { since?: string },
+  deps: SessionReportDeps, project: { id: string; name: string }, args: { since?: string; reader?: string },
 ): Promise<SessionReport | ReportFailure> {
   const now = (deps.now ?? Date.now)();
   // Only this project's own indexed rows; a row claiming another project is not read.
@@ -204,6 +204,9 @@ export async function buildSessionReport(
   const daw = manifest?.daw.status === 'observed' ? plain(manifest.daw.value.displayName)
     : manifest?.daw.status === 'inferred' ? `${plain(manifest.daw.value.displayName)} (inferred)` : 'not detected';
   const projectLines = [`- Project: ${plain(project.name)}`, `- DAW: ${daw}`, `- Window: ${window.label}`];
+  // Who the note is for, as the producer named them; plain text so it cannot become Markdown.
+  const reader = args.reader ? plain(args.reader.replace(/^(?:my|our|the|a|an) /i, '')) : '';
+  if (reader) projectLines.splice(1, 0, `- For: ${reader}`);
   if (manifest?.tempoBpm.status === 'observed') projectLines.push(`- Tempo: ${manifest.tempoBpm.value} BPM (read from the project file)`);
   if (manifest?.key.status === 'observed') projectLines.push(`- Key: ${plain(manifest.key.value)} (read from the project file)`);
   sections.push({ heading: '## Project', lines: projectLines });
