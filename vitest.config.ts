@@ -48,6 +48,7 @@ export default defineConfig({
       'src/lib/studioNavigation.test.ts',
       'src/lib/loudnessAB.test.ts',
       'src/components/LoudnessABPlayer.test.tsx',
+      'src/components/QueueStatus.test.tsx',
       'electron/links.test.ts',
       'electron/projectLinkService.test.ts',
       'electron/projectLinkHardening.test.ts',

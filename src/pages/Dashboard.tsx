@@ -1,3 +1,4 @@
+import { QueueStatus } from '../components/QueueStatus';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { RefreshCw, UploadCloud, FolderOpen, CheckCircle2, AlertCircle, Clock, PauseCircle, ChevronDown, ChevronRight, History, Zap, Globe, Wand2 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -184,20 +185,7 @@ export function Dashboard({ syncProgresses, visible, onNavigate, openProjectId, 
           <PageHeader title="Projects" subtitle={`${projects.length} indexed ${projects.length === 1 ? 'project' : 'projects'}`} className="p-0" />
           <div className="flex items-center gap-2">
             {/* Sync status pill */}
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111] border border-[#222]">
-              <div className={`w-1.5 h-1.5 rounded-full ${
-                syncStatus.includes('uploading') ? 'bg-primary animate-pulse'
-                : syncStatus.includes('paused') ? 'bg-warning'
-                : 'bg-success'
-              }`} />
-              <span className="text-xs text-fg-tertiary">
-                {syncStatus === 'idle' ? 'Up to date'
-                  : syncStatus === 'paused:auth' ? 'Paused — sign in'
-                  : syncStatus === 'paused:limit' ? 'Paused — plan limit'
-                  : syncStatus.includes('uploading') ? 'Syncing…'
-                  : syncStatus}
-              </span>
-            </div>
+            <QueueStatus status={syncStatus} queue={queue} loading={loading} />
             {/* Sync Now */}
             <button
               onClick={handleSyncNow}
