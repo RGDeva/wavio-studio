@@ -410,7 +410,8 @@ export interface WaviAPI {
     execute: (input: ActionProposalV1) => Promise<StudioActionResult>;
   };
   agent: {
-    selectProject: (projectId: string | null) => Promise<void>;
+    /** The picked project, and the project the composer shows (the only one when nothing is picked). */
+    selectProject: (projectId: string | null, shownProjectId?: string | null) => Promise<void>;
     /** At most one quiet sample suggestion for the project, or null. Never runs a command. */
     sampleSuggestion: (projectId: string) => Promise<{ text: string; command: string } | null>;
     transcribe: (pcm: Uint8Array) => Promise<{ transcript: string } | { reason: string }>;

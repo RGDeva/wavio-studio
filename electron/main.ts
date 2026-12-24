@@ -28,6 +28,8 @@ import { createStemInsight } from './mixCheck/stemInsight';
 import { createTakeInsight } from './takeReview/takeInsight';
 import { MAX_PROJECT_BYTES as MISSING_ON_SAVE_MAX_BYTES, createMissingOnSave } from './projectIntelligence/missingOnSave';
 import { createInsightLog } from './insights/insightLog';
+import { collectFixes, readNotes } from './insights/nextFixes';
+import { createReturnDigest } from './insights/returnDigest';
 import { createNoteInsight } from './collabNotes/noteInsight';
 import { createSampleInsight } from './sampleScout/sampleInsight';
 import { createSampleRankPool, studioWorkerData } from './sampleScout/sampleRankPool';
@@ -274,6 +276,8 @@ const bounceInsight = createBounceInsight({
   send: event => {
     // Logged even with the window closed: Studio measured it either way.
     insightLog.record(event);
+    // A hint is on its way for this project, so the return digest holds off (returnDigest.ts).
+    returnDigest.noteEvent(event);
     // A measured bounce is a moment to check the library against the project, in the background.
     sampleInsight.handle(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -298,6 +302,8 @@ const stemInsight = createStemInsight({
   send: event => {
     // Logged even with the window closed: Studio measured it either way.
     insightLog.record(event);
+    // A hint is on its way for this project, so the return digest holds off (returnDigest.ts).
+    returnDigest.noteEvent(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -316,6 +322,8 @@ const takeInsight = createTakeInsight({
   send: event => {
     // Logged even with the window closed: Studio measured it either way.
     insightLog.record(event);
+    // A hint is on its way for this project, so the return digest holds off (returnDigest.ts).
+    returnDigest.noteEvent(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -345,6 +353,8 @@ const missingOnSave = createMissingOnSave({
   send: event => {
     // Logged even with the window closed: Studio measured it either way.
     insightLog.record(event);
+    // A hint is on its way for this project, so the return digest holds off (returnDigest.ts).
+    returnDigest.noteEvent(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -383,6 +393,8 @@ const sampleInsight = createSampleInsight({
   send: event => {
     // Logged even with the window closed: Studio ranked the library either way.
     insightLog.record(event);
+    // A hint is on its way for this project, so the return digest holds off (returnDigest.ts).
+    returnDigest.noteEvent(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -648,6 +660,8 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
     agentSelectedProjectId = null;
+    // A new window shows its project afresh; that counts as a return only if no digest was shown yet.
+    void returnDigest.shown(null);
   });
 }
 
@@ -760,6 +774,8 @@ app.whenReady().then(async () => {
     takeInsight.handle(event);
     // Background read of a saved project for missing plugins and files; same rule.
     void missingOnSave.handle(event);
+    // A bounce or a save with missing items raises a composer hint; the return digest holds off after one.
+    returnDigest.noteEvent(event);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       try {
@@ -1667,6 +1683,13 @@ function restartWithCleanProfile() {
   app.quit();
 }
 
+/** version_created raises a composer hint, so the return digest hears of it like the other hints. */
+function sendVersionCreated(projectId: string | null | undefined, versionId: string | undefined) {
+  const event = { type: 'version_created', projectId, versionId };
+  returnDigest.noteEvent(event);
+  mainWindow?.webContents.send('watcher:event', event);
+}
+
 function clearDesktopSession() {
   store.delete('authToken');
   syncAgent?.setAuthToken(null);
@@ -1689,6 +1712,7 @@ function clearDesktopSession() {
   sampleInsight.reset();     // …nor a library ranking queued for it
   noteInsight.reset();       // …nor a review-note answer, and the next sign-in starts from a fresh baseline
   insightLog.reset();        // …and what they found stays with the old session
+  returnDigest.reset();      // …and the next sign-in gets its own welcome-back digests
   phoneHandoff.reset();      // …as does anything a phone asked this computer to do
   mainWindow?.webContents.send('auth:account', { accountId: null });
 }
@@ -1993,7 +2017,7 @@ async function doPublishVersion(opts: { localProjectId: string }) {
 
   const result = await desktopApiPost(token, 'publish-project-version', built.body);
   if (getDecryptedToken() === token && result.versionId && !result.error) {
-    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.localProjectId, versionId: typeof result.versionId === 'string' ? result.versionId : undefined });
+    sendVersionCreated(opts.localProjectId, typeof result.versionId === 'string' ? result.versionId : undefined);
   }
   return result;
 }
@@ -2053,7 +2077,7 @@ async function createLocalProjectLink(opts: {
     previewName = built.previewName;
   }
   if (getDecryptedToken() !== token) return { error: 'Session changed while publishing.', reason: 'stale-session' };
-  if (!opts.projectVersionId) mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId: opts.projectId, versionId });
+  if (!opts.projectVersionId) sendVersionCreated(opts.projectId, versionId);
 
   // Step 2: create the Project Link referencing this exact immutable version.
   // ROUTED through the authoritative service (locked /api/desktop contract,
@@ -2332,6 +2356,8 @@ const noteInsight = createNoteInsight({
   send: event => {
     // Logged even with the window closed: Studio read the notes either way.
     insightLog.record(event);
+    // A hint is on its way for this project, so the return digest holds off (returnDigest.ts).
+    returnDigest.noteEvent(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -2456,6 +2482,29 @@ const agentManifest: NonNullable<Parameters<typeof createAgentCommandExecutor>[0
 // The composer's matcher, read through the window (remoteIntentBridge.ts). One listener serves the
 // phone's typed sentences and next_fixes, which offers a next command only when it routes exactly.
 const rendererIntentMatcher = createRendererIntentMatcher({ getWindow: () => mainWindow, ipcMain });
+// The published review notes read next_fixes, collaborator_activity and project_summary share. Through
+// Note Insight, so a read here is also its chance to notice new notes; no request of its own.
+const publishedReviewVersions = (projectId: string) =>
+  noteInsight.observe(projectId, reviewNotes.publishedNotes(projectId), answer => Array.isArray(answer) ? answer : null);
+// Return digest: one quiet hint when the producer comes back to a project with open fixes. It reads
+// the fix list exactly as next_fixes does (insight log plus the notes read above) and measures nothing.
+const returnDigest = createReturnDigest({
+  now: () => Date.now(),
+  session: agentSession,
+  collect: async projectId => {
+    const row = getProjectById(projectId) as { project_name?: string } | undefined;
+    if (!row?.project_name) return null;
+    const snapshot = insightLog.snapshot(projectId);
+    const notes = await readNotes(() => publishedReviewVersions(projectId));
+    return collectFixes({ projectName: row.project_name, snapshot, notes });
+  },
+  // Desktop composer only: not logged, so neither recent_insights nor the phone ever reads it.
+  send: event => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
+  },
+  log: message => mainLog(message),
+});
 const agentCommand = createAgentCommandExecutor({
     session: agentSession,
     insights: projectId => insightLog.snapshot(projectId),
@@ -2480,7 +2529,7 @@ const agentCommand = createAgentCommandExecutor({
     },
     versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     versionHistory: id => getVersionsByProject(id, 'history') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
-    reviewVersions: projectId => noteInsight.observe(projectId, reviewNotes.publishedNotes(projectId), answer => Array.isArray(answer) ? answer : null),
+    reviewVersions: publishedReviewVersions,
     // Sample Scout reads only Studio's own index: no network, no downloads. The read and ranking
     // run on the sample rank worker (about 110 ms of main-thread stall at 20,000 rows otherwise).
     sampleLibrary: () => getSampleLibraryFiles(),
@@ -2570,12 +2619,14 @@ executeStudioAction = createStudioActionExecutor({
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
 ipcMain.handle('actions:execute', (_e, input: unknown) => executeStudioAction(input));
-ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
+ipcMain.handle('agent:selectProject', (event, projectId: unknown, shownProjectId?: unknown) => {
   const contents = mainWindow?.webContents;
   if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
-  if (projectId === null || (typeof projectId === 'string' && projectId.length <= 128 && getProjectById(projectId))) {
-    agentSelectedProjectId = projectId;
-  }
+  const known = (value: unknown): value is string | null => value === null || (typeof value === 'string' && value.length <= 128 && !!getProjectById(value));
+  if (known(projectId)) agentSelectedProjectId = projectId;
+  // The project the composer shows, which is also the only one when nothing is picked. A change can
+  // bring one return digest; it reads the fix list in the background and never blocks this answer.
+  if (shownProjectId !== undefined && known(shownProjectId)) void returnDigest.shown(shownProjectId);
 });
 // A quiet, one-line sample suggestion for the composer. Read-only: Studio's index and the
 // project file only. Returns null rather than guessing; the renderer never runs it on its own.
@@ -2656,7 +2707,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); noteInsight.reset(); insightLog.reset(); phoneHandoff.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); noteInsight.reset(); insightLog.reset(); returnDigest.reset(); phoneHandoff.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }
@@ -5018,7 +5069,7 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
   const projectId = c.project_id as string | null;
   const existingVersionId = projectId ? getBounceRevisionId(projectId, c.file_path, checksum) : null;
   if (projectId && existingVersionId) {
-    mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId, versionId: existingVersionId });
+    sendVersionCreated(projectId, existingVersionId);
     return;
   }
 
@@ -5058,7 +5109,7 @@ ipcMain.handle('bounces:resolve', async (_e, id: string, action: string) => {
   // Kick the sync agent immediately
   syncAgent?.tick();
 
-  mainWindow?.webContents.send('watcher:event', { type: 'version_created', projectId, versionId: projectId ? versionId : undefined });
+  sendVersionCreated(projectId, projectId ? versionId : undefined);
 });
 ipcMain.handle('versions:getByProject', (_e, projectId: string) => getVersionsByProject(projectId));
 

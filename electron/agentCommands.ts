@@ -17,7 +17,7 @@ import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
 import { buildSessionReport } from './sessionReport/sessionReport';
 import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessionReport/reportFile';
 import { MAX_PER_PROJECT, recentInsightsReceipt, type InsightSnapshot } from './insights/insightLog';
-import { MAX_FIXES, collectFixes, nextFixesReceipt, offerNextCommands, type NotesRead } from './insights/nextFixes';
+import { MAX_FIXES, collectFixes, nextFixesReceipt, offerNextCommands, readNotes } from './insights/nextFixes';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -217,12 +217,9 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       // It measures nothing and re-reads no audio or project file (insights/nextFixes.ts).
       if (!deps.insights) return { status: 'unavailable', reason: 'Studio’s insight log is unavailable.' };
       const snapshot = deps.insights(projectId);
-      const read = deps.reviewVersions
-        ? await deps.reviewVersions(projectId).catch(() => ({ status: 'unavailable' as const, reason: 'Published review notes are unavailable right now.' }))
-        : { status: 'unavailable' as const, reason: 'Published review notes are unavailable.' };
+      const { reviewVersions } = deps;
+      const notes = await readNotes(reviewVersions && (() => reviewVersions(projectId)));
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
-      const notes: NotesRead = !('status' in read) ? { status: 'read', versions: read }
-        : read.status === 'not_found' ? { status: 'none' } : { status: 'failed', reason: read.reason.replace(/\.$/, '') };
       const collected = collectFixes({ projectName: project.name, snapshot, notes, remote: context.remote === true });
       const offered = await offerNextCommands(collected.items.slice(0, MAX_FIXES), deps.matchIntent);
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
