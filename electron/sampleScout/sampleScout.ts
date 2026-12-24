@@ -499,16 +499,19 @@ export function candidateEvidence(candidate: SampleCandidate): string {
 
 function describeSessionFact(label: string, field: ManifestField<number> | ManifestField<string>, unit = ''): string | null {
   if (field.status === 'unavailable') return null;
-  return `${label} ${field.value}${unit} (${field.status})`;
+  return `${label} ${field.value}${unit}, ${field.status}`;
 }
 
 export function scoutSummary(projectName: string, context: SessionContext, result: ScoutResult): string {
   const facts = [describeSessionFact('tempo', context.tempoBpm, ' BPM'), describeSessionFact('key', context.key)].filter(Boolean);
-  const target = context.requestedRole ? `${context.requestedRole} samples` : 'samples';
-  const head = result.candidates.length
-    ? `${result.candidates.length} ${target} from your library fit ${projectName}${facts.length ? ` (${facts.join(', ')})` : ''}: ${result.candidates.map(candidate => candidate.fileName).join(', ')}.`
+  const noun = (count: number) => `${context.requestedRole ? `${context.requestedRole} ` : ''}${count === 1 ? 'sample' : 'samples'}`;
+  const target = noun(2);
+  const count = result.candidates.length;
+  const head = count
+    ? `${count} ${noun(count)} from your library ${count === 1 ? 'fits' : 'fit'} ${projectName}${facts.length ? ` (${facts.join('; ')})` : ''}: ${result.candidates.map(candidate => candidate.fileName).join(', ')}.`
     : `No ${target} in your library fit ${projectName}.`;
-  const clashText = result.clashing ? ` ${result.clashing} more matched but clash with the session key or tempo.` : '';
+  const clashText = result.clashing
+    ? ` ${result.clashing} more ${result.clashing === 1 ? 'matches the role but clashes' : 'match the role but clash'} with the session key or tempo.` : '';
   const gapText = !context.requestedRole && result.gaps.length ? ` ${result.gaps.map(gap => gap.text).join(' ')}` : '';
   return `${head}${clashText}${result.notes.length ? ` ${result.notes.join(' ')}` : ''}${gapText} Files already in this project are left out. Nothing was downloaded or generated.`;
 }

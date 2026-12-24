@@ -98,7 +98,7 @@ export function slotCategory(slot: { name: string; nativeId?: string; dawNative:
   if (slot.dawNative && sourceDaw === 'ableton' && slot.nativeId) {
     const category = LIVE_DEVICE_CATEGORIES[slot.nativeId];
     return category
-      ? { status: 'inferred', value: category, rule: `Live device ${slot.nativeId} is a ${category}.` }
+      ? { status: 'inferred', value: category, rule: `Live device ${slot.nativeId} is ${/^[aeiou]/i.test(category) ? 'an' : 'a'} ${category}.` }
       : { status: 'unavailable', reason: `Wavi's curated category map has no entry for Live's ${slot.name}.` };
   }
   for (const [category, pattern] of NAME_CATEGORIES) {

@@ -250,7 +250,7 @@ describe('find_samples agent tool', () => {
     expect(result.status).toBe('verified');
     if (result.status !== 'verified') return;
     expect(result.receipt.tool).toBe('find_samples');
-    expect(result.receipt.summary).toContain('2 kick samples from your library fit Night Drive (tempo 140 BPM (observed), key A minor (observed))');
+    expect(result.receipt.summary).toContain('2 kick samples from your library fit Night Drive (tempo 140 BPM, observed; key A minor, observed)');
     expect(result.receipt.summary).toContain('Nothing was downloaded or generated.');
     expect(result.receipt.evidence).toEqual([
       '/Samples/Kick Am 140bpm.wav | score 80 | named kick (inferred: file name); same key (A minor) (inferred: file name); tempo 140 matches (inferred: file name)',
@@ -283,5 +283,16 @@ describe('find_samples agent tool', () => {
     expect(await execute({ version: 1, tool: 'find_samples', arguments: { projectId: 'night-drive', limit: '0' } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'find_samples', arguments: { projectId: 'night-drive', limit: '100' } })).toMatchObject({ status: 'denied' });
     expect(await execute({ version: 1, tool: 'find_samples', arguments: { projectId: 'night-drive', limit: '3' } })).toMatchObject({ status: 'verified' });
+  });
+});
+
+describe('summary wording', () => {
+  it('uses the singular for one fit and one clash', async () => {
+    const { scoutSummary } = await import('./sampleScout');
+    const context = { tempoBpm: { status: 'observed', value: 92 }, key: { status: 'unavailable', reason: 'not stored' }, requestedRole: 'kick' } as never;
+    const one = { id: '1', filePath: '/l/Kick.wav', fileName: 'Kick.wav', score: 60, role: 'kick', reasons: [] };
+    const summary = scoutSummary('Glass Harbor', context, { candidates: [one], clashing: 1, notes: [], gaps: [] } as never);
+    expect(summary).toContain('1 kick sample from your library fits Glass Harbor (tempo 92 BPM, observed): Kick.wav.');
+    expect(summary).toContain('1 more matches the role but clashes with the session key or tempo.');
   });
 });
