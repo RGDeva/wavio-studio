@@ -27,7 +27,7 @@ import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native
 import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject, upsertStandaloneFile } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
-import { enqueueSyncItemIdempotent, repairStalledQueue, getFileByPath, getAudioFacts, updateImportedAudioMetadata } from './db';
+import { enqueueSyncItemIdempotent, repairStalledQueue, hasLocalProjectPath, getFileByPath, getAudioFacts, updateImportedAudioMetadata } from './db';
 import { needsAudioMetadata } from './audioMetadata';
 
 vi.mock('better-sqlite3', async () => {
@@ -305,6 +305,19 @@ it('uses the stored mix owner when the watcher resolves an overlapping project f
     db.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('recognizes only an exact non-missing project path outside the files index', () => {
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    const now = new Date().toISOString();
+    upsertProject({ id: 'set', project_name: 'Set', file_path: '/Set.als', daw_type: 'ableton', file_size: 100, created_at: now, modified_at: now });
+    expect(getFileByPath('/Set.als')).toBeFalsy();
+    expect(hasLocalProjectPath('/Set.als')).toBe(true);
+    expect(hasLocalProjectPath('/Other.als')).toBe(false);
+    db.prepare("UPDATE projects SET sync_status = 'missing'").run();
+    expect(hasLocalProjectPath('/Set.als')).toBe(false);
+  } finally { db.close(); }
 });
 
 it('keeps the DAW asset and its pinned checksum together on resync', () => {

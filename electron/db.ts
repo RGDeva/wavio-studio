@@ -601,6 +601,10 @@ export function getProjects() {
   return db.prepare('SELECT * FROM projects ORDER BY modified_at DESC').all();
 }
 
+export function hasLocalProjectPath(filePath: string): boolean {
+  return !!db.prepare("SELECT 1 FROM projects WHERE file_path = ? AND sync_status <> 'missing'").get(filePath);
+}
+
 export function getProjectById(id: string) {
   return db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
 }

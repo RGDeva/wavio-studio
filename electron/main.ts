@@ -6,7 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import { execFile } from 'child_process';
 import os from 'os';
-import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
+import { initDatabase, getProjects, hasLocalProjectPath, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
 import { analyzeImportedAudio, needsAudioMetadata } from './audioMetadata';
@@ -76,7 +76,7 @@ import {
 } from './portablePackage';
 import { materializeHandoff } from './portableMaterialize';
 import { validateLaunchApplication } from './appLaunchGuard';
-import { ALL_DAW_ADAPTERS } from './adapters';
+import { ALL_DAW_ADAPTERS, KNOWN_DAW_PROJECT_EXTENSIONS } from './adapters';
 import { isExecutableExtension } from './bridgeGuard';
 import { createBrainService } from './brain/service';
 import { createBrainRefresher } from './brain/liveRefresh';
@@ -4525,7 +4525,7 @@ const USER_SAFE_PREFIXES = () => [
  */
 function validateSafePath(
   p: unknown,
-  opts: { requireFile?: boolean; requireIndexed?: boolean } = {}
+  opts: { requireFile?: boolean; requireIndexed?: boolean; allowWatchedProject?: boolean } = {}
 ): { ok: true; resolved: string } | { ok: false; error: string } {
   if (typeof p !== 'string' || p.trim() === '') return { ok: false, error: 'Path must be a non-empty string' };
   if (p.startsWith('http://') || p.startsWith('https://') || p.startsWith('file://')) {
@@ -4552,6 +4552,15 @@ function validateSafePath(
 
   if (opts.requireIndexed) {
     const indexed = getFileByPath(resolved);
+    if (!indexed && opts.allowWatchedProject && stat.isFile()
+        && KNOWN_DAW_PROJECT_EXTENSIONS.has(path.extname(resolved).toLowerCase())
+        && canonicalPathOrNull(resolved) === resolved && hasLocalProjectPath(resolved)) {
+      const folders = store.get('watchedFolders', []) as string[];
+      if (folders.some(folder => {
+        const root = canonicalPathOrNull(folder);
+        return root && resolved.startsWith(root + path.sep);
+      })) return { ok: true, resolved };
+    }
     if (!indexed) {
       return { ok: false, error: `File is not in the Wavi library. Add it first before opening.` };
     }
@@ -4595,7 +4604,7 @@ function resolvedDawApplications(): string[] {
 ipcMain.handle('shell:openPath', (_e, p: string) => {
   // requireIndexed: opening was previously allowed for ANY file under the safe
   // roots, so a script sitting anywhere in the user's home qualified.
-  const v = validateSafePath(p, { requireFile: true, requireIndexed: true });
+  const v = validateSafePath(p, { requireFile: true, requireIndexed: true, allowWatchedProject: true });
   if (!v.ok) { console.warn('[shell:openPath]', v.error); return; }
   // shell.openPath RUNS a .command, .sh, .scpt or .jar. requireFile blocks an
   // .app (a directory) but not these, so the type check is not redundant.
