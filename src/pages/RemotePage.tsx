@@ -68,6 +68,32 @@ export function RemotePage() {
     loadAll();
   }, [loadAll]);
 
+  const [automatic, setAutomatic] = useState(false);
+  useEffect(() => {
+    if (!api.remote.automaticDelivery || busy) return;
+    let active = true;
+    const refresh = () => api.remote.automaticDelivery().then(value => {
+      if (active) setAutomatic(value);
+    }).catch(() => { if (active) setAutomatic(false); });
+    void refresh();
+    window.addEventListener('focus', refresh);
+    return () => { active = false; window.removeEventListener('focus', refresh); };
+  }, [busy]);
+
+  const toggleDelivery = async (enabled: boolean) => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const active = await api.remote.automaticDelivery(enabled);
+      setAutomatic(active);
+      if (enabled && !active) setErrorMsg('Sign in to Studio to enable phone control.');
+    } catch {
+      setErrorMsg('Could not confirm automatic delivery. Check Studio Remote before continuing.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const [checking, setChecking] = useState(false);
   const checkCommands = async () => {
     setChecking(true);
@@ -157,6 +183,16 @@ export function RemotePage() {
           Refresh
         </button>
       </div>
+
+      <label className="flex items-start gap-2 text-sm text-fg">
+        <input type="checkbox" checked={automatic} disabled={busy || !api.remote.automaticDelivery}
+          onChange={event => void toggleDelivery(event.target.checked)} />
+        <span>Allow my phone to control Studio
+          <span className="block text-xs text-fg-tertiary">
+            Automatically check paired phones while signed in. May start playback. Resets on sign-out or quit.
+          </span>
+        </span>
+      </label>
 
       <div className="flex items-center gap-3">
         <button onClick={checkCommands} disabled={busy} aria-busy={checking}

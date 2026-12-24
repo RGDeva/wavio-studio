@@ -233,6 +233,7 @@ export interface WaviAPI {
     createPairing: (ttlHours?: number, assistantRead?: boolean) => Promise<{ session: any; pairingCode: string; pairingExpiresAt: string }>;
     listSessions: () => Promise<any[]>;
     revokeSession: (sessionId: string) => Promise<any>;
+    automaticDelivery: (enabled?: boolean) => Promise<boolean>;
     pollNow: () => Promise<{ processed: number }>;
     listReferenceTakes: (reviewStatus?: 'pending' | 'approved' | 'rejected') => Promise<any[]>;
     reviewReferenceTake: (takeId: string, decision: 'approved' | 'rejected', notes?: string) => Promise<any>;
@@ -474,7 +475,7 @@ const remoteUnavailable = async (): Promise<never> => { throw new Error('Remote 
 const _stub: WaviAPI = {
   remote: {
     createPairing: remoteUnavailable, listSessions: remoteUnavailable, revokeSession: remoteUnavailable,
-    pollNow: remoteUnavailable, listReferenceTakes: remoteUnavailable, reviewReferenceTake: remoteUnavailable,
+    automaticDelivery: remoteUnavailable, pollNow: remoteUnavailable, listReferenceTakes: remoteUnavailable, reviewReferenceTake: remoteUnavailable,
   },
   auth: { getToken: _noop, setToken: _noop, clearToken: _noop },
   copilot: { toggle: _noop, getContext: _noop, runTool: _noop, chat: _noop, confirmTool: _noop },
