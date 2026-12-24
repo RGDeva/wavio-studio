@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { ACTIVITY_MARGIN_DB, analyzeMixBuffer, analyzeMixFile, levelStats, type MixAnalysis } from './analysis';
+import { ACTIVITY_MARGIN_DB, analyzeMixBuffer, analyzeMixFile, edgeStats, levelStats, SILENCE_THRESHOLD_DBFS, TAIL_WINDOW_SECONDS, type MixAnalysis } from './analysis';
 import { aiff, sine, wav } from './__tests__/wavFixture';
 
 async function measure(buffer: Buffer, chunkFrames?: number): Promise<MixAnalysis> {
@@ -230,6 +230,44 @@ describe('level statistics (Take Review)', () => {
     const result = await measure(wav({ channels: 1, seconds: 1, signal: (_c, f) => samples[f] }));
     expect(result.clipping).toEqual({ clippedSamples: 10, clipRuns: 3 });
     expect(result.levels).toMatchObject({ clipRunsOf3: 2, longestClipRun: 5 });
+  });
+});
+
+describe('edges: leading and trailing silence and the closing 50 ms', () => {
+  it('computes silence and tail level from exact frame indices', () => {
+    expect(SILENCE_THRESHOLD_DBFS).toBe(-60);
+    expect(TAIL_WINDOW_SECONDS).toBe(0.05);
+    const stats = edgeStats({ frames: 48_000, sampleRate: 48_000, firstLoudFrame: 4_800, lastLoudFrame: 47_999, tailPeak: 0.5, tailMeanSquare: 0.125, tailFrames: 2_400 });
+    expect(stats.leadingSilenceSeconds).toBeCloseTo(0.1, 6);
+    expect(stats.trailingSilenceSeconds).toBe(0);
+    expect(stats.tailPeakDbfs).toBeCloseTo(ampDb(0.5), 6);
+    expect(stats.tailRmsDbfs).toBeCloseTo(10 * Math.log10(0.125), 6);
+    expect(stats.tailWindowSeconds).toBeCloseTo(0.05, 6);
+    // Nothing above the threshold: the whole file is silence at both ends.
+    expect(edgeStats({ frames: 24_000, sampleRate: 48_000, firstLoudFrame: -1, lastLoudFrame: -1, tailPeak: 0, tailMeanSquare: 0, tailFrames: 2_400 }))
+      .toMatchObject({ leadingSilenceSeconds: 0.5, trailingSilenceSeconds: 0.5, tailPeakDbfs: null, tailRmsDbfs: null });
+  });
+
+  it('measures a late start and a faded, silent ending on decoded audio, across chunk boundaries', async () => {
+    // 2.5 s of silence, 2 s of tone, 1.5 s of silence.
+    const signal = (_c: number, f: number) => (f >= 120_000 && f < 216_000 ? 0.5 * Math.sin(2 * Math.PI * 440 * f / 48_000) : 0);
+    for (const chunkFrames of [undefined, 1000]) {
+      const result = await measure(wav({ seconds: 6, signal }), chunkFrames);
+      expect(result.edges?.leadingSilenceSeconds).toBeCloseTo(2.5, 2);
+      expect(result.edges?.trailingSilenceSeconds).toBeCloseTo(1.5, 2);
+      expect(result.edges?.tailPeakDbfs).toBeNull();
+    }
+  });
+
+  it('reads a render cut off mid-note as a loud last 50 ms with no trailing silence', async () => {
+    const result = await measure(wav({ channels: 1, bits: 24, seconds: 2, signal: sine(220, 0.7) }), 777);
+    expect(result.edges?.leadingSilenceSeconds).toBeLessThan(0.001);
+    expect(result.edges?.trailingSilenceSeconds).toBeLessThan(0.001);
+    expect(result.edges?.tailPeakDbfs).toBeCloseTo(ampDb(0.7), 1);
+    expect(result.edges?.tailRmsDbfs).toBeCloseTo(ampDb(0.7) - 3.01, 0);
+    // Low-level dither noise at -80 dBFS stays below the silence threshold.
+    const dithered = await measure(wav({ channels: 1, seconds: 1, signal: (_c, f) => (f < 24_000 ? 0.0001 * (f % 2 ? 1 : -1) : 0.5) }));
+    expect(dithered.edges?.leadingSilenceSeconds).toBeCloseTo(0.5, 2);
   });
 });
 

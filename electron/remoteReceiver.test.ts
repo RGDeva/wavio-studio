@@ -247,6 +247,19 @@ describe('remote agent_command', () => {
     expect(acks[1]).toMatchObject({ status: 'completed', receipt: result });
   });
 
+  it('runs check_delivery from the phone with a preset, and refuses unknown fields', async () => {
+    const agentCommand = vi.fn().mockResolvedValue(verified);
+    const ok = remote({ action: 'agent_command', payload: { tool: 'check_delivery', projectId, fields: { preset: 'mastering_handoff' } }, agentCommand });
+    await ok.receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('check_delivery', { projectId: 'local', preset: 'mastering_handoff' }, { remote: true });
+    expect(ok.acks[1]).toMatchObject({ status: 'completed', receipt: verified });
+    agentCommand.mockClear();
+    const bad = remote({ action: 'agent_command', payload: { tool: 'check_delivery', projectId, fields: { path: '/tmp/x.wav' } }, agentCommand });
+    await bad.receiver.pollAndExecute();
+    expect(bad.acks[1].receipt.status).toBe('denied');
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
   it('runs compare_mix_versions from the phone with from and to fields, and refuses unknown fields', async () => {
     const agentCommand = vi.fn().mockResolvedValue(verified);
     const ok = remote({ action: 'agent_command', payload: { tool: 'compare_mix_versions', projectId, fields: { from: 'v2', to: 'v3' } }, agentCommand });
@@ -469,6 +482,11 @@ describe('remote allowlist covers the newer read-only tools', () => {
     expect(REMOTE_READ_ONLY_TOOLS.has('compare_mix_versions')).toBe(true);
   });
 
+  it('lets the phone run a delivery check, which only measures indexed renders', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('check_delivery')).toBe(true);
+  });
+
   it('lets the phone read a session report but never write one', async () => {
     const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
     expect(REMOTE_READ_ONLY_TOOLS.has('preview_session_report')).toBe(true);
@@ -500,5 +518,29 @@ describe('remote allowlist covers the newer read-only tools', () => {
     await sent.receiver.pollAndExecute();
     expect(sent.acks[1].receipt).toMatchObject({ status: 'requires_desktop' });
     expect(agentCommand).not.toHaveBeenCalled();
+  });
+});
+
+describe('receipts leave the computer without the home folder', () => {
+  it('replaces the home folder with ~ in every receipt string, on whole path segments only', async () => {
+    const { redactHomePaths } = await import('./remoteReceiver');
+    const receipt = { status: 'verified', receipt: { summary: 'Picked /Users/sam/Music/Mix v3.wav', filePath: '/Users/sam/Music/Mix v3.wav',
+      evidence: ['/Users/sam/Music/Mix v3.wav | WAV', '/Users/samantha/Music/a.wav', '/Users/sam'], count: 2 } };
+    expect(redactHomePaths(receipt, '/Users/sam/')).toEqual({ status: 'verified', receipt: { summary: 'Picked ~/Music/Mix v3.wav',
+      filePath: '~/Music/Mix v3.wav', evidence: ['~/Music/Mix v3.wav | WAV', '/Users/samantha/Music/a.wav', '~'], count: 2 } });
+    expect(redactHomePaths({ p: 'C:\\Users\\sam\\Music\\x.wav' }, 'C:\\Users\\sam')).toEqual({ p: '~\\Music\\x.wav' });
+    expect(redactHomePaths({ p: '/a/b' }, '/')).toEqual({ p: '/a/b' });
+  });
+
+  it('acks the redacted receipt but keeps the executor result itself untouched', async () => {
+    const os = await import('os');
+    const home = os.homedir();
+    const result = { status: 'verified', receipt: { tool: 'check_mix', projectId: 'local', summary: 'Mix.', evidence: [`${home}/Music/Mix v3.wav`] } };
+    const agentCommand = vi.fn().mockResolvedValue(result);
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'check_mix', projectId }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt.receipt.evidence).toEqual(['~/Music/Mix v3.wav']);
+    expect(JSON.stringify(acks)).not.toContain(home);
+    expect(result.receipt.evidence[0]).toBe(`${home}/Music/Mix v3.wav`);
   });
 });

@@ -12,6 +12,7 @@ import {
 } from './sampleScout/sampleScout';
 import { checkMix, compareMixToReference, type MixCheckDeps } from './mixCheck/mixCheck';
 import { compareMixVersions, type MixVersionsDeps } from './mixCheck/mixVersions';
+import { checkDelivery } from './mixCheck/delivery';
 import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
 import { buildSessionReport } from './sessionReport/sessionReport';
 import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessionReport/reportFile';
@@ -42,6 +43,7 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'check_mix' | 'compare_mix_to_reference'
   | 'review_takes'
   | 'compare_mix_versions'
+  | 'check_delivery'
   | 'preview_session_report' | 'write_session_report';
 
 export type AgentCommandResult =
@@ -322,6 +324,17 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const result = tool === 'check_mix'
         ? await checkMix(deps.mixCheck, { id: projectId, name: project.name }, { file, target: typeof args.target === 'string' ? args.target : undefined })
         : await compareMixToReference(deps.mixCheck, { id: projectId, name: project.name }, { reference: args.reference as string, file });
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result
+        : { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath } };
+    }
+    if (tool === 'check_delivery') {
+      // Delivery Check reads the same indexed renders as Mix Check, so it shares its dependency.
+      if (!deps.mixCheck) return { status: 'unavailable', reason: 'Delivery Check is unavailable.' };
+      const result = await checkDelivery(deps.mixCheck, { id: projectId, name: project.name }, {
+        file: typeof args.file === 'string' ? args.file : undefined,
+        preset: typeof args.preset === 'string' ? args.preset : undefined,
+      });
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result
         : { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath } };

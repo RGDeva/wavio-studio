@@ -83,7 +83,7 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity',
   'list_unresolved_comments', 'link_listener_analytics', 'download_activity',
   'find_samples', 'check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes',
-  'compare_mix_versions',
+  'compare_mix_versions', 'check_delivery',
   // The phone reads the report text only: the executor answers a remote preview without an approval token.
   'preview_session_report',
 ]);
@@ -141,6 +141,24 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+/**
+ * Replace the user's home folder with `~` in every string of a receipt before it leaves this
+ * computer. Executor evidence carries absolute paths, which would put the OS account name and
+ * folder layout in the cloud record; the phone only needs the path below home. Sync uploads
+ * send basenames for the same reason. Only a whole path segment matches, so a home of `sam` never
+ * rewrites a sibling folder `samantha`.
+ */
+export function redactHomePaths<T>(value: T, home: string = os.homedir()): T {
+  const root = home.replace(/[\\/]+$/, '');
+  if (!root || root.length < 2) return value;
+  const pattern = new RegExp(root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=[\\\\/]|$)', 'g');
+  const walk = (item: unknown): unknown => typeof item === 'string' ? item.replace(pattern, '~')
+    : Array.isArray(item) ? item.map(walk)
+    : isPlainObject(item) ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]))
+    : item;
+  return walk(value) as T;
+}
 
 interface ReceiverOptions {
   getToken: () => string | null;
@@ -456,13 +474,13 @@ export class StudioRemoteReceiver {
         status: 'failed',
         errorMessage: cmd.action_type === 'play_comment'
           ? 'Navigation not confirmed. Check pairing permissions and select a specific project and comment.'
-          : error instanceof RemoteRefusal ? error.message : 'Execution failed',
+          : error instanceof RemoteRefusal ? redactHomePaths(error.message) : 'Execution failed',
       });
       return;
     }
 
     if (!current()) return;
-    await this.callApi('ack-command', { commandId: cmd.id, status: 'completed', receipt });
+    await this.callApi('ack-command', { commandId: cmd.id, status: 'completed', receipt: redactHomePaths(receipt) });
     if (!current()) return;
     logActivity({
       id: crypto.randomUUID(),

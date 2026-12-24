@@ -1,0 +1,194 @@
+// Proves Studio Remote end to end in the real app: Studio pairs from its Remote page, then this
+// script acts as the phone against e2e/mock-api.cjs (claim the pairing, queue typed assistant
+// commands) and Studio runs them through its own receiver and executor when the producer clicks
+// "Check pending commands". Writes <out>/remote-transcript.txt and screenshots, and exits
+// non-zero on any failed assertion. See e2e/README.md and docs/continuation/remote-e2e.md.
+const path = require('path'), fs = require('fs'), crypto = require('crypto');
+const { MOCK_PORT, buildFixture, launchApp, addFolders, dropBounces } = require('./lib.cjs');
+
+const MOCK = `http://127.0.0.1:${MOCK_PORT}`;
+const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, per the mock's accounts
+
+(async () => {
+  const appDir = process.argv[2], out = process.argv[3];
+  if (!appDir || !out) throw new Error('usage: node e2e/remote.e2e.cjs <appDir> <outDir>');
+  fs.mkdirSync(out, { recursive: true });
+  const transcript = [], failures = [], raws = [];
+  const note = line => { transcript.push(line); console.log(line); };
+  const check = (ok, label, detail = '') => {
+    note(`${ok ? 'PASS' : 'FAIL'} ${label}${detail ? `: ${detail}` : ''}`);
+    if (!ok) failures.push(label);
+  };
+  const phone = async (action, body = {}) => {
+    const res = await fetch(`${MOCK}/__e2e/phone`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${PHONE_TOKEN}` },
+      body: JSON.stringify({ action, ...body }) });
+    const raw = await res.text();
+    return { status: res.status, raw, data: JSON.parse(raw) };
+  };
+
+  const { home, project, library } = buildFixture(appDir, out);
+  const { app, win, logs } = await launchApp(appDir, out, home);
+  let screenshotIndex = 0;
+  const shot = async name => win.screenshot({ path: path.join(out, `remote-${String(++screenshotIndex).padStart(2, '0')}-${name}.png`) });
+  try {
+    await addFolders(win, [project, library]);
+    await win.waitForTimeout(8000);
+    await dropBounces(win, project);
+
+    // The phone names cloud projects. Studio's own sync links the local project through
+    // `daw-sync`; wait until the mock has seen that link for the owner.
+    // The mock keeps state in memory, so a second run against the same mock would see two links.
+    let linked = [];
+    for (let i = 0; i < 60 && !linked.length; i++) {
+      linked = (await phone('list-projects')).data.projects?.filter(p => /Glass Harbor/.test(p.name)) ?? [];
+      if (!linked.length) await win.waitForTimeout(1000);
+    }
+    const cloud = linked.length === 1 ? linked[0] : null;
+    check(!!cloud, 'Studio linked the fixture project to a cloud id through daw-sync',
+      cloud ? `${cloud.name} ${cloud.id}` : linked.length ? 'more than one link: restart e2e/mock-api.cjs before each run' : 'no link');
+    if (!cloud) throw new Error('No cloud link, cannot address the project from the phone');
+
+    // Pair the way the producer does: Settings, Remote, Generate Pairing Code.
+    await win.getByRole('button', { name: 'Settings', exact: true }).first().click();
+    await win.getByRole('button', { name: 'Remote', exact: true }).first().click();
+    await win.getByText('Mobile Device Pairing').waitFor({ timeout: 10000 });
+    const pair = async () => {
+      await win.getByRole('button', { name: 'Generate Pairing Code' }).click();
+      const code = win.locator('.font-mono.text-2xl');
+      await code.waitFor({ timeout: 10000 });
+      await win.waitForTimeout(300);
+      return (await code.innerText()).trim();
+    };
+    const refresh = async () => { await win.getByRole('button', { name: 'Refresh' }).click(); await win.waitForTimeout(800); };
+    const code = await pair();
+    check(/^[0-9A-F]{6}$/.test(code), 'Studio created a pairing code from the Remote page', code);
+    await shot('pairing-code');
+
+    const claimed = await phone('claim-pairing', { pairingCode: code, mobileDeviceName: 'E2E Phone', scopes: ['assistant:read'] });
+    check(claimed.status === 200 && claimed.data.session?.status === 'active', 'phone claimed the pairing with assistant:read', claimed.raw.slice(0, 200));
+    const sessionId = claimed.data.session.id;
+    const reclaim = await phone('claim-pairing', { pairingCode: code, mobileDeviceName: 'Second phone', scopes: ['assistant:read'] });
+    check(reclaim.status === 404, 'a used pairing code cannot be claimed twice', String(reclaim.status));
+    await refresh();
+    await shot('paired-session');
+
+    // Queue one command as the phone, let Studio poll it from the Remote page, read the result back.
+    const run = async (label, payload, session = sessionId, actionType = 'agent_command') => {
+      const queued = await phone('queue-command', { sessionId: session, actionType, payload });
+      if (queued.status !== 200) return { queued, command: null, raw: queued.raw };
+      await win.getByRole('button', { name: 'Check pending commands' }).click();
+      await win.getByRole('button', { name: 'Check pending commands' }).waitFor({ timeout: 60000 });
+      let got;
+      for (let i = 0; i < 30; i++) {
+        got = await phone('get-command', { commandId: queued.data.command.id });
+        if (!['queued', 'running'].includes(got.data.command?.status)) break;
+        await win.waitForTimeout(1000);
+      }
+      const status = await win.getByText(/Checked \d+ pending command|No pending commands|Could not confirm/).first().innerText().catch(() => '');
+      raws.push(got.raw);
+      note(`\n> phone ${actionType} ${JSON.stringify(payload)}  (${label})\nstudio: ${status}\nraw: ${got.raw}`);
+      return { queued, command: got.data.command, raw: got.raw };
+    };
+    const receiptOf = r => r.command?.receipt ?? {};
+    const evidenceText = r => JSON.stringify(receiptOf(r).receipt ?? receiptOf(r));
+
+    // ── read-only tools through the same executor ──
+    const mix = await run('check_mix', { tool: 'check_mix', projectId: cloud.id, fields: {} });
+    check(/Checked 1 pending command/.test(transcript[transcript.length - 1]), 'the Remote page reports the command it checked');
+    check(mix.command?.status === 'completed' && receiptOf(mix).status === 'verified' && /Mix v3\.wav/.test(evidenceText(mix)),
+      'check_mix returns the executor receipt for the latest bounce', receiptOf(mix).receipt?.summary ?? receiptOf(mix).reason);
+    const cmp = await run('compare_mix_versions', { tool: 'compare_mix_versions', projectId: cloud.id, fields: {} });
+    check(receiptOf(cmp).status === 'verified' && /v2/.test(evidenceText(cmp)) && /v3/.test(evidenceText(cmp)),
+      'compare_mix_versions compares v2 and v3', receiptOf(cmp).receipt?.summary ?? receiptOf(cmp).reason);
+    const takes = await run('review_takes', { tool: 'review_takes', projectId: cloud.id, fields: {} });
+    check(receiptOf(takes).status === 'verified' && /Lead Vox take/.test(evidenceText(takes)),
+      'review_takes reads the vocal takes', receiptOf(takes).receipt?.summary ?? receiptOf(takes).reason);
+    const delivery = await run('check_delivery', { tool: 'check_delivery', projectId: cloud.id, fields: { preset: 'distribution' } });
+    check(receiptOf(delivery).status === 'verified' && /checks? fail/.test(receiptOf(delivery).receipt?.summary ?? '') && /Mix v3\.wav/.test(evidenceText(delivery)),
+      'check_delivery measures the latest bounce against distribution guidance', receiptOf(delivery).receipt?.summary ?? receiptOf(delivery).reason);
+    const samples = await run('find_samples', { tool: 'find_samples', projectId: cloud.id, fields: {} });
+    check(receiptOf(samples).status === 'verified' && /Kick Punchy 92 BPM\.wav/.test(evidenceText(samples)),
+      'find_samples searches the sample library', `${receiptOf(samples).status}: ${receiptOf(samples).receipt?.summary ?? receiptOf(samples).reason}`);
+
+    const notesDir = path.join(project, 'Wavi Notes');
+    const report = await run('preview_session_report', { tool: 'preview_session_report', projectId: cloud.id, fields: {} });
+    const rep = receiptOf(report);
+    check(rep.status === 'verified' && /Glass Harbor/.test(evidenceText(report)) && (rep.receipt?.evidence?.length ?? 0) > 3,
+      'preview_session_report returns the note text to the phone', `${rep.receipt?.evidence?.length ?? 0} lines`);
+    check(!/approval|confirmTool/i.test(report.raw) && !/"token"/i.test(report.raw) && rep.status !== 'preview',
+      'no approval token or preview appears anywhere in the raw report JSON');
+    check(!fs.existsSync(notesDir), 'previewing the report wrote nothing to disk');
+
+    const write = await run('write_session_report', { tool: 'write_session_report', projectId: cloud.id, fields: {} });
+    check(receiptOf(write).status === 'requires_desktop', 'write_session_report comes back requires_desktop', receiptOf(write).reason);
+    const smuggled = await run('approval token in fields', { tool: 'check_mix', projectId: cloud.id, fields: { approvalToken: crypto.randomUUID() } });
+    check(receiptOf(smuggled).status === 'requires_desktop', 'an approval token sent from the phone is refused');
+    check(!fs.existsSync(notesDir), 'no session notes file exists after the write attempt');
+
+    // ── refusals ──
+    const unknown = await run('unknown tool', { tool: 'delete_everything', projectId: cloud.id, fields: {} });
+    check(receiptOf(unknown).status === 'denied', 'an unknown tool is refused', receiptOf(unknown).reason);
+    const inherited = await run('inherited property as tool', { tool: 'toString', projectId: cloud.id, fields: {} });
+    check(receiptOf(inherited).status === 'denied', 'an inherited property name is not a tool', receiptOf(inherited).reason);
+    const notRemote = await run('real tool outside the allowlist', { tool: 'navigate_to_comment', projectId: cloud.id, fields: {} });
+    check(receiptOf(notRemote).status === 'denied', 'a Studio tool not in REMOTE_READ_ONLY_TOOLS is refused', receiptOf(notRemote).reason);
+    const link = await run('write tool outside the allowlist', { tool: 'create_private_link', projectId: cloud.id, fields: {} });
+    check(receiptOf(link).status === 'requires_desktop', 'a sharing tool not in REMOTE_READ_ONLY_TOOLS comes back requires_desktop', receiptOf(link).reason);
+    const missing = await run('unknown projectId', { tool: 'check_mix', projectId: crypto.randomUUID(), fields: {} });
+    check(receiptOf(missing).status === 'not_found', 'an unknown cloud projectId is not_found', receiptOf(missing).reason);
+    const badId = await run('non-uuid projectId', { tool: 'check_mix', projectId: '../../etc', fields: {} });
+    check(receiptOf(badId).status === 'denied', 'a malformed projectId is refused', receiptOf(badId).reason);
+    const extra = await run('extra payload key', { tool: 'check_mix', projectId: cloud.id, fields: {}, approve: true });
+    check(receiptOf(extra).status === 'denied', 'an extra payload key is refused', receiptOf(extra).reason);
+
+    // A pairing without assistant:read cannot use the assistant.
+    const narrowCode = await pair();
+    const narrow = await phone('claim-pairing', { pairingCode: narrowCode, mobileDeviceName: 'E2E Phone (no assistant)', scopes: ['comments:navigate'] });
+    const noScope = await run('pairing without assistant:read', { tool: 'check_mix', projectId: cloud.id, fields: {} }, narrow.data.session.id);
+    check(noScope.command?.status === 'failed' && !noScope.command?.receipt, 'a pairing without assistant:read is refused', noScope.command?.error_message);
+
+    // Revoked after queueing: the backend already has the command, so only Studio's own re-check stops it.
+    const revokeCode = await pair();
+    const doomed = await phone('claim-pairing', { pairingCode: revokeCode, mobileDeviceName: 'E2E Phone (revoked)', scopes: ['assistant:read'] });
+    const doomedId = doomed.data.session.id;
+    const queued = await phone('queue-command', { sessionId: doomedId, actionType: 'agent_command',
+      payload: { tool: 'check_mix', projectId: cloud.id, fields: {} } });
+    await refresh();
+    await win.locator('div.justify-between', { hasText: 'E2E Phone (revoked)' }).last().getByRole('button', { name: 'Revoke' }).click();
+    await win.waitForTimeout(1000);
+    await shot('revoked-session');
+    await win.getByRole('button', { name: 'Check pending commands' }).click();
+    await win.getByRole('button', { name: 'Check pending commands' }).waitFor({ timeout: 60000 });
+    await win.waitForTimeout(500);
+    const after = await phone('get-command', { commandId: queued.data.command.id });
+    note(`\n> phone agent_command check_mix on a pairing revoked after queueing\nraw: ${after.raw}`);
+    check(after.data.command.status === 'failed' && !after.data.command.receipt, 'a command from a revoked pairing is refused by Studio', after.data.command.error_message);
+    const late = await phone('queue-command', { sessionId: doomedId, actionType: 'agent_command', payload: { tool: 'check_mix', projectId: cloud.id, fields: {} } });
+    check(late.status === 403, 'the revoked pairing cannot queue more commands', String(late.status));
+
+    // The original pairing still works after another one was revoked.
+    const still = await run('original pairing after revoke', { tool: 'check_mix', projectId: cloud.id, fields: {} });
+    check(receiptOf(still).status === 'verified', 'the original pairing is unaffected by the revoke');
+
+    // Receipts go to the cloud record: absolute paths are shown below `~`, never with the home folder.
+    check(raws.length > 10 && raws.every(raw => !raw.includes(home)), 'no receipt sent to the backend contains the home folder path',
+      `${raws.filter(raw => raw.includes(home)).length} of ${raws.length} leaked`);
+
+    await shot('remote-page-after');
+    await win.getByRole('button', { name: 'Activity', exact: true }).first().click();
+    await win.waitForTimeout(1500);
+    const activity = await win.locator('main').innerText().catch(() => '');
+    check(/Studio Remote assistant/.test(activity), 'Activity shows the Studio Remote assistant commands');
+    await shot('activity');
+  } catch (e) {
+    check(false, 'run completed', e.message);
+    await shot('error').catch(() => undefined);
+  } finally {
+    note(`\n${failures.length ? `FAILED ${failures.length}: ${failures.join('; ')}` : 'ALL PASSED'}`);
+    fs.writeFileSync(path.join(out, 'remote-transcript.txt'), transcript.join('\n') + '\n');
+    fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+    if (process.argv[4] !== 'keep') await app.close().catch(() => undefined);
+  }
+  process.exit(failures.length ? 1 : 0);
+})().catch(e => { console.error('E2E-FAIL', e.message); process.exit(1); });

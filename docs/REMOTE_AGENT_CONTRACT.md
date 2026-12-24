@@ -43,7 +43,7 @@ Payload:
   `list_recent_projects`, `project_summary`, `missing_dependencies`, `cross_daw_blockers`,
   `collaborator_activity`, `list_unresolved_comments`, `link_listener_analytics`, `download_activity`,
   `find_samples`, `check_plugin_recipe`, `check_mix`, `compare_mix_to_reference`, `review_takes`,
-  `compare_mix_versions`, `preview_session_report` (the list is `REMOTE_READ_ONLY_TOOLS` in
+  `compare_mix_versions`, `check_delivery`, `preview_session_report` (the list is `REMOTE_READ_ONLY_TOOLS` in
   `electron/remoteReceiver.ts`). `preview_session_report` answers the phone with a `verified`
   receipt whose evidence is the report's lines; no approval token is made for a phone.
 - Refused with `requires_desktop` (never executed): `create_private_link`,
@@ -84,7 +84,10 @@ Acks for the new actions use the existing ack statuses:
 | `proposed_needs_desktop_approval` | `{ status, workflow, title, note?, steps[], approvalsNeeded[{id,title}], desktopOnlySteps[{id,title}], reason }` | Nothing ran. `steps` omit `status` because no run exists. |
 
 Receipts may include local file names or ids as evidence. They go only to the signed-in
-owner's backend record, the same place existing receipts go.
+owner's backend record, the same place existing receipts go. Before acking, the desktop
+replaces the user's home folder with `~` in every receipt string (`redactHomePaths`), so a
+path reads `~/Music/Glass Harbor Project/Bounces/Mix v3.wav` and never carries the OS
+account name. Paths outside the home folder (an external drive) are sent as they are.
 
 ## Changed receipts for existing actions
 
