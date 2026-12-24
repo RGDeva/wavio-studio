@@ -69,7 +69,7 @@ describe('next_fixes', () => {
     const result = await executor()('next_fixes', { projectId: 'p1' }) as Verified;
     expect(result.status).toBe('verified');
     expect(result.receipt.tool).toBe('next_fixes');
-    expect(result.receipt.summary).toBe('3 things to fix in Glass Harbor, from what Wavi measured this session, most urgent first: '
+    expect(result.receipt.summary).toBe('3 things to fix in Glass Harbor, from what Wavi measured and the notes it read this session, most urgent first: '
       + '1. Glass Harbor Master.wav, delivery (distribution): 3 of 9 checks fail: channels (mono, stereo expected), clipping (8800 runs) and 1 more. Next: Check \u201cGlass Harbor Master.wav\u201d for distribution. '
       + '2. Maya\'s note on published v3 (1:12 \u201cvocal too loud in the chorus\u201d). Next: Play from 1:12 in Glass Harbor. '
       + '3. Lead Vox take (Clipped: Lead Vox take 5). Next: Review the lead vox takes. '
@@ -223,6 +223,55 @@ describe('next_fixes', () => {
     mix.record(bounce('Glass Harbor Mix v3.wav', at(9, 0)));
     const mixItems = collectFixes({ projectName: 'Glass Harbor', snapshot: mix.snapshot('p1'), notes: { status: 'none' } }).items;
     expect((await offerNextCommands(mixItems, matcher)).items[0].next).toBe('Check the latest mix');
+  });
+
+  it('counts unknown-resolution notes only on the newest published version, honors the fields when present, and never calls notes measured', async () => {
+    const unknown = (commentId: string, author: string, seconds: number, createdAt: string, text: string, extra: Record<string, unknown> = {}) =>
+      ({ commentId, author, text, timestampSeconds: seconds, createdAt, ...extra });
+    const versions: ReviewVersion[] = [
+      { versionId: 'pv-1', versionNumber: 1, notes: [unknown('a', 'Maya', 10, at(8, 0), 'too dark'), unknown('b', 'Jordan', 5, at(8, 5), 'love it'),
+        unknown('c', 'Rishi', 30, at(8, 10), 'fixed in v2, thanks')] },
+      { versionId: 'pv-2', versionNumber: 2, notes: [unknown('d', 'Maya', 40, at(9, 0), 'kick too loud'),
+        // The server says this older note is still open: it stays.
+        unknown('e', 'Ari', 50, at(9, 5), 'bridge drags', { resolved: false })] },
+      { versionId: 'pv-3', versionNumber: 3, notes: [unknown('f', 'Lee', 72, at(10, 0), 'vocal too loud'),
+        unknown('g', 'Sam', 80, at(10, 5), 'my own reminder', { authorIsViewer: true }), unknown('h', 'Jo', 90, at(10, 6), 'done', { resolved: true })] },
+    ];
+    const log = createInsightLog({ now: () => NOW });
+    log.record(missing(at(11, 0), ['Serum']));
+    const { items } = collectFixes({ projectName: 'Glass Harbor', snapshot: log.snapshot('p1'), notes: { status: 'read', versions } });
+    expect(items.map(item => [item.kind, item.subject])).toEqual([['notes', 'Ari'], ['notes', 'Lee'], ['missing', 'Glass Harbor.als']]);
+    expect(items[1].fact).toContain('the published review notes do not say whether it is resolved');
+    const result = await executor({ log, notes: async () => versions })('next_fixes', { projectId: 'p1' }) as Verified;
+    expect(result.receipt.summary).toMatch(/^3 things to fix in Glass Harbor, from what Wavi measured and the notes it read this session, most urgent first: /);
+    expect(result.receipt.summary).not.toContain('measured this session');
+    // Without notes the summary still says what it is from.
+    const plain = await executor({ log, notes: async () => published([[1, []]]) })('next_fixes', { projectId: 'p1' }) as Verified;
+    expect(plain.receipt.summary).toMatch(/^1 thing to fix in Glass Harbor, from what Wavi measured this session, most urgent first: /);
+  });
+
+  it('drops a file whose newest save Studio read had nothing missing', () => {
+    const log = createInsightLog({ now: () => NOW, maxPerProject: 20 });
+    log.record(missing(at(10, 0), ['Serum']));
+    log.record(missing(at(10, 30), []));
+    const { items, notChecked } = collectFixes({ projectName: 'Glass Harbor', snapshot: log.snapshot('p1'), notes: { status: 'none' } });
+    expect(items).toEqual([]);
+    // The save was read, so the receipt does not claim the project was never read for missing items.
+    expect(notChecked).not.toContain('the project was not re-read for missing plugins or files');
+    // A later save with something missing again is listed.
+    log.record(missing(at(11, 0), ['Vox Chop.wav']));
+    expect(collectFixes({ projectName: 'Glass Harbor', snapshot: log.snapshot('p1'), notes: { status: 'none' } }).items.map(item => item.headline))
+      .toEqual(['Glass Harbor.als saved with 1 missing item: Vox Chop.wav']);
+  });
+
+  it('never offers a play command to the phone, which cannot play', async () => {
+    const result = await executor()('next_fixes', { projectId: 'p1' }, { remote: true }) as Verified;
+    expect(result.receipt.summary).toContain('2. Maya\'s note on published v3 (1:12 \u201cvocal too loud in the chorus\u201d). Next: What did Maya say?');
+    expect(JSON.stringify(result)).not.toContain('Play from');
+    expect(routesExactly('What did Maya say?', 'collaborator_activity', { author: 'Maya' })).toBe(true);
+    // The desktop still gets the play command.
+    const desktop = await executor()('next_fixes', { projectId: 'p1' }) as Verified;
+    expect(desktop.receipt.summary).toContain('Next: Play from 1:12 in Glass Harbor.');
   });
 
   it('refuses honestly without a project, a log or a session', async () => {

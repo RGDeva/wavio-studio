@@ -6,7 +6,8 @@
  * Read-only and local. It sends nothing unless the manifest shows evidence:
  *   - a format Wavi cannot read (Logic, FL Studio, Pro Tools today) sends nothing,
  *     because an unread project is not a project with nothing missing;
- *   - an empty list is never sent;
+ *   - an empty list is sent only when that file's last list had something missing, so the
+ *     insight log knows the older list is history; the composer offers no hint for it;
  *   - the same list as the last save of that file is not sent again, so the
  *     hint is offered once per change, not on every save.
  *
@@ -43,7 +44,7 @@ export interface MissingOnSaveEvent {
   type: 'project_changed';
   filePath: string;
   projectId: string;
-  /** Names of the missing plugins and audio files, sorted. Never empty. */
+  /** Names of the missing plugins and audio files, sorted. Empty only when the file's previous list was not. */
   missingDependencies: string[];
   timestamp: string;
 }
@@ -152,7 +153,11 @@ export function createMissingOnSave(deps: MissingOnSaveDeps): MissingOnSave {
       const key = missing.join('\n');
       const previous = state.lastList;
       state.lastList = key;
-      if (!missing.length || key === previous) return;
+      if (key === previous) return;
+      // A clean save is news only when this file's last list had something missing: it tells the
+      // insight log (and so the fix list) that the older list is history. A file that was never
+      // missing anything sends nothing, as before.
+      if (!missing.length && !previous) return;
       deps.send({
         type: 'project_changed',
         filePath: candidate.filePath,

@@ -16,7 +16,9 @@
  * Ranking, highest first (RANK below). Within a rank, notes are oldest first and everything else
  * newest first:
  *   1. delivery failures on the newest master;
- *   2. unresolved collaborator notes, oldest first;
+ *   2. unresolved collaborator notes, oldest first. When the server does not say whether a note is
+ *      resolved, only notes on the newest published version count: a note on a version a newer
+ *      publish replaced is most likely answered by that publish, and Studio cannot tell otherwise;
  *   3. missing plugins or files on the last save;
  *   4. failing checks on the newest stem export;
  *   5. takes Take Insight flagged (clipped, too quiet, very short, inconsistent level);
@@ -28,7 +30,8 @@
  * Next commands: each item may carry a phrase the composer already routes (`Check “X.wav” for
  * distribution`, `Play from 1:12 in Glass Harbor`, `Review the lead vox takes`). The phrase is
  * offered only when the composer's own matcher, asked through the window, routes it to exactly
- * the intended tool and fields (agentRoute.ts). Without a window, no phrase is offered.
+ * the intended tool and fields (agentRoute.ts). Without a window, no phrase is offered. A request
+ * from the phone never gets a play phrase: playback runs on the computer (remoteReceiver.ts).
  *
  * Pure apart from the injected matcher. No paths: file and folder names only.
  */
@@ -116,13 +119,16 @@ function newestFirst<T extends InsightEntry>(entries: T[]): T[] {
 }
 
 /** Open notes from the published review notes read, grouped per published version and author, oldest first. */
-function notesFromRead(versions: ReviewVersion[], projectName: string): FixItem[] {
+function notesFromRead(versions: ReviewVersion[], projectName: string, remote: boolean): FixItem[] {
   const latest = Math.max(...versions.map(version => version.versionNumber));
   const groups = new Map<string, { author: string; versionNumber: number; notes: ReviewVersion['notes'] }>();
   for (const version of versions) {
     for (const note of version.notes) {
-      // Resolved notes and the producer's own notes are not left to fix. Absent means unknown, so it stays.
+      // Resolved notes and the producer's own notes are not left to fix.
       if (note.resolved === true || note.authorIsViewer === true) continue;
+      // Unknown resolution: only the newest published version's notes count. Older versions were
+      // replaced by a newer publish, so listing their notes as open would mostly list answered ones.
+      if (note.resolved !== false && version.versionNumber !== latest) continue;
       const author = note.author.replace(/\s+/gu, ' ').trim();
       if (!author) continue;
       const key = `${version.versionNumber}\u0000${author.toLowerCase()}`;
@@ -142,8 +148,9 @@ function notesFromRead(versions: ReviewVersion[], projectName: string): FixItem[
       : `the published review notes do not say whether ${notes.length === 1 ? 'it is' : 'they are'} resolved`;
     const position = noteClock(notes[0].timestampSeconds);
     // play_section with a position plays the newest published version, so it is offered only for a
-    // note on that version; an older version's note gets the collaborator's notes instead.
-    const candidates = group.versionNumber === latest && !QUOTE_CHAR.test(projectName)
+    // note on that version; an older version's note gets the collaborator's notes instead. The phone
+    // cannot play (play_section is desktop-only), so it gets the collaborator's notes too.
+    const candidates = !remote && group.versionNumber === latest && !QUOTE_CHAR.test(projectName)
       ? [playFromCommand(position, projectName), authorCommand(group.author)] : [authorCommand(group.author)];
     return { item: { kind: 'notes' as const, subject: group.author, at: oldest,
       headline: `${group.author}'s ${notes.length === 1 ? 'note' : `${notes.length} notes`} on published v${group.versionNumber} (${moments})`,
@@ -174,11 +181,12 @@ export type CollectedFixes = { items: FixItem[]; notChecked: string[] };
  *     dropped too: the master was rendered after it, and the master's own checks speak.
  *   - Stems: only the newest stem export counts; an export is redone as a whole.
  *   - Takes: a take named again in a newer Take Insight entry is listed once, from the newer one.
- *   - Missing on save: only the newest save of each project file.
+ *   - Missing on save: only the newest save of each project file. A newer clean save (an entry with
+ *     nothing missing) clears the file.
  *   - Notes: a successful read of the review notes replaces Note Insight's entries (it is newer and
  *     knows which notes were resolved since); the log's notes are used only when the read failed.
  */
-export function collectFixes(input: { projectName: string; snapshot: InsightSnapshot; notes: NotesRead }): CollectedFixes {
+export function collectFixes(input: { projectName: string; snapshot: InsightSnapshot; notes: NotesRead; remote?: boolean }): CollectedFixes {
   const { projectName, snapshot, notes } = input;
   const entries = snapshot.entries;
   const ofKind = <K extends InsightEntry['kind']>(kind: K) => newestFirst(entries.filter((entry): entry is Of<K> => entry.kind === kind));
@@ -196,7 +204,7 @@ export function collectFixes(input: { projectName: string; snapshot: InsightSnap
       candidates: QUOTE_CHAR.test(file) ? [] : [deliveryCommand(file, master.delivery.preset)] });
   }
 
-  if (notes.status === 'read') items.push(...notesFromRead(notes.versions, projectName));
+  if (notes.status === 'read') items.push(...notesFromRead(notes.versions, projectName, input.remote === true));
   else if (notes.status === 'failed') {
     items.push(...notesFromLog(ofKind('notes'), notes.reason));
     notChecked.push(`review notes could not be read (${notes.reason})`);
@@ -207,6 +215,8 @@ export function collectFixes(input: { projectName: string; snapshot: InsightSnap
     const file = baseName(entry.fileName);
     if (seenSaves.has(file.toLowerCase())) continue;
     seenSaves.add(file.toLowerCase());
+    // The newest save Studio read had nothing missing: the older list is history.
+    if (!entry.missing.length) continue;
     items.push({ kind: 'missing', subject: file, at: time(entry.measuredAt),
       headline: `${file} saved with ${plural(entry.missing.length, 'missing item')}: ${entry.missing.join(', ')}`,
       fact: `${file} | ${entry.missing.join(', ')} | from the last save Studio read, not re-read now; a plugin counts as missing when no installed plugin matches its name`,
@@ -286,9 +296,11 @@ export function nextFixesReceipt(projectName: string, input: { shown: OfferedFix
   const more = total > shown.length ? ` And ${total - shown.length} more.` : '';
   // A command that already ends in a question mark is not given a second stop.
   const stop = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+  // Review notes are read, not measured, and may be older than this session, so the summary says so.
+  const source = shown.some(item => item.kind === 'notes') ? 'from what Wavi measured and the notes it read this session' : 'from what Wavi measured this session';
   const lines = shown.map((item, index) => `${index + 1}. ${stop(item.headline)}${item.next ? ` Next: ${stop(item.next)}` : ''}`);
   return {
-    summary: `${plural(total, 'thing')} to fix in ${projectName}, from what Wavi measured this session, most urgent first: ${lines.join(' ')}${more}${gaps} ${LOG_SCOPE}`,
+    summary: `${plural(total, 'thing')} to fix in ${projectName}, ${source}, most urgent first: ${lines.join(' ')}${more}${gaps} ${LOG_SCOPE}`,
     evidence: [
       ...shown.map((item, index) => [`${index + 1}`, item.kind, item.fact, item.at === null ? 'time not given' : clock(item.at, now), ...(item.next ? [`next: ${item.next}`] : [])].join(' | ')),
       ...(unchecked ? ['Some next commands were left out: the Studio window could not confirm they route exactly.'] : []),

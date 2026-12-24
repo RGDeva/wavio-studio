@@ -176,6 +176,26 @@ describe('change detection', () => {
     ]);
   });
 
+  it('sends an empty list once when a file that had missing items is saved clean', async () => {
+    const clean = liveSetManifest({
+      inventory: { bundleNames: [...INSTALLED.bundleNames, 'Soothe2'], unreadableFolders: [] },
+      present: ['Samples/Recorded/Lead Vox 0001.wav', 'Samples/Imported/Harmony_Maya_v2.wav'],
+    });
+    const h = harness({ manifests: [liveSetManifest(), clean, clean] });
+    for (let i = 0; i < 3; i++) {
+      await h.check.handle(save());
+      h.advance(60_000);
+    }
+    // The clean save tells the insight log the older list is history; a second clean save is quiet.
+    expect(h.sent.map(event => event.missingDependencies)).toEqual([['Harmony_Maya_v2.wav', 'Soothe2 (oeksound)'], []]);
+    expect(h.sent[1]).toMatchObject({ type: 'project_changed', projectId: 'p1' });
+    // The composer offers no hint for it: nothing is missing.
+    const hintFor = (event: MissingOnSaveEvent) => deriveHint(recordEvent([], event, 0), { now: SETTLE_MS + 1, projects: [{ id: 'p1', project_name: 'Glass Harbor' }],
+      dismissed: new Set(), quiet: { busy: false, approvalPending: false, choicePending: false, inputHasText: false }, hasRoute: () => true });
+    expect(hintFor(h.sent[0])?.text).toBe('Glass Harbor was saved with 2 missing items. See which?');
+    expect(hintFor(h.sent[1])).toBeNull();
+  });
+
   it('remembers each file separately and forgets everything on reset', async () => {
     const h = harness();
     await h.check.handle(save());
@@ -187,7 +207,7 @@ describe('change detection', () => {
     expect(h.sent.map(event => event.projectId)).toEqual(['p1', 'p2', 'p1']);
   });
 
-  it('never sends an empty list, and a later missing item after a clean save is news', async () => {
+  it('never sends an empty list for a file that never had missing items, and a later missing item after a clean save is news', async () => {
     const clean = liveSetManifest({
       inventory: { bundleNames: [...INSTALLED.bundleNames, 'Soothe2'], unreadableFolders: [] },
       present: ['Samples/Recorded/Lead Vox 0001.wav', 'Samples/Imported/Harmony_Maya_v2.wav'],

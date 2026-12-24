@@ -223,7 +223,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       const notes: NotesRead = !('status' in read) ? { status: 'read', versions: read }
         : read.status === 'not_found' ? { status: 'none' } : { status: 'failed', reason: read.reason.replace(/\.$/, '') };
-      const collected = collectFixes({ projectName: project.name, snapshot, notes });
+      const collected = collectFixes({ projectName: project.name, snapshot, notes, remote: context.remote === true });
       const offered = await offerNextCommands(collected.items.slice(0, MAX_FIXES), deps.matchIntent);
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       const result = nextFixesReceipt(project.name, { shown: offered.items, total: collected.items.length,

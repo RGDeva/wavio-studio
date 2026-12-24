@@ -539,6 +539,17 @@ export function matchSessionReportIntent(command: string, now: Date = new Date()
 // stays project_summary; "What's missing in this project?" stays missing_dependencies.
 const FIX_SUBJECT = String.raw`(?:this|the|my|our) (?:song|track|mix|project|session|beat|record|tune|master|one)`;
 
+// Targets that are not a project, so the sentence keeps whatever it meant before the fix list
+// (for example "What should I do with Maya's note?" still asks for a specific command): a
+// collaborator's note or comment, a DAW, a streaming platform, or an audio file. Mirrored in the
+// companion's WaviAgentCommand.swift.
+const NOT_A_FIX_LIST_PROJECT = [
+  /['’]s? (?:note|notes|comment|comments)[?!.]*$/i,
+  /^(?:ableton(?: live)?|logic(?: pro(?: x)?)?|fl studio|pro tools|cubase|studio one|reaper|bitwig(?: studio)?)[?!.]*$/i,
+  /^(?:spotify|apple music|youtube(?: music)?|tidal|soundcloud|amazon music)[?!.]*$/i,
+  /\.(?:wav|aif|aiff|mp3|flac)[?!.]*$/i,
+];
+
 /**
  * Fix list: "What should I fix next?", "What's left on this song?", "What do I still need to fix?",
  * "What's left to do in Glass Harbor?", "Give me my fix list". `project` is the raw name when one is
@@ -556,6 +567,7 @@ export function matchNextFixesIntent(command: string): { tool: 'next_fixes'; pro
   if (!target || new RegExp(`^${FIX_SUBJECT}$`, 'i').test(target) || /^(?:this|the|my|current) project$/i.test(target)) return { tool: 'next_fixes' };
   // "What's left on the master bus?" names no project, and is not a fix list Wavi can rank.
   if (/^(?:this|that|the|my|our|a|an|it)\b/i.test(target)) return null;
+  if (NOT_A_FIX_LIST_PROJECT.some(pattern => pattern.test(target))) return null;
   return { tool: 'next_fixes', project: target };
 }
 

@@ -171,7 +171,9 @@ export function insightFromEvent(event: unknown): InsightEntry | null {
   // Only Missing on save's follow-up carries the list; a plain save event is not a finding.
   if (raw.type === 'project_changed' && 'missingDependencies' in raw) {
     const missing = names(raw.missingDependencies);
-    if (!missing?.length || !name(raw.filePath) || !validTime(raw.timestamp)) return null;
+    // An empty list is Missing on save saying a later save of the file is clean; kept so the fix
+    // list knows the older list is history.
+    if (!missing || !name(raw.filePath) || !validTime(raw.timestamp)) return null;
     return { kind: 'missing_on_save', projectId, measuredAt: raw.timestamp, fileName: path.basename(raw.filePath), missing };
   }
   return null;
@@ -280,6 +282,7 @@ function headline(entry: InsightEntry): string {
   if (entry.kind === 'samples') {
     return `${entry.samples.length} samples from your library fit (${sessionFacts(entry)}): ${entry.samples.map(sample => sample.fileName).join(', ')}`;
   }
+  if (!entry.missing.length) return `saved ${entry.fileName} with nothing missing`;
   return `saved ${entry.fileName} with ${plural(entry.missing.length, 'missing item')}`;
 }
 
@@ -301,6 +304,7 @@ function detail(entry: InsightEntry): string {
     const fits = entry.samples.map(sample => `${sample.fileName}: ${sample.matches.map(match => `${match.text} (${match.provenance}: ${match.source})`).join(', ')}`);
     return `samples that fit | ${sessionFacts(entry)} | ${fits.join('; ')} | ranked from your indexed library, nothing downloaded, generated or moved`;
   }
+  if (!entry.missing.length) return `saved with nothing missing | ${entry.fileName} | the save Studio read after one with missing items; a plugin counts as missing when no installed plugin matches its name`;
   // The event does not say which names are plugins, and plugin matches are inferred, so say so.
   return `saved with missing items | ${entry.fileName} | ${entry.missing.join(', ')} | a plugin counts as missing when no installed plugin matches its name`;
 }

@@ -54,7 +54,10 @@ describe('insight log', () => {
     expect(insightFromEvent({ ...bounce('p1', 'a.wav'), integratedLufs: null })).toBeNull();
     expect(insightFromEvent({ ...bounce('p1', 'a.wav'), projectId: '' })).toBeNull();
     expect(insightFromEvent({ ...stems('p1'), fails: ['a'], warnings: ['b'], unknown: 7 })).toBeNull();
-    expect(insightFromEvent({ ...missing('p1'), missingDependencies: [] })).toBeNull();
+    // An empty list is Missing on save saying a later save is clean; kept so the fix list can drop the older list.
+    expect(insightFromEvent({ ...missing('p1'), missingDependencies: [] })).toEqual({ kind: 'missing_on_save', projectId: 'p1', measuredAt: at(12, 30),
+      fileName: 'Glass Harbor.als', missing: [] });
+    expect(insightFromEvent({ ...missing('p1'), missingDependencies: 'Serum' })).toBeNull();
   });
 
   it('keeps a sample insight as names and matches only, and refuses one without two fits or a tempo or key', () => {
@@ -149,6 +152,17 @@ describe('recent_insights receipt', () => {
     ]);
     // Nothing the events did not carry: no version id, no folder path, no headline rewording.
     expect(JSON.stringify({ summary, evidence })).not.toMatch(/\/Users|v3"|abc123/);
+  });
+
+  it('says a clean save after one with missing items had nothing missing, without calling it a problem', () => {
+    const log = createInsightLog({ now: () => NOW });
+    log.record(missing('p1'));
+    log.record({ ...missing('p1', at(12, 45)), missingDependencies: [] });
+    const { summary, evidence } = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(summary).toBe('Since 12:30 PM Wavi noticed 2 things in Glass Harbor: saved Glass Harbor.als with nothing missing; '
+      + 'saved Glass Harbor.als with 2 missing items. ' + LOG_SCOPE);
+    expect(evidence[0]).toBe('12:45 PM | saved with nothing missing | Glass Harbor.als | the save Studio read after one with missing items; '
+      + 'a plugin counts as missing when no installed plugin matches its name');
   });
 
   it('names the samples that fit with the session facts and each match with its provenance', () => {

@@ -94,10 +94,23 @@ type Held = { group: Group; timer: unknown };
 
 const normalAuthor = (name: string) => name.replace(/\s+/gu, ' ').trim();
 
+/**
+ * One project's read notes. `ids` maps each comment id to its creation time (ms, or null when the
+ * server gave none). Past MAX_SEEN_PER_PROJECT the oldest are forgotten and `floor` keeps the
+ * newest creation time forgotten, so a forgotten note read again is still known: anything not in
+ * `ids` created at or before `floor`, or with no creation time, counts as seen. A note a
+ * collaborator just left is created after every forgotten one, so it is still news.
+ */
+type Seen = { ids: Map<string, number | null>; floor: number | null };
+const createdMs = (value: string | undefined) => {
+  const parsed = value === undefined ? NaN : Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
 export function createNoteInsight(deps: NoteInsightDeps): NoteInsight {
   const log = deps.log ?? (() => undefined);
   /** Comment ids already read per project. A project missing here has no baseline yet. */
-  const seen = new Map<string, Set<string>>();
+  const seen = new Map<string, Seen>();
   const lastSent = new Map<string, number>();
   const held = new Map<string, Held>();
   let generation = 0;
@@ -146,12 +159,16 @@ export function createNoteInsight(deps: NoteInsightDeps): NoteInsight {
   /** Records one project's notes; reports the new ones unless this is its baseline. */
   function take(projectId: string, versions: ReviewVersion[]) {
     const known = seen.get(projectId);
-    const ids = known ?? new Set<string>();
+    const entry: Seen = known ?? { ids: new Map(), floor: null };
+    const { ids } = entry;
     const groups = new Map<string, Group>();
     for (const version of versions) {
       for (const note of version.notes) {
         if (ids.has(note.commentId)) continue;
-        ids.add(note.commentId);
+        const created = createdMs(note.createdAt);
+        // Forgotten for room, not new: never re-added, so it cannot push out another and churn.
+        if (entry.floor !== null && (created === null || created <= entry.floor)) continue;
+        ids.set(note.commentId, created);
         // Baseline: what is already there is not news.
         if (!known) continue;
         if (note.resolved === true || note.authorIsViewer === true) continue;
@@ -159,15 +176,21 @@ export function createNoteInsight(deps: NoteInsightDeps): NoteInsight {
         if (!author || version.versionId.length > MAX_ID_LENGTH) continue;
         const group: Group = { projectId, versionId: version.versionId, versionNumber: version.versionNumber, author, notes: [] };
         const key = groupKey(group);
-        const entry = groups.get(key) ?? group;
-        entry.notes.push({ commentId: note.commentId, seconds: note.timestampSeconds, text: shortText(note.text) });
-        groups.set(key, entry);
+        const found = groups.get(key) ?? group;
+        found.notes.push({ commentId: note.commentId, seconds: note.timestampSeconds, text: shortText(note.text) });
+        groups.set(key, found);
       }
     }
-    // Oldest ids go first; a note that old reappearing would read as new, which beats unbounded memory.
-    while (ids.size > MAX_SEEN_PER_PROJECT) ids.delete(ids.values().next().value as string);
+    // Bounded memory: forget the oldest notes by creation time (untimed first) and raise the floor.
+    if (ids.size > MAX_SEEN_PER_PROJECT) {
+      const oldest = [...ids].sort((a, b) => (a[1] === null ? (b[1] === null ? 0 : -1) : b[1] === null ? 1 : a[1] - b[1])).slice(0, ids.size - MAX_SEEN_PER_PROJECT);
+      for (const [id, created] of oldest) {
+        ids.delete(id);
+        entry.floor = Math.max(entry.floor ?? -Infinity, created ?? -Infinity);
+      }
+    }
     seen.delete(projectId);
-    seen.set(projectId, ids);
+    seen.set(projectId, entry);
     if (seen.size > MAX_PROJECTS) seen.delete(seen.keys().next().value as string);
     if (groups.size) log(`[note-insight] ${groups.size} new note group(s)`);
     for (const group of groups.values()) offer(group);

@@ -6,6 +6,7 @@ import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import { BOUNCE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
 import { AgentSuggestionLine } from './AgentSuggestionLine';
+import { pinAfterEdit, pinnedVersion, type SectionPin } from '../lib/noteHintPin';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 import type { HandoffItem } from '../../electron/phoneHandoff';
 
@@ -57,7 +58,7 @@ export function AgentComposer() {
   const lastRecipe = useRef<{ projectId: string; path: string } | null>(null);
   // The published version a filled note hint points at. Sending exactly that command plays this
   // version at that moment; an edited command plays the latest published version as usual.
-  const pinnedSection = useRef<{ projectId: string; command: string; position: string; versionId: string } | null>(null);
+  const pinnedSection = useRef<SectionPin | null>(null);
   const recentProject = useRef('');
   const answeredChoices = useRef(new Set<number>());
   const target = project || active;
@@ -295,6 +296,9 @@ export function AgentComposer() {
   function submit(requested = input.trim(), caveat?: string, fromChoice = false) {
     const text = requested.trim();
     if (!text || running.current) return;
+    // A note hint's version pin is for one send of its command (noteHintPin.ts).
+    const pin = pinnedSection.current;
+    pinnedSection.current = null;
     const pendingChoice = receipts[0];
     const answer = !fromChoice && pendingChoice?.choices ? resolveMeaningAnswer(text, pendingChoice.choices) : null;
     if (answer && pendingChoice) {
@@ -332,10 +336,8 @@ export function AgentComposer() {
         fields.commentId = note.commentId;
       }
     }
-    const pin = pinnedSection.current;
-    if (intent.tool === 'play_section' && pin && pin.projectId === projectId && pin.command === text && fields.position === pin.position) {
-      fields.versionId = pin.versionId;
-    }
+    const versionId = pinnedVersion(pin, { tool: intent.tool, projectId, text, position: fields.position });
+    if (versionId) fields.versionId = versionId;
     if (intent.context === 'note') {
       if (!note || note.projectId !== projectId || (intent.topic && !note.text.toLowerCase().includes(intent.topic.toLowerCase()))) {
         update(id, 'Needs detail', 'Which section? Open a review note in this project first, or name its author.');
@@ -382,6 +384,7 @@ export function AgentComposer() {
       const result = await api.agent.transcribe(stop());
       if (generation !== epoch.current) return;
       if ('transcript' in result) {
+        pinnedSection.current = pinAfterEdit(pinnedSection.current, result.transcript);
         setInput(result.transcript);
         inputRef.current?.focus();
         setVoiceMessage('Transcribed on this device. Review the text before sending.');
@@ -447,7 +450,7 @@ export function AgentComposer() {
         )}
         <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (!latest?.approval) { settleAnsweredHint(input); submit(); } }}>
           <label className="text-xs font-semibold text-foreground" htmlFor="wavi-agent-input">Wavi Agent</label>
-          <input id="wavi-agent-input" ref={inputRef} value={input} maxLength={500} onChange={event => setInput(event.target.value)}
+          <input id="wavi-agent-input" ref={inputRef} value={input} maxLength={500} onChange={event => { pinnedSection.current = pinAfterEdit(pinnedSection.current, event.target.value); setInput(event.target.value); }}
             className="min-w-40 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline focus-visible:outline-accent"
             placeholder="Find the latest version…" />
           <select aria-label="Command project" className={control} value={shownProject} onChange={event => { setProject(event.target.value); setActive(''); }}>
@@ -472,7 +475,7 @@ export function AgentComposer() {
           }}
           onDismiss={() => { const id = line.hint.id; setDismissedHints(current => new Set(current).add(id)); }} />}
         {line?.kind === 'sample' && <AgentSuggestionLine text={line.hint.text} command={line.hint.command} dismissLabel="Dismiss sample suggestion"
-          onFill={() => { setInput(line.hint.command); inputRef.current?.focus(); }}
+          onFill={() => { pinnedSection.current = null; setInput(line.hint.command); inputRef.current?.focus(); }}
           onDismiss={() => { dismissedSuggestions.current.add(`${line.hint.projectId}:${line.hint.command}`); setSuggestion(null); }} />}
         {phoneItems.length > 0 && <div role="group" aria-label="From your phone" className="mt-1">
           <p className="text-xs font-semibold text-muted-foreground">From your phone</p>

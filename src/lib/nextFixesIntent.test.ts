@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchAgentIntent } from './agentIntent';
+import { matchAgentIntent, matchNextFixesIntent } from './agentIntent';
 
 describe('fix list intent', () => {
   it.each([
@@ -44,5 +44,27 @@ describe('fix list intent', () => {
     expect(matchAgentIntent('Check the latest mix')).toEqual({ tool: 'check_mix' });
     // "the master bus" names no project and is not a fix list.
     expect(matchAgentIntent("What's left on the master bus?")).not.toMatchObject({ tool: 'next_fixes' });
+  });
+
+  it('keeps a note, a DAW, a platform or an audio file out of the project name and keeps the old answer', () => {
+    // Before the fix list this asked for a specific command; it still does.
+    expect(matchAgentIntent("What should I do with Maya's note?")).toEqual({ clarify: 'Give a specific command and target, or choose a project below.' });
+    expect(matchNextFixesIntent('What should I do with Maya’s notes')).toBeNull();
+    expect(matchNextFixesIntent("What should I fix on Jordan's comment")).toBeNull();
+    for (const utterance of [
+      'What should I do next in Ableton?', 'What should I do in FL Studio?', 'What do I need to fix for FL Studio?',
+      'What should I fix in Logic Pro?', 'What should I work on in Pro Tools?', 'What needs work in Cubase?',
+      'What should I fix in Studio One?', 'What should I fix in Reaper?', 'What should I fix in Bitwig?',
+      'What needs work for Spotify?', 'What should I fix for Apple Music?', 'What should I fix for YouTube?',
+      'What should I fix for Tidal?', 'What should I fix for SoundCloud?', 'What should I fix for Amazon Music?',
+      'What should I fix in Glass Harbor Master.wav?', 'What should I fix in Bass.aif?', 'What needs work in vox.AIFF?',
+      'What should I fix in demo.mp3?', 'What should I fix in Final.flac?',
+    ]) {
+      expect(matchNextFixesIntent(utterance.replace(/[?]$/, '')), utterance).toBeNull();
+      expect(matchAgentIntent(utterance), utterance).not.toMatchObject({ tool: 'next_fixes' });
+    }
+    // A project that only contains one of these words is still a project.
+    expect(matchAgentIntent('What should I fix in Reaper Nights?')).toEqual({ tool: 'next_fixes', project: 'Reaper Nights' });
+    expect(matchAgentIntent('What should I fix in Wav Dreams?')).toEqual({ tool: 'next_fixes', project: 'Wav Dreams' });
   });
 });

@@ -118,3 +118,15 @@ absent. Not one of the 28 transcript commands, so the counts are unchanged. Not 
 - Each item uses the same wording as the hint it came from in the same run (MASTER-HINT, NOTE-HINT, TAKE-HINT).
 - Mix v3's clipping is not listed because the newer master superseded it.
 - The companion side is wavi-agent #25.
+
+## Audit fixes (slices 14 and 15)
+
+- M1: when the published review notes do not say whether a note is resolved, next_fixes counts only notes on the newest published version; notes on older versions are dropped as superseded. `resolved: true` and `authorIsViewer: true` are still skipped, and `resolved: false` on an older version still counts. The summary now reads "N things to fix in X, from what Wavi measured and the notes it read this session, most urgent first: ..." whenever a note is listed, and "from what Wavi measured this session" otherwise. The e2e run quoted above (Maya's note on v3, the newest) lists the same three items; only that summary phrase changes. The e2e expectations match on item text only, so they still hold.
+- M2: Missing on save sends `project_changed` with `missingDependencies: []` once when a file that had missing items is saved clean. The insight log keeps it, recent_insights reads "saved X with nothing missing", next_fixes drops the file, and the composer offers no hint for it.
+- L1: the note hint's version pin is used for one send only and is dropped when the input is edited away from the phrase (src/lib/noteHintPin.ts).
+- L2: Note Insight keeps a per-project floor of the newest creation time it forgot for room, so a note forgotten past 5000 is never reported again; a note created after it still is.
+- L3: the review-note poll never reads a project twice within 20 s, focus included. A timer pass that reaches a project up to 5 s early waits instead of skipping a tick.
+- L4: "What should I do with Maya's note?", DAW names, streaming platforms and audio file names are no longer taken as a fix-list project; they fall through to their earlier answers. Mirrored in the companion (WaviAgentCommand.swift), with three corpus rows.
+- L5: a Studio Remote request never gets "Play from ..." as a next command; the note item offers "What did Maya say?" when that routes exactly.
+
+Native check for a Mac tester: save a Live Set with a missing plugin, install or re-enable it, save again, then ask "What should I fix next?": the missing-items line is gone and recent_insights says "saved X with nothing missing". From the phone, ask the same: no "Play from" next command.
