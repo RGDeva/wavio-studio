@@ -86,6 +86,7 @@ export default defineConfig({
       'electron/flRoomSeek.test.ts',
       'electron/roomContributionLookup.test.ts', 'electron/projectManifest/projectManifest.test.ts',
     'electron/projectIntelligence/intelligence.test.ts', 'electron/workflows/workflows.test.ts',
+      'electron/sampleScout/sampleScout.test.ts',
       'electron/crossDaw.test.ts',
       'src/lib/returnAffordance.test.ts',
       'electron/brain/retrieval.test.ts',

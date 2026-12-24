@@ -4,12 +4,17 @@ import type { ReviewVersion } from './reviewNotes';
 import {
   baselineBefore, collaboratorActivity, crossDawBlockers, missingDependencies, projectSummary, type RecentAction,
 } from './projectIntelligence/intelligence';
+import {
+  candidateEvidence, DEFAULT_SAMPLE_LIMIT, isLibrarySample, parseSampleRole, scoutSamples, scoutSummary, sessionContextFromManifest,
+  type LibraryFile,
+} from './sampleScout/sampleScout';
 
 export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private_link'
   | 'play_section' | 'diff_versions' | 'prepare_fl_studio_package' | 'link_listener_analytics'
   | 'list_stems' | 'open_in_ableton' | 'list_unresolved_comments' | 'list_recent_projects' | 'download_activity'
   | 'find_room_contribution'
-  | 'project_summary' | 'missing_dependencies' | 'cross_daw_blockers' | 'collaborator_activity';
+  | 'project_summary' | 'missing_dependencies' | 'cross_daw_blockers' | 'collaborator_activity'
+  | 'find_samples';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -84,6 +89,8 @@ interface CommandDependencies {
   manifest?: (projectId: string) => Promise<ProjectManifest | Failure>;
   /** Published review notes for the project, from the authenticated notes source. */
   reviewVersions?: (projectId: string) => Promise<ReviewVersion[] | Failure>;
+  /** Studio's indexed audio files across the whole library (read-only; never fetched from anywhere). */
+  sampleLibrary?: () => LibraryFile[];
   now?: () => number;
 }
 
@@ -139,6 +146,27 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         reviewVersions: reviewVersions && !('status' in reviewVersions) ? reviewVersions : null,
         recentActions: recentActionsByProject.get(projectId) ?? [],
       }));
+    }
+    if (tool === 'find_samples') {
+      if (!deps.sampleLibrary) return { status: 'unavailable', reason: 'The local sample index is unavailable.' };
+      const requested = typeof args.role === 'string' ? parseSampleRole(args.role) : undefined;
+      if (requested === null) {
+        return { status: 'not_found', reason: `Wavi does not know the sample role “${args.role}”. Try kick, snare, clap, hat, perc, 808, bass, vocal, chop, pad, fx, loop or one-shot.` };
+      }
+      const library = deps.sampleLibrary();
+      const projectFiles = library.filter(file => file.project_id === projectId);
+      if (!library.some(file => file.project_id !== projectId && isLibrarySample(file))) {
+        return { status: 'unavailable', reason: 'Studio has not indexed any audio outside this project yet. Add a sample folder to Studio’s watched folders first.' };
+      }
+      // Without a readable project, tempo and key are unavailable and the ranking says so; it still runs on roles.
+      const manifest = deps.manifest ? await deps.manifest(projectId) : { status: 'unavailable' as const, reason: 'Project inspection is unavailable.' };
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      const context = sessionContextFromManifest('schema' in manifest ? manifest : { reason: manifest.reason }, projectId, projectFiles, requested);
+      const limit = typeof args.limit === 'string' ? Number(args.limit) : DEFAULT_SAMPLE_LIMIT;
+      const result = scoutSamples(context, library, limit);
+      const summary = scoutSummary(project.name, context, result);
+      if (!result.candidates.length) return { status: 'not_found', reason: summary };
+      return receipt(summary, result.candidates.map(candidateEvidence));
     }
     if (tool === 'find_room_contribution') {
       if (!deps.roomContribution) return { status: 'unsupported', reason: 'Room contributions are unavailable.' };
