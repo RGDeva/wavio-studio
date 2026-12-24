@@ -170,6 +170,8 @@ function AssociationCard({ item, fileNames, fileRoles, onConfirm, onReject, onDe
 
 export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPageProps) {
   const [items, setItems] = useState<AssociationQueueItem[]>([]);
+  const [deferred, setDeferred] = useState<string[]>([]);
+  const shown = items.filter(item => !deferred.includes(item.id));
   const [fileNames, setFileNames] = useState<Record<string, string>>({});
   const [fileRoles, setFileRoles] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -213,10 +215,12 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
     if (mountedRef.current) setLoading(false);
   }, [onPendingCountChange]);
 
-  const didLoad = useRef(false);
   useEffect(() => {
-    if (!visible) return;
-    if (!didLoad.current) { didLoad.current = true; load(); }
+    if (!visible) {
+      setDeferred([]);
+      return;
+    }
+    load();
     const interval = setInterval(load, 15_000);
     return () => clearInterval(interval);
   }, [visible, load]);
@@ -239,14 +243,10 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
     } catch { showToast('Failed to reject'); load(); }
   }, [items.length, load, onPendingCountChange]);
 
-  const handleDefer = useCallback(async (id: string) => {
-    setItems(prev => prev.filter(i => i.id !== id));
-    onPendingCountChange?.(items.length - 1);
-    try {
-      await api.association.reject(id);
-      showToast('Deferred — will resurface later');
-    } catch { load(); }
-  }, [items.length, load, onPendingCountChange]);
+  const handleDefer = (id: string) => {
+    setDeferred(prev => [...prev, id]);
+    showToast('Deferred until you refresh or return to File Review');
+  };
 
   return (
     <div className="h-full overflow-y-auto">
@@ -264,7 +264,7 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
             </p>
           </div>
           <button
-            onClick={load}
+            onClick={() => { setDeferred([]); load(); }}
             title="Refresh"
             className="p-1.5 rounded-lg bg-[#111] border border-[#222] text-fg-quaternary hover:text-fg-secondary transition-colors"
           >
@@ -287,7 +287,9 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
           <div className="flex items-center justify-center py-20">
             <div className="w-5 h-5 border-2 border-hairline-focus border-t-cyan-500 rounded-full animate-spin" />
           </div>
-        ) : items.length === 0 ? (
+        ) : shown.length === 0 && items.length > 0 ? (
+          <p className="py-20 text-center text-sm text-fg-quaternary">Refresh to review deferred suggestions.</p>
+        ) : shown.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-20 text-center">
             <CheckCircle2 className="w-10 h-10 text-fg-quaternary mb-3" />
             <p className="text-sm text-fg-quaternary">No pending suggestions</p>
@@ -299,10 +301,10 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
           <>
             <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-warning/5 border border-warning/15 text-xs text-warning/80">
               <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-              Wavi found {items.length} possible group{items.length !== 1 ? 's' : ''}. Review and confirm — no files will be moved.
+              Wavi found {shown.length} possible group{shown.length !== 1 ? 's' : ''}. Review and confirm — no files will be moved.
             </div>
             <div className="space-y-4">
-              {items.map(item => (
+              {shown.map(item => (
                 <AssociationCard
                   key={item.id}
                   item={item}
