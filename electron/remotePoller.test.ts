@@ -28,7 +28,8 @@ function setup(opts: { sessions?: RemoteSessionRecord[] } = {}) {
   return { state, receiver, poller };
 }
 
-beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-24T12:00:00Z')); });
+const TEST_NOW = '2026-12-24T12:00:00Z';
+beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(TEST_NOW)); });
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks(); });
 
 describe('RemotePoller start and stop conditions', () => {
@@ -56,7 +57,9 @@ describe('RemotePoller start and stop conditions', () => {
     ['no pairings', []],
     ['a pairing without assistant scope', [pairing({ scopes: ['comments:navigate'] })]],
     ['another desktop', [pairing({ desktop_device_id: 'other' })]],
-    ['an expired pairing', [pairing({ expires_at: new Date(Date.now() - 1000).toISOString() })]],
+    // A fixed instant one second before the pinned test clock: this table is built at collection,
+    // before beforeEach pins the clock, so Date.now() here would be the real time and could be later.
+    ['an expired pairing', [pairing({ expires_at: new Date(Date.parse(TEST_NOW) - 1000).toISOString() })]],
   ])('pauses with %s and never polls commands', async (_label, sessions) => {
     const { receiver, poller } = setup({ sessions: sessions as RemoteSessionRecord[] });
     poller.refresh();
