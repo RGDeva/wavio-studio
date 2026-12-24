@@ -1,0 +1,214 @@
+[
+  {
+    "status": "verified",
+    "receipt": {
+      "tool": "check_delivery",
+      "projectId": "gh",
+      "summary": "Checked Glass Harbor Master.wav, the file you named. Checked for distribution. 3 of 9 checks fail: mono (stereo expected), clipping (2640 runs) and true peak (+0.0 dBTP, limit -1.0). 2 warnings: 16-bit (24-bit preferred) and possibly truncated tail (last 50 ms at 0.0 dBFS; fine if the song ends on a hard stop). Checked against common delivery guidance, not a specific distributor's contract.",
+      "evidence": [
+        "picked | named by the request",
+        "preset | distribution: common distributor guidance for a release master",
+        "check | file format | pass | measured WAV | threshold WAV or AIFF",
+        "check | sample rate | pass | measured 44.1 kHz | threshold 44.1 kHz or higher",
+        "check | bit depth | warn | measured 16-bit | threshold 16-bit or more, 24-bit preferred",
+        "check | channels | fail | measured mono | threshold stereo (2 channels)",
+        "check | clipping | fail | measured 2640 runs of 3 or more full-scale samples (longest 17) | threshold no runs of 3 or more full-scale samples",
+        "check | true peak | fail | measured +0.0 dBTP (4x oversampled) | threshold -1.0 dBTP or lower (recommended)",
+        "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+        "check | tail | warn | measured last 50 ms peaks at 0.0 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS",
+        "check | DC offset | pass | measured mono -0.0000 | threshold under 0.001 (warn) and 0.01 (fail), mean sample value",
+        "file | /Music/Glass Harbor/Bounces/Glass Harbor Master.wav | WAV 16-bit integer, 44100 Hz, mono, 0:03 (132300 frames)",
+        "integrated | -2.95 LUFS (ITU-R BS.1770-4, gated)",
+        "short-term max | -2.95 LUFS (3 s)",
+        "momentary max | -2.95 LUFS (400 ms)",
+        "loudness range | 0.00 LU (EBU Tech 3342)",
+        "sample peak | 0.00 dBFS",
+        "true peak | 0.03 dBTP (4x oversampled)",
+        "clipping | 43560 samples in 2640 runs of 2 or more full-scale samples",
+        "dc offset | mono -0.00001",
+        "bands | low end (below 120 Hz) -42.7 dB, low-mids (120 to 500 Hz) -1.3 dB, mids (500 Hz to 2 kHz) -5.8 dB, upper mids (2 to 6 kHz) -31.1 dB, highs (above 6 kHz) -47.4 dB (share of total energy, mid signal)",
+        "note | Mono file: loudness is measured as one channel per BS.1770. Played on two speakers it reads about 3 dB louder.",
+        "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak 0.0 dBFS, RMS -2.3 dBFS"
+      ],
+      "filePath": "/Music/Glass Harbor/Bounces/Glass Harbor Master.wav"
+    }
+  },
+  {
+    "status": "verified",
+    "receipt": {
+      "tool": "check_delivery",
+      "projectId": "gh",
+      "summary": "Checked Glass Harbor Master.wav, the file you named. Checked for distribution. 3 of 9 checks fail: mono (stereo expected), clipping (2640 runs) and true peak (+0.0 dBTP, limit -1.0). 2 warnings: 16-bit (24-bit preferred) and possibly truncated tail (last 50 ms at 0.0 dBFS; fine if the song ends on a hard stop). Checked against common delivery guidance, not a specific distributor's contract.",
+      "evidence": [
+        "picked | named by the request",
+        "preset | distribution: common distributor guidance for a release master",
+        "check | file format | pass | measured WAV | threshold WAV or AIFF",
+        "check | sample rate | pass | measured 44.1 kHz | threshold 44.1 kHz or higher",
+        "check | bit depth | warn | measured 16-bit | threshold 16-bit or more, 24-bit preferred",
+        "check | channels | fail | measured mono | threshold stereo (2 channels)",
+        "check | clipping | fail | measured 2640 runs of 3 or more full-scale samples (longest 17) | threshold no runs of 3 or more full-scale samples",
+        "check | true peak | fail | measured +0.0 dBTP (4x oversampled) | threshold -1.0 dBTP or lower (recommended)",
+        "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+        "check | tail | warn | measured last 50 ms peaks at 0.0 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS",
+        "check | DC offset | pass | measured mono -0.0000 | threshold under 0.001 (warn) and 0.01 (fail), mean sample value",
+        "file | /Music/Glass Harbor/Bounces/Glass Harbor Master.wav | WAV 16-bit integer, 44100 Hz, mono, 0:03 (132300 frames)",
+        "integrated | -2.95 LUFS (ITU-R BS.1770-4, gated)",
+        "short-term max | -2.95 LUFS (3 s)",
+        "momentary max | -2.95 LUFS (400 ms)",
+        "loudness range | 0.00 LU (EBU Tech 3342)",
+        "sample peak | 0.00 dBFS",
+        "true peak | 0.03 dBTP (4x oversampled)",
+        "clipping | 43560 samples in 2640 runs of 2 or more full-scale samples",
+        "dc offset | mono -0.00001",
+        "bands | low end (below 120 Hz) -42.7 dB, low-mids (120 to 500 Hz) -1.3 dB, mids (500 Hz to 2 kHz) -5.8 dB, upper mids (2 to 6 kHz) -31.1 dB, highs (above 6 kHz) -47.4 dB (share of total energy, mid signal)",
+        "note | Mono file: loudness is measured as one channel per BS.1770. Played on two speakers it reads about 3 dB louder.",
+        "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak 0.0 dBFS, RMS -2.3 dBFS"
+      ],
+      "filePath": "/Music/Glass Harbor/Bounces/Glass Harbor Master.wav"
+    }
+  },
+  {
+    "status": "verified",
+    "receipt": {
+      "tool": "check_delivery",
+      "projectId": "gh",
+      "summary": "Checked Glass Harbor Master.wav, the file you named. Checked for distribution (label uses the distribution checks). 3 of 9 checks fail: mono (stereo expected), clipping (2640 runs) and true peak (+0.0 dBTP, limit -1.0). 2 warnings: 16-bit (24-bit preferred) and possibly truncated tail (last 50 ms at 0.0 dBFS; fine if the song ends on a hard stop). Checked against common delivery guidance, not a specific distributor's contract.",
+      "evidence": [
+        "picked | named by the request",
+        "preset | distribution: common distributor guidance for a release master (label uses the distribution checks)",
+        "check | file format | pass | measured WAV | threshold WAV or AIFF",
+        "check | sample rate | pass | measured 44.1 kHz | threshold 44.1 kHz or higher",
+        "check | bit depth | warn | measured 16-bit | threshold 16-bit or more, 24-bit preferred",
+        "check | channels | fail | measured mono | threshold stereo (2 channels)",
+        "check | clipping | fail | measured 2640 runs of 3 or more full-scale samples (longest 17) | threshold no runs of 3 or more full-scale samples",
+        "check | true peak | fail | measured +0.0 dBTP (4x oversampled) | threshold -1.0 dBTP or lower (recommended)",
+        "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+        "check | tail | warn | measured last 50 ms peaks at 0.0 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS",
+        "check | DC offset | pass | measured mono -0.0000 | threshold under 0.001 (warn) and 0.01 (fail), mean sample value",
+        "file | /Music/Glass Harbor/Bounces/Glass Harbor Master.wav | WAV 16-bit integer, 44100 Hz, mono, 0:03 (132300 frames)",
+        "integrated | -2.95 LUFS (ITU-R BS.1770-4, gated)",
+        "short-term max | -2.95 LUFS (3 s)",
+        "momentary max | -2.95 LUFS (400 ms)",
+        "loudness range | 0.00 LU (EBU Tech 3342)",
+        "sample peak | 0.00 dBFS",
+        "true peak | 0.03 dBTP (4x oversampled)",
+        "clipping | 43560 samples in 2640 runs of 2 or more full-scale samples",
+        "dc offset | mono -0.00001",
+        "bands | low end (below 120 Hz) -42.7 dB, low-mids (120 to 500 Hz) -1.3 dB, mids (500 Hz to 2 kHz) -5.8 dB, upper mids (2 to 6 kHz) -31.1 dB, highs (above 6 kHz) -47.4 dB (share of total energy, mid signal)",
+        "note | Mono file: loudness is measured as one channel per BS.1770. Played on two speakers it reads about 3 dB louder.",
+        "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak 0.0 dBFS, RMS -2.3 dBFS"
+      ],
+      "filePath": "/Music/Glass Harbor/Bounces/Glass Harbor Master.wav"
+    }
+  },
+  {
+    "status": "verified",
+    "receipt": {
+      "tool": "check_delivery",
+      "projectId": "gh",
+      "summary": "Checked Glass Harbor Master.wav, the file you named. Checked for mastering handoff. 1 of 9 checks fails: clipping (2640 runs). 4 warnings: 16-bit (24-bit or 32-bit float preferred), headroom (sample peak +0.0 dBFS, ideally -3 to -6), limiting signs (PLR 3.0 dB at -2.9 LUFS; engineers usually want the mix before the limiter) and possibly truncated tail (last 50 ms at 0.0 dBFS; fine if the song ends on a hard stop). 1 unknown: dither (cannot be measured reliably from the file; confirm with whoever rendered it). Checked against common delivery guidance, not a specific distributor's contract.",
+      "evidence": [
+        "picked | named by the request",
+        "preset | mastering_handoff: common mastering engineer guidance for a premaster",
+        "check | file format | pass | measured WAV | threshold WAV or AIFF",
+        "check | sample rate | pass | measured 44.1 kHz | threshold 44.1 kHz or higher",
+        "check | bit depth | warn | measured 16-bit | threshold 24-bit or 32-bit float preferred",
+        "check | headroom | warn | measured sample peak +0.0 dBFS | threshold sample peak ideally -3 to -6 dBFS; warn above -1 dBFS",
+        "check | limiting signs | warn | measured PLR 3.0 dB at -2.9 LUFS integrated | threshold measured only: PLR below 8 dB with integrated above -11 LUFS",
+        "check | clipping | fail | measured 2640 runs of 3 or more full-scale samples (longest 17) | threshold no runs of 3 or more full-scale samples",
+        "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+        "check | tail | warn | measured last 50 ms peaks at 0.0 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS; trailing silence 10 s or less",
+        "check | dither | unknown | measured not measured (cannot be measured reliably from the file; confirm with whoever rendered it) | threshold state it in the handoff",
+        "file | /Music/Glass Harbor/Bounces/Glass Harbor Master.wav | WAV 16-bit integer, 44100 Hz, mono, 0:03 (132300 frames)",
+        "integrated | -2.95 LUFS (ITU-R BS.1770-4, gated)",
+        "short-term max | -2.95 LUFS (3 s)",
+        "momentary max | -2.95 LUFS (400 ms)",
+        "loudness range | 0.00 LU (EBU Tech 3342)",
+        "sample peak | 0.00 dBFS",
+        "true peak | 0.03 dBTP (4x oversampled)",
+        "clipping | 43560 samples in 2640 runs of 2 or more full-scale samples",
+        "dc offset | mono -0.00001",
+        "bands | low end (below 120 Hz) -42.7 dB, low-mids (120 to 500 Hz) -1.3 dB, mids (500 Hz to 2 kHz) -5.8 dB, upper mids (2 to 6 kHz) -31.1 dB, highs (above 6 kHz) -47.4 dB (share of total energy, mid signal)",
+        "note | Mono file: loudness is measured as one channel per BS.1770. Played on two speakers it reads about 3 dB louder.",
+        "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak 0.0 dBFS, RMS -2.3 dBFS"
+      ],
+      "filePath": "/Music/Glass Harbor/Bounces/Glass Harbor Master.wav"
+    }
+  },
+  {
+    "status": "verified",
+    "receipt": {
+      "tool": "check_delivery",
+      "projectId": "gh",
+      "summary": "Checked Glass Harbor Master 22k.wav, the file you named. Checked for distribution. 1 of 9 checks fails: 22.1 kHz (needs 44.1 kHz or higher). Checked against common delivery guidance, not a specific distributor's contract.",
+      "evidence": [
+        "picked | named by the request",
+        "preset | distribution: common distributor guidance for a release master",
+        "check | file format | pass | measured WAV | threshold WAV or AIFF",
+        "check | sample rate | fail | measured 22.1 kHz | threshold 44.1 kHz or higher",
+        "check | bit depth | pass | measured 24-bit | threshold 16-bit or more, 24-bit preferred",
+        "check | channels | pass | measured stereo | threshold stereo (2 channels)",
+        "check | clipping | pass | measured 0 runs of 3 or more full-scale samples (longest 0) | threshold no runs of 3 or more full-scale samples",
+        "check | true peak | pass | measured -20.0 dBTP (4x oversampled) | threshold -1.0 dBTP or lower (recommended)",
+        "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+        "check | tail | pass | measured last 50 ms peaks at -38.1 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS",
+        "check | DC offset | pass | measured L 0.0000, R 0.0000 | threshold under 0.001 (warn) and 0.01 (fail), mean sample value",
+        "file | /Music/Glass Harbor/Bounces/Glass Harbor Master 22k.wav | WAV 24-bit integer, 22050 Hz, stereo, 0:02 (44100 frames)",
+        "integrated | -20.32 LUFS (ITU-R BS.1770-4, gated) | The render is shorter than 3 seconds, so short-term loudness and loudness range are unavailable.",
+        "short-term max | unavailable (3 s)",
+        "momentary max | -19.96 LUFS (400 ms)",
+        "loudness range | unavailable (EBU Tech 3342)",
+        "sample peak | -20.00 dBFS",
+        "true peak | -19.97 dBTP (4x oversampled)",
+        "clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+        "dc offset | L 0.00001, R 0.00001",
+        "stereo | correlation 0.96; side -16.41 dB relative to mid; effectively mono: no",
+        "bands | low end (below 120 Hz) -51.3 dB, low-mids (120 to 500 Hz) -24.2 dB, mids (500 Hz to 2 kHz) 0.0 dB, upper mids (2 to 6 kHz) -24.8 dB, highs (above 6 kHz) -69.6 dB (share of total energy, mid signal)",
+        "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak -38.1 dBFS, RMS -45.8 dBFS"
+      ],
+      "filePath": "/Music/Glass Harbor/Bounces/Glass Harbor Master 22k.wav"
+    }
+  },
+  {
+    "status": "verified",
+    "receipt": {
+      "tool": "check_delivery",
+      "projectId": "gh",
+      "summary": "Checked Glass Harbor Master v2.wav, the file you named. Checked for distribution. All 9 checks pass. Checked against common delivery guidance, not a specific distributor's contract.",
+      "evidence": [
+        "picked | named by the request",
+        "preset | distribution: common distributor guidance for a release master",
+        "check | file format | pass | measured WAV | threshold WAV or AIFF",
+        "check | sample rate | pass | measured 48 kHz | threshold 44.1 kHz or higher",
+        "check | bit depth | pass | measured 24-bit | threshold 16-bit or more, 24-bit preferred",
+        "check | channels | pass | measured stereo | threshold stereo (2 channels)",
+        "check | clipping | pass | measured 0 runs of 3 or more full-scale samples (longest 0) | threshold no runs of 3 or more full-scale samples",
+        "check | true peak | pass | measured -20.0 dBTP (4x oversampled) | threshold -1.0 dBTP or lower (recommended)",
+        "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+        "check | tail | pass | measured last 50 ms peaks at -38.1 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS",
+        "check | DC offset | pass | measured L 0.0000, R 0.0000 | threshold under 0.001 (warn) and 0.01 (fail), mean sample value",
+        "file | /Music/Glass Harbor/Bounces/Glass Harbor Master v2.wav | WAV 24-bit integer, 48000 Hz, stereo, 0:02 (96000 frames)",
+        "integrated | -20.35 LUFS (ITU-R BS.1770-4, gated) | The render is shorter than 3 seconds, so short-term loudness and loudness range are unavailable.",
+        "short-term max | unavailable (3 s)",
+        "momentary max | -19.99 LUFS (400 ms)",
+        "loudness range | unavailable (EBU Tech 3342)",
+        "sample peak | -20.00 dBFS",
+        "true peak | -20.00 dBTP (4x oversampled)",
+        "clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+        "dc offset | L 0.00001, R 0.00001",
+        "stereo | correlation 0.96; side -16.41 dB relative to mid; effectively mono: no",
+        "bands | low end (below 120 Hz) -51.4 dB, low-mids (120 to 500 Hz) -24.1 dB, mids (500 Hz to 2 kHz) 0.0 dB, upper mids (2 to 6 kHz) -24.2 dB, highs (above 6 kHz) -62.5 dB (share of total energy, mid signal)",
+        "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak -38.1 dBFS, RMS -45.8 dBFS"
+      ],
+      "filePath": "/Music/Glass Harbor/Bounces/Glass Harbor Master v2.wav"
+    }
+  },
+  {
+    "status": "not_found",
+    "reason": "“Not Indexed Master.wav” is not an indexed file of Glass Harbor. Mix Check only reads files Studio has indexed for this project; add the folder to Studio or pick an indexed render."
+  },
+  {
+    "status": "not_found",
+    "reason": "Wavi does not have a delivery preset called “spotify”. It knows distribution, label (the same checks as distribution) and mastering handoff."
+  }
+]

@@ -16,7 +16,8 @@ xvfb-run -a node e2e/assistant.e2e.cjs "$PWD" /tmp/wavi-e2e   # drop xvfb-run on
 ```
 
 Output in the folder you pass: `transcript.txt` (command and composer text), `cmd-NN.png` per
-command, `01-signed-in.png`, `02-project.png`, `app.log`. Set `E2E_COMMANDS` to commands
+command, `01-signed-in.png`, `02-project.png`, `07-master-hint.png` (a failing master's delivery
+hint, also printed as `MASTER-HINT`; skip with `E2E_SKIP_MASTER=1`), `app.log`. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 
 Requirements: Playwright (`require('playwright')`), the Electron binary

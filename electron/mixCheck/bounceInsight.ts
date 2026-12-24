@@ -13,12 +13,18 @@
  * or else the one compare_mix_versions would pick as the version before this one. A measurement
  * already in hand is reused; an earlier file is measured at most once per run, in the background.
  *
+ * A bounce the watcher already classified as a master is also run through Delivery Check's own
+ * checks (delivery.ts runDeliveryChecks, the preset check_delivery uses when none is named), on
+ * the measurement this pass just made. The event carries the result only when a check fails;
+ * a passing master, a mix, a stem or a take adds nothing.
+ *
  * Clock, file stat, checksum, version lookup and analyser are injected so the
  * settle and dedupe rules can be tested without a disk or a worker.
  */
 import path from 'node:path';
 import type { MixAnalysis } from './analysis';
 import type { AnalysisResult } from './analysisProtocol';
+import { deliveryFailures, type DeliveryFailures } from './delivery';
 import { renderReason, type MixFileRow } from './mixCheck';
 import { normalizeMixTitle, pickVersionPair, versionDeltas, versionLabels, versusSummary } from './mixVersions';
 
@@ -55,6 +61,8 @@ export interface BounceInsightEvent {
   measuredAt: string;
   /** Present only when an earlier bounce of the same mix was measured. */
   versus?: BounceVersus;
+  /** Present only for a master that fails at least one check of check_delivery's default preset. */
+  delivery?: DeliveryFailures;
 }
 
 export interface BounceInsightDeps {
@@ -209,6 +217,9 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
       return undefined;
     });
     if (started !== generation) return;
+    // Only what the watcher already called a master: a mix or a premaster is not meant to meet a
+    // delivery spec yet, and saying it fails one would be noise. Same measurement, no second pass.
+    const delivery = candidate.role === 'master' ? deliveryFailures(result) : null;
     keep(candidate.filePath, result);
     const runs = (history.get(candidate.projectId) ?? []).filter(entry => path.normalize(entry.filePath) !== path.normalize(candidate.filePath));
     runs.push({ key: normalizeMixTitle(candidate.fileName).key, filePath: candidate.filePath, fileName: candidate.fileName });
@@ -224,6 +235,7 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
       clipRuns: result.clipping.clipRuns,
       measuredAt: new Date(deps.now()).toISOString(),
       ...(versus ? { versus } : {}),
+      ...(delivery ? { delivery } : {}),
     });
   }
 

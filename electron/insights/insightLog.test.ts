@@ -216,6 +216,29 @@ describe('recent_insights receipt', () => {
     expect(JSON.stringify({ summary, evidence })).not.toContain('/Users');
   });
 
+  it('keeps a master\u2019s delivery failures by name only, and says them in the receipt', async () => {
+    const delivery = { preset: 'distribution', checks: 9, fails: ['mono (stereo expected)', 'clipping (8800 runs)', 'true peak (+0.0 dBTP, limit -1.0)'] };
+    expect(insightFromEvent({ ...bounce('p1', 'Glass Harbor Master.wav'), delivery })).toEqual({ kind: 'bounce', projectId: 'p1', measuredAt: at(11, 42),
+      fileName: 'Glass Harbor Master.wav', integratedLufs: -2.94, truePeakDbtp: 0.02, clipRuns: 8800, delivery });
+    // A malformed or path-carrying failure list is dropped whole; the bounce is still a finding.
+    for (const bad of [{ ...delivery, fails: [] }, { ...delivery, checks: 2 }, { ...delivery, fails: ['C:\\Users\\sam\\x.wav'] }, 'fails']) {
+      const entry = insightFromEvent({ ...bounce('p1', 'a.wav'), delivery: bad });
+      expect(entry).toMatchObject({ kind: 'bounce' });
+      expect(entry).not.toHaveProperty('delivery');
+    }
+    const log = createInsightLog({ now: () => NOW });
+    log.record({ ...bounce('p1', 'Glass Harbor Master.wav'), delivery: { ...delivery, fails: delivery.fails.slice(1) } });
+    const { summary, evidence } = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(summary).toBe('Since 11:42 AM Wavi noticed 1 thing in Glass Harbor: new bounce Glass Harbor Master.wav (-2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs; '
+      + 'delivery (distribution): 2 of 9 checks fail: clipping (8800 runs) and true peak (+0.0 dBTP, limit -1.0)). ' + LOG_SCOPE);
+    expect(evidence).toEqual(['11:42 AM | new bounce | Glass Harbor Master.wav | -2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs | '
+      + 'delivery (distribution): 2 of 9 checks fail: clipping (8800 runs); true peak (+0.0 dBTP, limit -1.0) '
+      + '(checked the way Delivery Check does; common delivery guidance, not a specific distributor\'s contract)']);
+    log.record({ ...bounce('p1', 'Glass Harbor Master v2.wav', at(11, 50)), delivery });
+    expect(recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 1, NOW).summary)
+      .toContain('delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (8800 runs) and 1 more)');
+  });
+
   it('runs through the agent executor as a read of the log, never as a recorded action', async () => {
     const log = createInsightLog({ now: () => NOW });
     log.record({ ...bounce('p1', 'Glass Harbor Mix v3.wav'), versus: { fileName: 'Glass Harbor Mix v2.wav', label: 'v2', summary: '+1.8 LU louder, true peak +0.6 dB' } });

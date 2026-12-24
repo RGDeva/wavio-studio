@@ -254,6 +254,28 @@ export function deliveryHeadline(checks: DeliveryCheck[]): string {
   return parts.join(' ');
 }
 
+/** What a master fails against a delivery preset, in check_delivery's own words. Names and values only, never a path. */
+export interface DeliveryFailures {
+  /** The preset's name as the receipt prints it: "distribution". */
+  preset: string;
+  /** How many checks the preset ran, failed or not. */
+  checks: number;
+  /** The failing checks' headline fragments, in receipt order: "clipping (8800 runs)". */
+  fails: string[];
+}
+
+/**
+ * The failing checks of an analysis against the preset check_delivery uses when none is named,
+ * or null when none fails. Pure: the same runDeliveryChecks the tool runs, on a measurement the
+ * caller already has, so a proactive pass never measures the file a second time. Warnings and
+ * unknowns are left out on purpose: only a failed requirement is news.
+ */
+export function deliveryFailures(analysis: MixAnalysis, preset: DeliveryPresetId = resolvePreset(undefined) ?? 'distribution'): DeliveryFailures | null {
+  const checks = runDeliveryChecks(analysis, preset);
+  const fails = checks.filter(check => check.status === 'fail').map(check => check.short);
+  return fails.length ? { preset: PRESETS[preset].name, checks: checks.length, fails } : null;
+}
+
 export function checkEvidence(check: DeliveryCheck): string {
   return `check | ${check.label} | ${check.status} | measured ${check.measured} | threshold ${check.threshold}`;
 }

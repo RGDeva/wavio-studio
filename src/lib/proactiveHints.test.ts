@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { matchAgentIntent } from './agentIntent';
 import {
-  CHECK_MIX_COMMAND, COMPARE_VERSIONS_COMMAND, EXPIRE_MS, compareBouncesCommand, MISSING_PLUGINS_COMMAND, SETTLE_MS,
-  deriveHint, fileName, formatBounceMeasurement, nextReviewAt, pickSuggestion, recordEvent, type HintEvent, type HintQuiet,
+  CHECK_MIX_COMMAND, COMPARE_VERSIONS_COMMAND, EXPIRE_MS, compareBouncesCommand, deliveryCommand, MISSING_PLUGINS_COMMAND, SETTLE_MS,
+  deriveHint, fileName, formatBounceMeasurement, formatDeliveryFailures, nextReviewAt, pickSuggestion, recordEvent, type HintEvent, type HintQuiet,
 } from './proactiveHints';
 
 const calm: HintQuiet = { busy: false, approvalPending: false, choicePending: false, inputHasText: false };
@@ -254,6 +254,43 @@ describe('proactive hints', () => {
       expect(partial[0].insight).not.toHaveProperty('versus');
       expect(recordEvent([], insight('a.wav', { versus: { fileName: '/Users/sam/b.wav', label: 'v2', summary: 's' } }), T)[0].insight?.versus?.fileName).toBe('b.wav');
       expect(compareBouncesCommand('a.wav', 'b.wav')).toBe('Compare \u201ca.wav\u201d with \u201cb.wav\u201d');
+    });
+
+    it('adds a master\u2019s delivery failures in check_delivery\u2019s words, and Details runs check_delivery on that file', () => {
+      const delivery = { preset: 'distribution', checks: 9, fails: ['mono (stereo expected)', 'clipping (312 runs)', 'true peak (+0.4 dBTP, limit -1.0)'] };
+      const offered = hint(feed([[bounce('Night Drive Master.wav', 'master'), T - 8000], [insight('Night Drive Master.wav', { delivery }), T]]));
+      expect(offered).toMatchObject({
+        id: 'bounce:/Music/Night Drive/Bounces/Night Drive Master.wav',
+        text: 'New bounce in Night Drive: Night Drive Master.wav, -9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs. '
+          + 'Delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (312 runs) and 1 more. Details?',
+        command: 'Check \u201cNight Drive Master.wav\u201d for distribution',
+      });
+      expect(offered?.reason).toContain('failing: mono (stereo expected); clipping (312 runs); true peak (+0.4 dBTP, limit -1.0).');
+      expect(matchAgentIntent(offered!.command)).toEqual({ tool: 'check_delivery', fields: { file: 'Night Drive Master.wav', preset: 'distribution' } });
+      // One dismissal still covers every wording of this bounce.
+      expect(offered?.id).toBe(hint(feed([[bounce('Night Drive Master.wav', 'master'), T]]))?.id);
+    });
+
+    it('words one, two and many failures like the receipt headline', () => {
+      const d = (fails: string[]) => formatDeliveryFailures({ preset: 'distribution', checks: 9, fails });
+      expect(d(['22.1 kHz (needs 44.1 kHz or higher)'])).toBe('Delivery (distribution): 1 of 9 checks fails: 22.1 kHz (needs 44.1 kHz or higher)');
+      expect(d(['a', 'b'])).toBe('Delivery (distribution): 2 of 9 checks fail: a and b');
+      expect(d(['a', 'b', 'c', 'd'])).toBe('Delivery (distribution): 4 of 9 checks fail: a, b and 2 more');
+      expect(deliveryCommand('a.wav', 'distribution')).toBe('Check \u201ca.wav\u201d for distribution');
+    });
+
+    it('drops a malformed delivery part, keeps the bounce, and falls back when the file cannot be routed', () => {
+      const good = { preset: 'distribution', checks: 9, fails: ['mono (stereo expected)'] };
+      for (const bad of [{ ...good, fails: [] }, { ...good, checks: 0 }, { ...good, preset: '' }, { ...good, fails: ['/Users/sam/x.wav'] }, { ...good, fails: [3] }, 'fails', { ...good, checks: 1, fails: ['a', 'b'] }]) {
+        const events = recordEvent([], insight('a.wav', { delivery: bad }), T);
+        expect(events[0].insight).toBeDefined();
+        expect(events[0].insight).not.toHaveProperty('delivery');
+      }
+      // A quote inside a file name cannot be carried by the quoted phrase, so Details keeps Mix Check.
+      const odd = 'Night Drive \u201cdemo\u201d Master.wav';
+      const offered = hint(feed([[bounce(odd, 'master'), T - 8000], [insight(odd, { delivery: good }), T]]));
+      expect(offered?.text).toContain('Delivery (distribution): 1 of 9 checks fails: mono (stereo expected). Details?');
+      expect(offered?.command).toBe(CHECK_MIX_COMMAND);
     });
 
     it('names the file only when the project is unknown', () => {

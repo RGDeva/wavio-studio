@@ -482,6 +482,24 @@ describe('Delivery Check intents', () => {
     expect(matchAgentIntent(utterance)).toEqual(delivery(preset));
   });
 
+  it('routes the master hint phrase: one quoted WAV or AIFF name and a delivery preset', () => {
+    expect(matchAgentIntent('Check \u201cGlass Harbor Master.wav\u201d for distribution'))
+      .toEqual({ tool: 'check_delivery', fields: { file: 'Glass Harbor Master.wav', preset: 'distribution' } });
+    expect(matchAgentIntent('check "GH final master.aiff" for delivery.'))
+      .toEqual({ tool: 'check_delivery', fields: { file: 'GH final master.aiff', preset: 'distribution' } });
+    expect(matchAgentIntent('Check \u201cGH Master.wav\u201d for the label'))
+      .toEqual({ tool: 'check_delivery', fields: { file: 'GH Master.wav', preset: 'label' } });
+    expect(matchAgentIntent('Check \u201cGH Premaster.wav\u201d for mastering'))
+      .toEqual({ tool: 'check_delivery', fields: { file: 'GH Premaster.wav', preset: 'mastering_handoff' } });
+    // A platform, a problem, an unquoted name or a file that is not WAV or AIFF is not this phrase.
+    expect(matchAgentIntent('Check \u201cGH Master.wav\u201d for Spotify')).not.toMatchObject({ tool: 'check_delivery' });
+    expect(matchAgentIntent('Check \u201cGH Master.wav\u201d for clipping')).not.toMatchObject({ tool: 'check_delivery' });
+    expect(matchAgentIntent('Check GH Master.wav for distribution')).not.toMatchObject({ fields: { file: 'GH Master.wav' } });
+    expect(matchAgentIntent('Check \u201cGH Master.mp3\u201d for distribution')).not.toMatchObject({ fields: { file: 'GH Master.mp3' } });
+    // The stem hint's quoted folder keeps its own route.
+    expect(matchAgentIntent('Check the stems in \u201cStems 2\u201d')).toEqual({ tool: 'check_stems', fields: { folder: 'Stems 2' } });
+  });
+
   it('keeps platform names on check_mix and the other mix, version, take and report routes', () => {
     expect(matchAgentIntent('Is this mix ready for Spotify?')).toEqual({ tool: 'check_mix', fields: { target: 'spotify' } });
     expect(matchAgentIntent('Check the master for Tidal')).toEqual({ tool: 'check_mix', fields: { target: 'tidal' } });

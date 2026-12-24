@@ -105,6 +105,7 @@ export default defineConfig({
       'electron/mixCheck/bounceInsight.test.ts',
       'electron/mixCheck/bounceDelta.test.ts',
       'electron/mixCheck/delivery.test.ts',
+      'electron/mixCheck/masterDelivery.test.ts',
       'electron/mixCheck/stemPack.test.ts',
       'electron/mixCheck/stemInsight.test.ts',
       'electron/insights/insightLog.test.ts',
