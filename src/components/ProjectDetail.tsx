@@ -658,7 +658,9 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                 <SectionHeader label="Contributions" />
                 {/* P3-4-CL: the authoritative server queue. The component loads
                     and paginates it itself; visibility is the server's call. */}
-                <ContributionsList projectId={project.id} isOwner={isProjectOwner} />
+                {rosterId ? (
+                  <ContributionsList key={rosterId} projectId={rosterId} isOwner={isProjectOwner} />
+                ) : <p className="text-sm text-muted-fg">Sync this project to view contributions.</p>}
               </section>
             </div>
           ) : tab === 'collaborators' ? (
@@ -799,7 +801,9 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
           ) : (
             <div className="p-4 space-y-6">
               {/* Server-authoritative collaborator events (Multiplayer v1). */}
-              <CollaboratorActivityFeed projectId={project.id} />
+              {rosterId ? (
+                <CollaboratorActivityFeed key={rosterId} projectId={rosterId} />
+              ) : <p className="text-sm text-muted-fg">Sync this project to view collaborator activity.</p>}
 
               {/* This machine's own local sync/publish history — kept separate
                   so a local event is never mistaken for a collaborator's. */}

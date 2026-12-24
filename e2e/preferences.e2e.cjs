@@ -18,11 +18,24 @@ async function run() {
   if (out) fs.mkdirSync(out, { recursive: true });
   let online = false;
   let restoreAvailable = false;
+  const cloudId = '4dfcbc4e-f19e-4307-b3fb-4c874b4b1300';
+  const collaborationRequests = new Map();
   const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, X-Desktop-Action, Content-Type');
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'OPTIONS') return res.end();
+    const action = req.headers['x-desktop-action'];
+    if (action === 'list-project-activity' || action === 'list-project-contributions') {
+      let body = '';
+      req.on('data', chunk => { body += chunk; });
+      return req.on('end', () => {
+        const { projectId } = JSON.parse(body);
+        collaborationRequests.set(action, projectId);
+        if (projectId !== cloudId) return res.writeHead(404).end('{}');
+        res.end(JSON.stringify({ accountId: 'acct-local', items: [], pageInfo: { hasMore: false } }));
+      });
+    }
     if (req.headers['x-desktop-action'] === 'resolve-project-link') {
       if (!restoreAvailable) return res.writeHead(503).end(JSON.stringify({ error: 'Unavailable' }));
       return res.end(JSON.stringify({
@@ -151,6 +164,31 @@ async function run() {
     await win.getByText(/Local renders do not update published mixes/).waitFor();
     await capture('share-warning');
     await button('Close share sheet').click();
+    const tab = name => win.getByRole('tab', { name, exact: true }).click();
+    await tab('Versions');
+    await win.getByText('Sync this project to view contributions.').waitFor({ timeout: 2000 });
+    await tab('Activity');
+    await win.getByText('Sync this project to view collaborator activity.').waitFor();
+    await win.getByText('This device', { exact: true }).waitFor();
+    assert.equal(collaborationRequests.size, 0);
+    await capture('local-activity');
+
+    // Simulate a synced copy without uploading the local project.
+    await app.evaluate(({ ipcMain }, cloudId) => {
+      const getProjects = ipcMain._invokeHandlers.get('projects:getAll');
+      ipcMain._invokeHandlers.set('projects:getAll', async (...args) =>
+        (await getProjects(...args)).map(p => ({ ...p, cloud_id: cloudId, sync_status: 'synced' })));
+    }, cloudId);
+    await win.reload();
+    await button('Library').click();
+    await openProject();
+    await tab('Versions');
+    await win.getByText('No contributions', { exact: true }).waitFor();
+    await tab('Activity');
+    await win.getByText('No collaborator activity yet').waitFor();
+    assert.equal(collaborationRequests.get('list-project-contributions'), cloudId);
+    assert.equal(collaborationRequests.get('list-project-activity'), cloudId);
+    await capture('synced-activity');
     await button('Settings').click();
     await button('Preferences').click();
     await button('Sign out').click();
