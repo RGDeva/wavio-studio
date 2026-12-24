@@ -154,6 +154,17 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
 
     const write = await run('write_session_report', { tool: 'write_session_report', projectId: cloud.id, fields: {} });
     check(receiptOf(write).status === 'requires_desktop', 'write_session_report comes back requires_desktop', receiptOf(write).reason);
+    // The refused write now waits in Studio's "From your phone" list instead of being lost. The phone
+    // only learns that it is waiting: no preview, no approval token, and nothing is written.
+    check(receiptOf(write).waiting_on_desktop === true && /open Wavi Studio to review and approve/.test(receiptOf(write).waiting_message ?? ''),
+      'write_session_report is saved for the computer (waiting_on_desktop)', receiptOf(write).waiting_message);
+    check(!/approval|confirmTool|preview_session_report/i.test(write.raw) && !/"token"/i.test(write.raw),
+      'the waiting receipt carries no approval token or preview', write.raw.slice(0, 300));
+    check(!fs.existsSync(notesDir), 'saving the request for the computer wrote nothing to disk');
+    const fromPhone = win.getByRole('group', { name: 'From your phone' });
+    await fromPhone.waitFor({ timeout: 10000 }).catch(() => undefined);
+    check(/Save a session note/.test(await fromPhone.innerText().catch(() => '')), 'the composer lists the waiting request under From your phone');
+    await shot('from-your-phone');
     const smuggled = await run('approval token in fields', { tool: 'check_mix', projectId: cloud.id, fields: { approvalToken: crypto.randomUUID() } });
     check(receiptOf(smuggled).status === 'requires_desktop', 'an approval token sent from the phone is refused');
     check(!fs.existsSync(notesDir), 'no session notes file exists after the write attempt');

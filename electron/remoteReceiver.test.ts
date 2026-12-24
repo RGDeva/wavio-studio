@@ -3,6 +3,7 @@ import { getProjects, logActivity } from './db';
 import { REMOTE_READ_ONLY_TOOLS, REMOTE_RUNNABLE_WORKFLOWS, REMOTE_TEXT_EXAMPLES, REMOTE_TOOL_LABELS, StudioRemoteReceiver } from './remoteReceiver';
 import { matchAgentIntent } from '../src/lib/agentIntent';
 import { createReviewNotesService } from './reviewNotes';
+import { createPhoneHandoff } from './phoneHandoff';
 
 vi.mock('./db', () => ({ getProjects: vi.fn(), logActivity: vi.fn() }));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
@@ -153,6 +154,7 @@ function remote(options: {
   runWorkflow?: ReturnType<typeof vi.fn>;
   matchIntent?: (text: string) => Promise<unknown>;
   onListSessions?: () => object | void;
+  handoff?: { add: (request: any) => any };
 }) {
   let epoch = 1;
   let device: string;
@@ -176,7 +178,7 @@ function remote(options: {
   const receiver = new StudioRemoteReceiver({
     getToken: () => 'test', generation: () => epoch, getServerUrl: () => 'https://example.org',
     navigate: vi.fn(), agentCommand: options.agentCommand as any, runWorkflow: options.runWorkflow as any,
-    matchIntent: options.matchIntent,
+    matchIntent: options.matchIntent, handoff: options.handoff,
   });
   return { receiver, acks, signOut: () => { epoch++; } };
 }
@@ -810,5 +812,146 @@ describe('remote agent_text: a typed sentence read by the desktop matcher', () =
     const { receiver, acks } = remote({ ...text('Check the latest mix'), agentCommand, matchIntent: desktopMatcher });
     await receiver.pollAndExecute();
     expect(acks[1].receipt.receipt.summary).toBe('Measured ~/Music/Mix v3.wav');
+  });
+});
+
+describe('phone to desktop hand-off: a refused write waits on the computer', () => {
+  const desktopMatcher = vi.fn(async (text: string) => matchAgentIntent(text, false));
+  const named = { ...local, project_name: 'Glass Harbor' };
+  const newStore = () => createPhoneHandoff({ project: id => id === 'local' ? { name: 'Glass Harbor' } : null });
+  const waiting = { waiting_on_desktop: true, waiting_message: 'Saved for your computer: open Wavi Studio to review and approve.' };
+
+  it('keeps write_session_report for the computer: requires_desktop plus waiting_on_desktop, nothing run, no token', async () => {
+    const handoff = newStore();
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'write_session_report', projectId, fields: {} },
+      agentCommand, handoff, session: { mobile_device_name: 'Sam’s iPhone' } });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1]).toMatchObject({ status: 'completed', receipt: { status: 'requires_desktop', tool: 'write_session_report', ...waiting } });
+    expect(JSON.stringify(acks)).not.toMatch(/approval|token|preview_session_report/i);
+    const [item] = handoff.list();
+    expect(item).toMatchObject({ name: 'write_session_report', projectId: 'local', projectName: 'Glass Harbor', deviceName: 'Sam’s iPhone' });
+  });
+
+  it.each(['create_private_link', 'prepare_fl_studio_package'])('keeps %s as a desktop preview', async tool => {
+    const handoff = newStore();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool, projectId }, handoff });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt).toMatchObject({ status: 'requires_desktop', tool, ...waiting });
+    expect(handoff.take(handoff.list()[0].id)).toMatchObject({ status: 'ready', action: { tool, arguments: { projectId: 'local' } } });
+  });
+
+  it.each(['open_in_ableton', 'play_section', 'find_room_contribution', 'run_workflow'])
+  ('does not keep %s, which would act at once on the desktop, and the receipt stays the plain refusal', async tool => {
+    const handoff = newStore();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool, projectId }, handoff });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt).toEqual({ status: 'requires_desktop', tool, reason: expect.any(String) });
+    expect(handoff.list()).toEqual([]);
+  });
+
+  it('never keeps a request that tries to carry an approval token, or one with extra keys', async () => {
+    const handoff = newStore();
+    for (const payload of [
+      { tool: 'write_session_report', projectId, fields: { approvalToken: 'stolen' } },
+      { tool: 'create_private_link', projectId, fields: {}, approve: true },
+      { tool: 'create_private_link', projectId, fields: ['x'] },
+    ]) {
+      const { receiver, acks } = remote({ action: 'agent_command', payload, handoff });
+      await receiver.pollAndExecute();
+      expect(acks[1].receipt.status).toBe('requires_desktop');
+      expect(acks[1].receipt).not.toHaveProperty('waiting_on_desktop');
+    }
+    expect(handoff.list()).toEqual([]);
+  });
+
+  it('does not keep a request for an unknown or duplicated local copy, or with fields the preview schema refuses', async () => {
+    const handoff = newStore();
+    for (const options of [
+      { payload: { tool: 'create_private_link', projectId: crypto.randomUUID() } },
+      { payload: { tool: 'create_private_link', projectId }, projects: [local, { id: 'copy', cloud_id: projectId }] },
+      { payload: { tool: 'write_session_report', projectId, fields: { path: '/etc/passwd' } } },
+    ]) {
+      const { receiver, acks } = remote({ action: 'agent_command', handoff, ...options });
+      await receiver.pollAndExecute();
+      expect(acks[1].receipt).not.toHaveProperty('waiting_on_desktop');
+    }
+    expect(handoff.list()).toEqual([]);
+  });
+
+  it('keeps a workflow whose step shares as a proposal, never starts it, and the phone sees no token', async () => {
+    const handoff = newStore();
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow: 'collaborator_handoff', projectId, targetDaw: 'fl-studio' }, runWorkflow, handoff });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toMatchObject({ status: 'proposed_needs_desktop_approval', workflow: 'collaborator_handoff', ...waiting });
+    expect(JSON.stringify(acks)).not.toMatch(/approvalToken/);
+    expect(handoff.take(handoff.list()[0].id)).toMatchObject({ status: 'ready',
+      action: { tool: 'run_workflow', arguments: { projectId: 'local', workflow: 'collaborator_handoff', targetDaw: 'fl-studio' } } });
+  });
+
+  it('does not keep a workflow that only needs the desktop to open a player', async () => {
+    const handoff = newStore();
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow: 'review_note_resolution', projectId, author: 'Maya' }, runWorkflow: vi.fn(), handoff });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt.status).toBe('proposed_needs_desktop_approval');
+    expect(acks[1].receipt).not.toHaveProperty('waiting_on_desktop');
+    expect(handoff.list()).toEqual([]);
+  });
+
+  it('keeps a typed share request from agent_text, with the matched fields validated', async () => {
+    const handoff = newStore();
+    const { receiver, acks } = remote({ action: 'agent_text', payload: { projectId, text: 'Share the vocal chain' },
+      matchIntent: desktopMatcher, handoff, projects: [named] });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt).toMatchObject({ status: 'requires_desktop', tool: 'export_plugin_recipe', ...waiting });
+    expect(handoff.list()[0]).toMatchObject({ name: 'export_plugin_recipe', label: expect.stringContaining('plugin chain recipe') });
+  });
+
+  it('does not keep a typed request that names a project other than the one the phone selected', async () => {
+    const handoff = newStore();
+    const { receiver, acks } = remote({ action: 'agent_text', payload: { projectId, text: 'Create a private link for Night Drive' },
+      matchIntent: async () => ({ tool: 'create_private_link', project: 'Night Drive', fields: {} }), handoff, projects: [named] });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt).toEqual({ status: 'requires_desktop', tool: 'create_private_link', reason: expect.any(String) });
+    expect(handoff.list()).toEqual([]);
+  });
+
+  it('does not keep anything when the pairing is refused', async () => {
+    const handoff = newStore();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'write_session_report', projectId, fields: {} },
+      handoff, session: { revoked_at: 'now' } });
+    await receiver.pollAndExecute();
+    expect(acks[1].status).toBe('failed');
+    expect(handoff.list()).toEqual([]);
+  });
+
+  it('a pairing revoked after the request was kept still only opens a preview, never a token or a write', async () => {
+    const handoff = newStore();
+    const agentCommand = vi.fn();
+    const { receiver } = remote({ action: 'agent_command', payload: { tool: 'write_session_report', projectId, fields: {} }, agentCommand, handoff });
+    await receiver.pollAndExecute();
+    // The phone's pairing is revoked now. Its later commands are refused by the receiver...
+    const revoked = remote({ action: 'agent_command', payload: { tool: 'write_session_report', projectId, fields: {} }, agentCommand, handoff, session: { revoked_at: 'now' } });
+    await revoked.receiver.pollAndExecute();
+    expect(revoked.acks[1].status).toBe('failed');
+    // ...and what it left behind is still only the preview the producer has to approve on this computer.
+    const taken = handoff.take(handoff.list()[0].id);
+    expect(taken).toMatchObject({ status: 'ready', action: { tool: 'preview_session_report', arguments: { projectId: 'local' } } });
+    expect(JSON.stringify(taken)).not.toMatch(/approvalToken|write_session_report"\s*,\s*"arguments/);
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
+  it('the receiver only ever adds: it never lists, takes or dismisses, so nothing flows back to the phone', async () => {
+    const real = newStore();
+    const touched = new Set<string>();
+    const handoff = new Proxy(real, { get: (target, key) => { touched.add(String(key)); return Reflect.get(target, key); } });
+    for (const payload of [{ tool: 'write_session_report', projectId, fields: {} }, { tool: 'check_mix', projectId }]) {
+      const { receiver } = remote({ action: 'agent_command', payload, handoff, agentCommand: vi.fn().mockResolvedValue(verified) });
+      await receiver.pollAndExecute();
+    }
+    expect([...touched]).toEqual(['add']);
   });
 });
