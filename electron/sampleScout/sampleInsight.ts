@@ -24,13 +24,19 @@
  * signature produced a hint. A run that found too few fits does not burn the signature: the
  * library may still be indexing, so a later trigger (rate limited as above) looks again.
  *
- * Clock, timers, manifest, library and sender are injected so every rule is testable.
+ * Thread: the ranking reads up to 20,000 library rows and scores each, about 115 ms on the main
+ * process when measured. Studio injects `rank`, which runs it on a worker thread (sampleRankPool);
+ * without it the same rankInsightSamples runs inline on `library()`. reset() aborts a ranking in
+ * flight, and a ranking that resolves after a reset, or fails, sends nothing.
+ *
+ * Clock, timers, manifest, library, ranking and sender are injected so every rule is testable.
  */
 import type { ProjectManifest } from '../projectManifest/manifest';
-import {
-  DEFAULT_SAMPLE_LIMIT, keyName, normalizeKey, scoutSamples, sessionContextFromManifest,
-  type LibraryFile, type Provenance,
-} from './sampleScout';
+import { rankInsightSamples, type InsightSample } from './insightRanking';
+import type { RankOutcome } from './sampleRankProtocol';
+import { keyName, normalizeKey, type LibraryFile, type Provenance } from './sampleScout';
+
+export type { SampleMatch } from './insightRanking';
 
 export const SAMPLE_INSIGHT_TYPE = 'sample_insight';
 /** Saves and renders arrive in bursts; wait for this much quiet per project before running. */
@@ -44,8 +50,6 @@ const MAX_REMEMBERED = 500;
 
 export type SampleInsightTrigger = 'tempo_key' | 'bounce';
 
-export interface SampleMatch { text: string; provenance: Provenance; source: string }
-
 export interface SampleInsightEvent {
   type: typeof SAMPLE_INSIGHT_TYPE;
   projectId: string;
@@ -54,7 +58,7 @@ export interface SampleInsightEvent {
   tempo: { bpm: number; provenance: Provenance } | null;
   key: { name: string; provenance: Provenance } | null;
   /** File names only, best first, each with the key and tempo matches that made it a fit. */
-  samples: Array<{ fileName: string; role: string | null; matches: SampleMatch[] }>;
+  samples: InsightSample[];
   /** Library samples considered, so a receipt can say how big the search was. */
   considered: number;
   measuredAt: string;
@@ -68,8 +72,13 @@ export interface SampleInsightDeps {
   clearTimer: (timer: unknown) => void;
   /** The manifest find_samples reads, for a bounce trigger or a deferred run. */
   manifest: (projectId: string) => Promise<ManifestOrFailure>;
-  /** Studio's indexed library, as find_samples reads it. */
+  /** Studio's indexed library, as find_samples reads it. Read only when `rank` is not given. */
   library: () => LibraryFile[];
+  /**
+   * Ranks off the main thread (Studio passes sampleRankPool). Must give the same result as
+   * rankInsightSamples(manifest, projectId, library()). Aborted by reset().
+   */
+  rank?: (projectId: string, manifest: ProjectManifest, signal: AbortSignal) => Promise<RankOutcome>;
   send: (event: SampleInsightEvent) => void;
   log?: (message: string) => void;
 }
@@ -119,6 +128,8 @@ export function createSampleInsight(deps: SampleInsightDeps): SampleInsight {
   const log = deps.log ?? (() => undefined);
   const projects = new Map<string, ProjectState>();
   let generation = 0;
+  // Aborted and replaced on reset, so a ranking in flight for the old account stops.
+  let controller = new AbortController();
   let queue: Promise<void> = Promise.resolve();
 
   const stateFor = (projectId: string): ProjectState => {
@@ -178,15 +189,15 @@ export function createSampleInsight(deps: SampleInsightDeps): SampleInsight {
     const facts = sessionFacts(projectId, manifest);
     if (!facts.signature || !('schema' in manifest)) return;
     if (facts.signature === state.lastSignature) return;
-    const library = deps.library();
-    const projectFiles = library.filter(file => file.project_id === projectId);
-    const context = sessionContextFromManifest(manifest, projectId, projectFiles);
-    const result = scoutSamples(context, library, DEFAULT_SAMPLE_LIMIT);
-    const samples = result.candidates.flatMap(candidate => {
-      const matches = candidate.reasons.filter(reason => reason.fact && reason.points > 0)
-        .map(reason => ({ text: reason.text, provenance: reason.provenance, source: reason.source }));
-      return matches.length ? [{ fileName: candidate.fileName, role: candidate.role, matches }] : [];
-    });
+    const ranked: RankOutcome = deps.rank
+      ? await deps.rank(projectId, manifest, controller.signal)
+      : { status: 'ranked', ...rankInsightSamples(manifest, projectId, deps.library()) };
+    if (started !== generation) return;
+    if (ranked.status !== 'ranked') {
+      log(`[sample-insight] ${projectId} not ranked: ${ranked.reason}`);
+      return;
+    }
+    const { samples } = ranked;
     if (samples.length < MIN_FITS) {
       log(`[sample-insight] ${samples.length} fit for ${projectId}; nothing sent`);
       return;
@@ -195,7 +206,7 @@ export function createSampleInsight(deps: SampleInsightDeps): SampleInsight {
     state.lastSignature = facts.signature;
     deps.send({
       type: SAMPLE_INSIGHT_TYPE, projectId, trigger, tempo: facts.tempo, key: facts.key, samples,
-      considered: result.considered, measuredAt: new Date(deps.now()).toISOString(),
+      considered: ranked.considered, measuredAt: new Date(deps.now()).toISOString(),
     });
   }
 
@@ -218,6 +229,8 @@ export function createSampleInsight(deps: SampleInsightDeps): SampleInsight {
     },
     reset() {
       generation++;
+      controller.abort();
+      controller = new AbortController();
       for (const state of projects.values()) if (state.timer !== null) deps.clearTimer(state.timer);
       projects.clear();
     },

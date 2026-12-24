@@ -28,6 +28,9 @@ import { createStemInsight } from './mixCheck/stemInsight';
 import { MAX_PROJECT_BYTES as MISSING_ON_SAVE_MAX_BYTES, createMissingOnSave } from './projectIntelligence/missingOnSave';
 import { createInsightLog } from './insights/insightLog';
 import { createSampleInsight } from './sampleScout/sampleInsight';
+import { createSampleRankPool, studioWorkerData } from './sampleScout/sampleRankPool';
+import { rankInsightSamples } from './sampleScout/insightRanking';
+import { SAMPLE_LIBRARY_LIMIT } from './sampleScout/libraryQuery';
 import { createPhoneHandoff } from './phoneHandoff';
 import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
 import { createWorkflowRunner } from './workflows/workflows';
@@ -328,6 +331,13 @@ const missingOnSave = createMissingOnSave({
 // bounce was measured, rank the producer's own indexed library the way find_samples does and
 // send a hint only when at least two samples fit. Read-only: nothing is downloaded, generated or
 // moved. One run at a time, after a settle wait, at most once per project per ten minutes.
+// The library read and ranking (about 115 ms at 20,000 rows) run on a worker thread with its own
+// read-only connection; if that worker cannot start, the same ranking runs here as before.
+const sampleRankPool = createSampleRankPool({
+  workerData: () => studioWorkerData(getDb()?.name, SAMPLE_LIBRARY_LIMIT),
+  inline: (projectId, manifest) => ({ status: 'ranked', ...rankInsightSamples(manifest, projectId, getSampleLibraryFiles()) }),
+  log: message => mainLog(message),
+});
 const sampleInsight = createSampleInsight({
   now: () => Date.now(),
   setTimer: (run, ms) => setTimeout(run, ms),
@@ -343,6 +353,7 @@ const sampleInsight = createSampleInsight({
     return agentManifest(projectId);
   },
   library: () => getSampleLibraryFiles(),
+  rank: (projectId, manifest, signal) => sampleRankPool.rank(projectId, manifest, { signal }),
   send: event => {
     // Logged even with the window closed: Studio ranked the library either way.
     insightLog.record(event);
@@ -1162,6 +1173,7 @@ app.whenReady().then(async () => {
 // fsevents native module SIGABRT on mutex cleanup race.
 app.on('before-quit', async (e) => {
   remotePoller?.quit();
+  void sampleRankPool.close();
   if (watcherManager) {
     e.preventDefault();
     unregisterCopilot();
