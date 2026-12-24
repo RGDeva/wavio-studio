@@ -152,6 +152,7 @@ contextBridge.exposeInMainWorld('waviAPI', {
     createPairing: (ttlHours?: number, assistantRead = false) => ipcRenderer.invoke('remote:createPairing', ttlHours, assistantRead),
     listSessions: () => ipcRenderer.invoke('remote:listSessions'),
     revokeSession: (sessionId: string) => ipcRenderer.invoke('remote:revokeSession', sessionId),
+    automaticDelivery: (enabled?: boolean) => ipcRenderer.invoke('remote:automaticDelivery', enabled),
     pollNow: () => ipcRenderer.invoke('remote:pollNow'),
     listReferenceTakes: (reviewStatus?: string) => ipcRenderer.invoke('remote:listReferenceTakes', reviewStatus),
     reviewReferenceTake: (takeId: string, decision: string, notes?: string) =>

@@ -22,6 +22,7 @@ export default defineConfig({
       'src/components/AgentSuggestionLine.test.tsx',
       'electron/reviewNotes.test.ts',
       'electron/remoteReceiver.test.ts',
+      'electron/remoteDelivery.test.ts',
       'electron/abletonNoteSeek.test.ts',
       'electron/savedSkills.test.ts',
       'src/components/PublishedReviewNotes.test.tsx',

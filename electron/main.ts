@@ -26,6 +26,7 @@ import type { MixFileRow } from './mixCheck/mixCheck';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
+import { RemoteDelivery } from './remoteDelivery';
 import { StudioRemoteReceiver } from './remoteReceiver';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
@@ -4464,6 +4465,14 @@ const remoteReceiver = new StudioRemoteReceiver({
   getToken: getDecryptedToken,
   getServerUrl: () => WEB_BASE,
 });
+
+const remoteDelivery = new RemoteDelivery(
+  () => getDecryptedToken() ? plCoordinator.generation() : null,
+  current => remoteReceiver.pollAndExecute(current),
+);
+app.on('before-quit', () => remoteDelivery.setEnabled(false));
+ipcMain.handle('remote:automaticDelivery', (_e, enabled?: boolean) =>
+  typeof enabled === 'boolean' ? remoteDelivery.setEnabled(enabled) : remoteDelivery.enabled());
 
 ipcMain.handle('remote:createPairing', (_e, ttlHours?: number, assistantRead = false) =>
   remoteReceiver.createPairing(ttlHours, assistantRead));

@@ -1,3 +1,4 @@
+import { freshRemoteCommand } from './remoteDelivery';
 import os from 'os';
 import type { NavigateToCommentResult } from './reviewNotes';
 import { getProjects, logActivity } from './db';
@@ -67,8 +68,7 @@ const VALID_ACTIONS = new Set<string>([
   'workflow_proposal',
 ]);
 
-/** Actions that first claim the command with a `running` ack, so a second desktop or poll cannot run it twice. */
-const CLAIMED_ACTIONS = new Set<string>(['play_comment', 'agent_command', 'workflow_proposal']);
+const SCOPED_ACTIONS = new Set<string>(['play_comment', 'agent_command', 'workflow_proposal']);
 
 /** Session scope a paired phone needs before Studio runs any assistant tool or workflow for it. */
 export const ASSISTANT_READ_SCOPE = 'assistant:read';
@@ -172,6 +172,7 @@ export class StudioRemoteReceiver {
     const base = this.opts.getServerUrl().replace(/\/+$/, '');
     const resp = await fetch(`${base}/api/remote`, {
       method: 'POST',
+      signal: AbortSignal.timeout(10_000),
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
@@ -231,14 +232,14 @@ export class StudioRemoteReceiver {
    * Poll authenticated backend for queued owner-only remote commands and execute them locally.
    * Never opens or exposes any raw local DAW port to the internet.
    */
-  async pollAndExecute(): Promise<{ processed: number }> {
+  async pollAndExecute(enabled = () => true): Promise<{ processed: number; paired?: boolean }> {
     if (this.polling) return { processed: 0 };
     this.polling = true;
     try {
       const token = this.opts.getToken();
       const epoch = this.opts.generation();
-      const current = () => !!token && token === this.opts.getToken() && epoch === this.opts.generation();
-      const data = await this.callApi('poll-commands', { desktopDeviceId: this.deviceId });
+      const current = () => enabled() && !!token && token === this.opts.getToken() && epoch === this.opts.generation();
+      const data = await this.callApi('poll-commands', { desktopDeviceId: this.deviceId, deliveryVersion: 2 });
       const commands: RemoteCommandRecord[] = data.commands ?? [];
       const processed = new Set<string>();
       for (const cmd of commands) {
@@ -247,7 +248,7 @@ export class StudioRemoteReceiver {
         await this.executeCommand(cmd, current);
         processed.add(cmd.id);
       }
-      return { processed: processed.size };
+      return { processed: processed.size, paired: data.paired };
     } finally {
       this.polling = false;
     }
@@ -399,16 +400,26 @@ export class StudioRemoteReceiver {
       return;
     }
 
-    if (CLAIMED_ACTIONS.has(cmd.action_type)) {
-      const { command } = await this.callApi('ack-command', { commandId: cmd.id, status: 'running' });
+    {
+      const { command } = await this.callApi('ack-command', {
+        commandId: cmd.id, status: 'running', desktopDeviceId: this.deviceId,
+      });
       if (!current()) return;
-      if (command?.id !== cmd.id || command.status !== 'running' || command.session_id !== cmd.session_id) {
+      if (command?.id !== cmd.id || command.status !== 'running' || command.session_id !== cmd.session_id || command.action_type !== cmd.action_type) {
         throw new Error('Could not confirm pending command.');
       }
     }
     let receipt: Record<string, unknown>;
     try {
-      const projects = CLAIMED_ACTIONS.has(cmd.action_type) ? [] : getProjects() as ProjectRow[];
+      const live = () => current() && freshRemoteCommand(cmd.created_at);
+      if (!live()) throw new RemoteRefusal('Command expired before execution.');
+      const scoped = SCOPED_ACTIONS.has(cmd.action_type);
+      if (!scoped) {
+        const scope = cmd.action_type === 'prepare_share_link' ? 'share:prepare' : 'projects:read';
+        const pairing = await this.authorizedSession(cmd, live, [scope], 'Project access no longer authorized.');
+        if (!pairing.live()) throw new RemoteRefusal('Pairing expired.');
+      }
+      const projects = scoped ? [] : getProjects() as ProjectRow[];
 
       switch (cmd.action_type) {
         case 'list_recent_projects': {
@@ -434,7 +445,7 @@ export class StudioRemoteReceiver {
           break;
         }
         case 'play_comment':
-          receipt = await this.playComment(cmd, current);
+          receipt = await this.playComment(cmd, live);
           break;
         case 'prepare_share_link': {
           // A selection for the desktop to act on. No link is created from the phone.
@@ -448,10 +459,10 @@ export class StudioRemoteReceiver {
           break;
         }
         case 'agent_command':
-          receipt = await this.agentCommand(cmd, current);
+          receipt = await this.agentCommand(cmd, live);
           break;
         case 'workflow_proposal':
-          receipt = await this.workflowProposal(cmd, current);
+          receipt = await this.workflowProposal(cmd, live);
           break;
         default:
           return;
