@@ -82,7 +82,7 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'find_latest_version', 'diff_versions', 'list_stems', 'find_stem', 'list_recent_projects',
   'project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity',
   'list_unresolved_comments', 'link_listener_analytics', 'download_activity',
-  'find_samples', 'check_plugin_recipe', 'check_mix', 'compare_mix_to_reference',
+  'find_samples', 'check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes',
 ]);
 
 /** Tools that write locally, are visible to others, or drive this computer. The phone is told why instead. */
