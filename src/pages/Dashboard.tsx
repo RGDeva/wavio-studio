@@ -42,6 +42,15 @@ export function Dashboard({ syncProgresses, visible, onNavigate, openProjectId, 
   const [pendingAssociations, setPendingAssociations] = useState(0);
   const [isDragOver, setIsDragOver] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
+  const dropRequest = useRef(0);
+
+  useEffect(() => {
+    if (visible === false) {
+      dropRequest.current++;
+      setImportStatus(null);
+      setIsDragOver(false);
+    }
+  }, [visible]);
 
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
@@ -118,36 +127,24 @@ export function Dashboard({ syncProgresses, visible, onNavigate, openProjectId, 
     const files = Array.from(e.dataTransfer?.files || []);
     if (files.length === 0) return;
 
-    setImportStatus(`Importing ${files.length} file${files.length > 1 ? 's' : ''}...`);
-    
+    const request = ++dropRequest.current;
+    const audio = files.filter(file => /\.(wav|mp3|flac|m4a|aac|ogg|aif|aiff)$/i.test(file.name));
+    const paths = audio.map(file => (file as File & { path?: string }).path)
+      .filter((path): path is string => !!path);
+    const guidance = audio.length < files.length
+      ? ' Drop audio files only. For DAW projects, add a watched folder.'
+      : '';
+    setImportStatus('Importing audio…');
     try {
-      // Filter to audio files and DAW projects
-      const validFiles = files.filter(file => {
-        const ext = file.name.toLowerCase().split('.').pop();
-        const audioExts = ['wav', 'mp3', 'flac', 'm4a', 'aac', 'ogg', 'aiff'];
-        const dawExts = ['flp', 'als', 'logicx', 'ptx', 'cpr', 'band', 'sesx', 'project'];
-        return audioExts.includes(ext || '') || dawExts.includes(ext || '');
-      });
-
-      if (validFiles.length === 0) {
-        setImportStatus('No valid audio or DAW files found');
-        setTimeout(() => setImportStatus(null), 3000);
-        return;
+      const imported = paths.length ? await api.files.import(paths) : [];
+      if (imported.length) void refresh();
+      if (request === dropRequest.current) {
+        setImportStatus(`Imported ${imported.length} of ${files.length}.${guidance}`);
       }
-
-      // Process each file through the sync agent
-      const filePaths = validFiles.map(file => (file as any).path || (file as any).webkitRelativePath || file.name);
-      await api.files.import(filePaths);
-
-      setImportStatus(`Imported ${validFiles.length} file${validFiles.length > 1 ? 's' : ''}`);
-      refresh(); // Refresh the UI
-      setTimeout(() => setImportStatus(null), 3000);
-    } catch (err) {
-      console.error('[Dashboard] Import error:', err);
-      setImportStatus('Import failed');
-      setTimeout(() => setImportStatus(null), 3000);
+    } catch {
+      if (request === dropRequest.current) setImportStatus(`Audio import failed.${guidance}`);
     }
-  }, [projects, refresh]);
+  }, [refresh]);
 
   const synced = projects.filter((p) => p.sync_status === 'synced').length;
   const pending = projects.filter((p) => p.sync_status === 'pending').length;
@@ -173,7 +170,7 @@ export function Dashboard({ syncProgresses, visible, onNavigate, openProjectId, 
           <div className="text-center">
             <UploadCloud className="w-12 h-12 text-primary mx-auto mb-2" />
             <p className="text-lg font-semibold text-primary">Drop files to import</p>
-            <p className="text-sm text-primary/60">Audio files and DAW projects</p>
+            <p className="text-sm text-primary/60">Audio files only. For DAW projects, add a watched folder.</p>
           </div>
         </div>
       )}
@@ -213,6 +210,8 @@ export function Dashboard({ syncProgresses, visible, onNavigate, openProjectId, 
             </button>
           </div>
         </div>
+
+        {importStatus && <p role="status" className="text-sm text-fg-secondary">{importStatus}</p>}
 
         {/* Stats */}
         <div className="flex flex-wrap items-center gap-1 rounded-md border border-border-subtle bg-surface-2 px-2 py-1">
