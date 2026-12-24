@@ -1,3 +1,28 @@
+# Studio Remote against isolated Web
+
+This opt-in Vitest suite runs Studio's real receiver and in-memory SQLite against
+Web's local Yamaha API, GoTrue and Postgres. It uses two synthetic project rows
+and a phone API client, not the Electron renderer, a physical phone or a DAW.
+It checks pairing, exact and missing project matches, ambiguous and successful
+share selection (no link promised), an empty queue and session revocation.
+
+Use Node 22 and run `npm run test:setup-native` after installing dependencies.
+Start Web per its `scripts/local-yamaha/README.md` in a **disposable loopback-only
+network namespace** with no other Studio clients. In the same namespace, from
+this checkout, with shell tracing disabled:
+
+```sh
+(
+  source "${WAVI_NATIVE_STATE_DIR:-$HOME/wavi-native}/secrets.env"
+  export WAVI_RISHI_PASSWORD
+  node_modules/.bin/vitest run --config e2e/vitest.local.config.mjs
+)
+```
+
+The test rejects non-loopback interfaces and redirects. It revokes its pairing
+but leaves a desktop token record and receipt history in the disposable Web DB.
+Discard that state after testing. No hosted credentials or mock API are needed.
+
 # Real-app assistant end-to-end run
 
 Launches the actual Electron window (not a component harness), signs in against a loopback
