@@ -428,6 +428,32 @@ export function matchTakeReviewIntent(command: string, now: Date = new Date()): 
   return null;
 }
 
+// ── Mix hand-off workflow ──
+// An imperative "get ... ready" or "prep" with a mix hand-off destination asks for the whole
+// hand-off: stems, mix, versions, then one approval to save a note. A question ("Are my stems
+// ready to send?") only asks to check, so it stays check_stems.
+const MIXER = String.raw`(mix(?:ing)? engineer|mixer)`;
+const MIXER_TARGET = String.raw`(?:for|to|to send to|to go to|to hand off to) (?:my|the|our|a) ${MIXER}`;
+const HANDOFF_SUBJECT = String.raw`(?:this|it|that|everything|(?:the|this|my|our) (?:project|session|song|track|mix|beat))`;
+
+/**
+ * "Get this ready for my mix engineer", "Prep the mix hand-off", "Get the stems ready to send".
+ * Names the reader only when the phrase names one.
+ */
+export function matchMixHandoffIntent(command: string): AgentIntent | null {
+  let m: RegExpExecArray | null;
+  if ((m = new RegExp(String.raw`^(?:get|make) ${HANDOFF_SUBJECT} ready ${MIXER_TARGET}$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^(?:prep|prepare|set up) ${HANDOFF_SUBJECT} ${MIXER_TARGET}$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^(?:prep|prepare|set up|put together|start|get ready) (?:a |the |my |our )?(?:collaborator )?(?:hand-?off|handover) ${MIXER_TARGET}$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^hand ${HANDOFF_SUBJECT} off ${MIXER_TARGET}$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^(?:prep|prepare|set up|put together|start|get ready|do) (?:a |the |my |our )?mix(?:ing)? (?:hand-?off|handover)(?: ${MIXER_TARGET})?$`, 'i').exec(command))
+      || (m = new RegExp(String.raw`^get ${STEM_SET} ready(?: to (?:send|go|hand off)(?: off)?)?(?: ${MIXER_TARGET})?$`, 'i').exec(command))) {
+    const reader = m[1]?.toLowerCase();
+    return { tool: 'run_workflow', fields: reader ? { workflow: 'mix_handoff', reader } : { workflow: 'mix_handoff' } };
+  }
+  return null;
+}
+
 /** Who a hand-off note is for. "for my mix engineer" names a reader, never a project. */
 const REPORT_READER = /^(?:my|our|the|a|an) /i;
 const REPORT_DAY = String.raw`(?:the |this |my |our |today['’]s |tonight['’]s |yesterday['’]s )`;
@@ -508,6 +534,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
     return { tool: 'find_latest_version', project: project(m[1]) };
   }
   // ── Workflows: fixed step lists, proposed first when any step writes or publishes ──
+  // The mix hand-off comes first so "prep the handoff for the mixer" is not the DAW handoff.
+  const mixHandoff = matchMixHandoffIntent(command);
+  if (mixHandoff) return mixHandoff;
   if (/^(?:prepare|prep|set up|get ready for) (?:this|the|my|today['’]s) session$/i.test(command) || /^get (?:this|the|my) session ready$/i.test(command)) {
     return { tool: 'run_workflow', fields: { workflow: 'session_preparation' } };
   }
@@ -717,6 +746,11 @@ export function resolveAgentProjectId(
   return projects.some(project => project.id === candidate) ? candidate : undefined;
 }
 
+/** The first sentence of a receipt, so a workflow summary reads one line per step. */
+const firstSentence = (text: string | undefined) => text?.split(/(?<=[.!?])\s+(?=[A-Z“"(])/u)[0];
+const STATUS_WORDS: Record<string, string> = { pending: 'Not run', running: 'Running', verified: 'Done', awaiting_approval: 'Waiting for your approval',
+  failed: 'Failed', unavailable: 'Not available', skipped: 'Skipped', cancelled: 'Cancelled' };
+
 const EFFECT_LABELS = { read_only: 'Read-only', local_mutation: 'Writes on this Mac', externally_visible: 'Visible to others' } as const;
 
 /** Plain-language rendering of a workflow run for the composer. Pure, so the wording is tested. */
@@ -743,6 +777,16 @@ export function presentWorkflow(run: WorkflowRun) {
       detail: step.summary ?? step.reason ?? (step.status === 'awaiting_approval' ? step.approvalSummary : undefined),
     })),
     decisions: run.recovery.map(decision => ({ decision, label: labels[decision] })),
+    /** One line per step's result, then the one approval still open, if any. */
+    lines: [
+      ...run.steps.filter(step => step.status !== 'awaiting_approval').map(step => {
+        const result = firstSentence(step.summary ?? step.reason);
+        return `${step.title}: ${STATUS_WORDS[step.status] ?? step.status}${result ? `. ${result}` : '.'}`;
+      }),
+      ...(awaiting ? [`Approve “${awaiting.title}”? ${awaiting.approvalSummary ?? ''}`.trim()] : []),
+    ],
+    /** The exact text the open approval would write, shown before anyone approves. */
+    approvalDocument: awaiting?.approvalDocument,
     approvalToken: awaiting?.approvalToken,
     note: run.note,
   };

@@ -83,10 +83,14 @@ Payload:
 { "workflow": "release_preparation", "projectId": "<cloud project uuid>", "targetDaw": "reaper", "author": "Maya" }
 ```
 
-`targetDaw` and `author` are optional. Any other key is denied. The phone cannot send
+`targetDaw`, `author` and `reader` are optional. Any other key is denied. The phone cannot send
 `runId`, `decision` or `approvalToken`: it never starts, approves, skips or retries a run.
 
 - Runs at once (all steps read-only): `session_preparation`, `missing_dependency_inspection`, `release_preparation`.
+- `mix_handoff` also runs at once, in its remote form: the stem, mix and version checks, then
+  `preview_session_report` exactly as a single remote command answers it (a `verified` receipt with the
+  note's lines as evidence, no approval token, nothing written). That step's title says to save the
+  note from the computer. Saving it needs the desktop. A remote run takes no later decision.
 - Everything else (`collaborator_handoff`, `review_note_resolution`, future workflows) comes
   back as a proposal for the producer to start in Studio.
 

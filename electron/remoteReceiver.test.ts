@@ -402,7 +402,7 @@ describe('remote workflow_proposal', () => {
     const runWorkflow = vi.fn().mockResolvedValue(run(workflow));
     const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow, projectId }, runWorkflow });
     await receiver.pollAndExecute();
-    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow });
+    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow }, { remote: true });
     expect(acks[1]).toMatchObject({ status: 'completed', receipt: run(workflow) });
   });
 
@@ -410,7 +410,27 @@ describe('remote workflow_proposal', () => {
     const runWorkflow = vi.fn().mockResolvedValue(run('session_preparation'));
     const { receiver } = remote({ action: 'workflow_proposal', payload: { workflow: 'session_preparation', projectId, author: 'Maya' }, runWorkflow });
     await receiver.pollAndExecute();
-    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow: 'session_preparation', author: 'Maya' });
+    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow: 'session_preparation', author: 'Maya' }, { remote: true });
+  });
+
+  it('runs the mix hand-off from a phone in its remote form: receipts and note text, no token, the write stays on the computer', async () => {
+    const noteRun = { status: 'workflow', run: { runId: 'r', workflow: 'mix_handoff', title: 'Prepare the mix hand-off', projectId: 'local', status: 'completed', recovery: [],
+      steps: [{ id: 'note', title: 'Preview the session note (save it from your computer)', tool: 'preview_session_report', effect: 'read_only', approval: 'none', required: false,
+        status: 'verified', summary: 'Session report. Nothing was written.', evidence: ['# Session notes: Glass Harbor'] }] } };
+    const runWorkflow = vi.fn().mockResolvedValue(noteRun);
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow: 'mix_handoff', projectId, reader: 'mix engineer' }, runWorkflow });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow: 'mix_handoff', reader: 'mix engineer' }, { remote: true });
+    expect(acks[1]).toMatchObject({ status: 'completed', receipt: noteRun });
+  });
+
+  it('never passes a workflow approval token to the phone', async () => {
+    const leaked = { status: 'workflow', run: { runId: 'r', workflow: 'mix_handoff', title: 't', projectId: 'local', status: 'awaiting_approval', recovery: ['approve'],
+      steps: [{ id: 'note', title: 'n', tool: 'preview_session_report', effect: 'local_mutation', approval: 'required', required: false, status: 'awaiting_approval', approvalToken: 'secret' }] } };
+    const { receiver, acks } = remote({ action: 'workflow_proposal', payload: { workflow: 'mix_handoff', projectId }, runWorkflow: vi.fn().mockResolvedValue(leaked) });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt).toMatchObject({ status: 'requires_desktop' });
+    expect(JSON.stringify(acks[1])).not.toContain('secret');
   });
 
   it('returns a mutating workflow as a proposal and never starts it', async () => {

@@ -378,7 +378,10 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const report = await buildSessionReport({
         projectFiles: deps.mixCheck.projectFiles, analyze: deps.mixCheck.analyze, now,
         versionHistory: deps.versionHistory, manifest: deps.manifest,
-      }, { id: projectId, name: project.name }, { since: typeof args.since === 'string' ? args.since : undefined });
+      }, { id: projectId, name: project.name }, {
+        since: typeof args.since === 'string' ? args.since : undefined,
+        reader: typeof args.reader === 'string' ? args.reader : undefined,
+      });
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       if ('status' in report) return report;
       const target = planReportTarget(path.dirname(project.source), new Date(now()));

@@ -162,6 +162,72 @@ describe('workflows with local or external effects', () => {
   });
 });
 
+describe('mix_handoff', () => {
+  const preview = (confirmTool: AgentCommand = 'write_session_report'): AgentCommandResult =>
+    ({ status: 'preview', approval: { token: 'note-token', summary: 'Write session notes? Nothing is uploaded or shared.', confirmTool, filePath: '/P/Wavi Notes/Session.md', document: '# Session notes: Glass Harbor\n' } });
+
+  it('plans four bounded steps in order, ending in the one note approval, and names the reader', async () => {
+    const { run, calls } = runner({ preview_session_report: preview() });
+    expect(WORKFLOWS.mix_handoff.steps.length).toBeLessThanOrEqual(6);
+    const paused = asRun(await run({ workflow: 'mix_handoff', reader: 'mix engineer' }));
+    // Runs at once: no proposal, because nothing is written before the note's own preview.
+    expect(paused.status).toBe('awaiting_approval');
+    expect(paused.steps.map(step => [step.id, step.tool, step.effect, step.approval])).toEqual([
+      ['stems', 'check_stems', 'read_only', 'none'], ['mix', 'check_mix', 'read_only', 'none'],
+      ['versions', 'compare_mix_versions', 'read_only', 'none'], ['note', 'preview_session_report', 'local_mutation', 'required'],
+    ]);
+    expect(paused.steps[3]).toMatchObject({ title: 'Save a session note for your mix engineer', confirmTool: 'write_session_report',
+      approvalToken: 'note-token', approvalDocument: '# Session notes: Glass Harbor\n', approvalFilePath: '/P/Wavi Notes/Session.md' });
+    expect(calls).toEqual([['check_stems', { projectId }], ['check_mix', { projectId }], ['compare_mix_versions', { projectId }],
+      ['preview_session_report', { projectId, reader: 'mix engineer' }]]);
+    expect(paused.note).toContain('uploads nothing and shares nothing');
+  });
+
+  it('approves by running the confirm tool with the token, once', async () => {
+    const { run, calls } = runner({ preview_session_report: preview(), write_session_report: verified('write_session_report', 'Wrote and verified Wavi Notes/Session.md.') });
+    const paused = asRun(await run({ workflow: 'mix_handoff' }));
+    expect(calls.at(-1)).toEqual(['preview_session_report', { projectId }]);
+    const done = asRun(await run({ runId: paused.runId, decision: 'approve', approvalToken: 'note-token' }));
+    expect(calls.at(-1)).toEqual(['write_session_report', { projectId, approvalToken: 'note-token' }]);
+    expect(done.status).toBe('completed');
+    expect(done.steps[3]).toMatchObject({ status: 'verified', summary: 'Wrote and verified Wavi Notes/Session.md.' });
+    expect(done.steps[3].approvalDocument).toBeUndefined();
+    expect(await run({ runId: paused.runId, decision: 'approve', approvalToken: 'note-token' })).toMatchObject({ status: 'not_found' });
+    expect(calls.filter(([tool]) => tool === 'write_session_report')).toHaveLength(1);
+  });
+
+  it('keeps going past a failed or throwing check, and skips the version compare when there is one version', async () => {
+    const { run, execute } = runner({
+      check_stems: { status: 'not_found', reason: 'No stems found.' },
+      compare_mix_versions: { status: 'not_found', reason: 'Only one version of Glass Harbor is indexed.' },
+      preview_session_report: preview(),
+    });
+    execute.mockImplementationOnce(async () => { throw new Error('boom'); });
+    const paused = asRun(await run({ workflow: 'mix_handoff' }));
+    expect(statuses(paused)).toEqual([['stems', 'failed'], ['mix', 'verified'], ['versions', 'skipped'], ['note', 'awaiting_approval']]);
+    expect(paused.steps[0].reason).toBe('Studio could not finish this step.');
+    expect(paused.steps[2].reason).toBe('Only one version of Glass Harbor is indexed.');
+  });
+
+  it('fails the note step when the preview would confirm a different write', async () => {
+    const { run } = runner({ preview_session_report: preview('export_plugin_recipe') });
+    const done = asRun(await run({ workflow: 'mix_handoff' }));
+    expect(done.steps[3]).toMatchObject({ status: 'failed', reason: 'The preview does not match this step.', retryable: false });
+    expect(JSON.stringify(done)).not.toContain('note-token');
+  });
+
+  it('plans the note as a read-only preview for a phone, and refuses a reader that is not plain words', async () => {
+    const { run, calls } = runner({ preview_session_report: verified('preview_session_report', 'Session report. Nothing was written.') });
+    const remote = asRun(await createWorkflowRunner({ execute: async (tool, args, context) => { calls.push([tool, { ...args, context }]); return verified(tool); },
+      session: () => 'session', newId: () => 'remote-1' })({ projectId, workflow: 'mix_handoff' }, { remote: true }));
+    expect(remote.status).toBe('completed');
+    expect(remote.steps.every(step => step.effect === 'read_only' && !step.confirmTool)).toBe(true);
+    expect(calls.every(([, args]) => (args.context as { remote?: boolean }).remote === true)).toBe(true);
+    expect(await run({ workflow: 'mix_handoff', reader: '# heading' })).toMatchObject({ status: 'denied' });
+    expect(await run({ workflow: 'mix_handoff', reader: '../../etc' })).toMatchObject({ status: 'denied' });
+  });
+});
+
 describe('workflow safety', () => {
   it('rejects a second decision while a step is running', async () => {
     let release = () => {};

@@ -15,13 +15,17 @@ import type { AgentCommand, AgentCommandResult } from '../agentCommands';
 import { DAW_CAPABILITIES, isKnownDaw } from '../projectManifest/capabilities';
 
 export type WorkflowId = 'session_preparation' | 'review_note_resolution' | 'collaborator_handoff'
-  | 'release_preparation' | 'missing_dependency_inspection';
+  | 'release_preparation' | 'missing_dependency_inspection' | 'mix_handoff';
 export type StepEffect = 'read_only' | 'local_mutation' | 'externally_visible';
 export type StepStatus = 'pending' | 'running' | 'verified' | 'awaiting_approval' | 'failed' | 'unavailable' | 'skipped' | 'cancelled';
 export type RunStatus = 'proposed' | 'running' | 'awaiting_approval' | 'failed' | 'completed' | 'cancelled';
 export type Decision = 'start' | 'approve' | 'skip' | 'retry' | 'cancel';
 
-export interface WorkflowOptions { targetDaw?: string; author?: string }
+export interface WorkflowOptions { targetDaw?: string; author?: string;
+  /** Who a hand-off note is for, like "mix engineer". Written into the note as plain text. */
+  reader?: string }
+/** `remote`: a paired phone asked. Steps run in the executor's remote form, which never makes an approval token. */
+export interface WorkflowContext { remote?: boolean }
 
 interface StepDefinition {
   id: string;
@@ -32,6 +36,14 @@ interface StepDefinition {
   required: boolean;
   /** Extra typed arguments, or null to leave the step out for these options. */
   args?: (options: WorkflowOptions) => Record<string, string> | null;
+  /**
+   * The tool the step's preview token confirms, when it is not the step's own tool
+   * (preview_session_report -> write_session_report). Approve runs this tool with the token;
+   * from a phone the step is the read-only preview alone, with no token.
+   */
+  confirmTool?: AgentCommand;
+  /** A `not_found` answer means the step does not apply (one mix version), so it is skipped, not failed. */
+  skipWhenNotFound?: boolean;
 }
 
 export interface WorkflowDefinition {
@@ -39,11 +51,19 @@ export interface WorkflowDefinition {
   /** Stated on every run so a client cannot present the workflow as more than it is. */
   note?: string;
   needs?: Array<keyof WorkflowOptions>;
+  /**
+   * Run at once instead of being proposed. Only for a workflow whose one non-read-only step is a
+   * preview: the producer asked for the outcome by name, nothing is written before the preview,
+   * and the write still needs that preview's own approval token.
+   */
+  startsAtOnce?: boolean;
   steps: StepDefinition[];
 }
 
 const withAuthor = (options: WorkflowOptions) => options.author ? { author: options.author } : null;
 const withTargetDaw = (options: WorkflowOptions): Record<string, string> => options.targetDaw ? { targetDaw: options.targetDaw } : {};
+/** A short role in plain words ("mix engineer"), never free text that could carry Markdown or a path. */
+const READER = /^[\p{L}][\p{L} '’-]{0,39}$/u;
 
 export const WORKFLOWS: Readonly<Record<WorkflowId, WorkflowDefinition>> = {
   session_preparation: {
@@ -93,12 +113,27 @@ export const WORKFLOWS: Readonly<Record<WorkflowId, WorkflowDefinition>> = {
       { id: 'blockers', title: () => 'Check what other DAWs can open', tool: 'cross_daw_blockers', effect: 'read_only', required: false, args: withTargetDaw },
     ],
   },
+  mix_handoff: {
+    title: 'Prepare the mix hand-off',
+    note: 'Read-only checks, then one approval to save a session note in the project folder. Wavi uploads nothing and shares nothing.',
+    startsAtOnce: true,
+    // Every check is optional: a missing stem folder or a single render is reported and the next check still runs.
+    steps: [
+      { id: 'stems', title: () => 'Check the stems', tool: 'check_stems', effect: 'read_only', required: false },
+      { id: 'mix', title: () => 'Check the latest mix', tool: 'check_mix', effect: 'read_only', required: false },
+      { id: 'versions', title: () => 'Compare the last two mix versions', tool: 'compare_mix_versions', effect: 'read_only', required: false, skipWhenNotFound: true },
+      { id: 'note', title: (options) => options.reader ? `Save a session note for your ${options.reader}` : 'Save a session note',
+        tool: 'preview_session_report', confirmTool: 'write_session_report', effect: 'local_mutation', required: false,
+        args: (options): Record<string, string> => options.reader ? { reader: options.reader } : {} },
+    ],
+  },
 };
 
 /** Tools whose executor answers with a preview that needs an approval token. Only these may be non-read-only steps. */
-export const APPROVAL_TOOLS: ReadonlySet<AgentCommand> = new Set(['prepare_fl_studio_package', 'create_private_link']);
+export const APPROVAL_TOOLS: ReadonlySet<AgentCommand> = new Set(['prepare_fl_studio_package', 'create_private_link', 'preview_session_report']);
+/** Every tool a workflow can reach, confirm tools included, so run_workflow advertises the write it can make. */
 export const WORKFLOW_TOOLS: ReadonlySet<AgentCommand> = new Set(
-  Object.values(WORKFLOWS).flatMap((workflow) => workflow.steps.map((step) => step.tool)));
+  Object.values(WORKFLOWS).flatMap((workflow) => workflow.steps.flatMap((step) => step.confirmTool ? [step.tool, step.confirmTool] : [step.tool])));
 
 export interface WorkflowStep {
   id: string;
@@ -113,6 +148,11 @@ export interface WorkflowStep {
   reason?: string;
   approvalSummary?: string;
   approvalToken?: string;
+  /** The tool Approve runs with the token, when it differs from `tool`. */
+  confirmTool?: AgentCommand;
+  /** While awaiting approval: the exact text the approved write puts on disk, and where. */
+  approvalDocument?: string;
+  approvalFilePath?: string;
   /** False when the contract can never satisfy the step (an `unsupported` answer), so retrying is pointless. */
   retryable?: boolean;
 }
@@ -133,18 +173,21 @@ export type WorkflowResult =
   | { status: 'workflow'; run: WorkflowRun }
   | { status: 'denied' | 'not_found' | 'expired' | 'unavailable'; reason: string };
 
-type Execute = (tool: AgentCommand, args: Record<string, unknown>) => Promise<AgentCommandResult>;
+type Execute = (tool: AgentCommand, args: Record<string, unknown>, context: WorkflowContext) => Promise<AgentCommandResult>;
 
 interface StoredRun {
   run: WorkflowRun;
   session: string;
   args: Map<string, Record<string, string>>;
+  remote: boolean;
   busy: boolean;
   touched: number;
 }
 
 const RUN_IDLE_LIMIT_MS = 15 * 60_000;
 const MAX_RUNS = 8;
+const skipsWhenNotFound = (workflow: WorkflowId, stepId: string) =>
+  WORKFLOWS[workflow].steps.some((step) => step.id === stepId && step.skipWhenNotFound);
 const isWorkflow = (value: unknown): value is WorkflowId => typeof value === 'string' && Object.prototype.hasOwnProperty.call(WORKFLOWS, value);
 const DECISIONS: readonly Decision[] = ['start', 'approve', 'skip', 'retry', 'cancel'];
 
@@ -153,7 +196,7 @@ const DECISIONS: readonly Decision[] = ['start', 'approve', 'skip', 'retry', 'ca
  * The runner starts from this, and a remote client can show it as a proposal that only the
  * desktop may start or approve.
  */
-export function planWorkflow(args: Record<string, unknown>):
+export function planWorkflow(args: Record<string, unknown>, context: WorkflowContext = {}):
   | { status: 'planned'; workflow: WorkflowId; definition: WorkflowDefinition; steps: WorkflowStep[]; stepArgs: Map<string, Record<string, string>> }
   | { status: 'denied' | 'not_found'; reason: string } {
   if (!isWorkflow(args.workflow)) return { status: 'not_found', reason: `Unknown workflow. Available: ${Object.keys(WORKFLOWS).join(', ')}.` };
@@ -161,7 +204,9 @@ export function planWorkflow(args: Record<string, unknown>):
   const options: WorkflowOptions = {
     ...(typeof args.targetDaw === 'string' ? { targetDaw: args.targetDaw } : {}),
     ...(typeof args.author === 'string' ? { author: args.author.trim() } : {}),
+    ...(typeof args.reader === 'string' ? { reader: args.reader.trim().replace(/\s+/g, ' ') } : {}),
   };
+  if (options.reader !== undefined && !READER.test(options.reader)) return { status: 'denied', reason: 'Name the reader in plain words, like “mix engineer”.' };
   if (options.targetDaw !== undefined && !isKnownDaw(options.targetDaw)) {
     return { status: 'not_found', reason: `Unknown DAW “${options.targetDaw}”. Use ableton, fl-studio, reaper, logic or pro-tools.` };
   }
@@ -173,8 +218,13 @@ export function planWorkflow(args: Record<string, unknown>):
     const extra = step.args ? step.args(options) : {};
     if (extra === null) continue;
     stepArgs.set(step.id, extra);
-    steps.push({ id: step.id, title: step.title(options), tool: step.tool, effect: step.effect,
-      approval: step.effect === 'read_only' ? 'none' : 'required', required: step.required, status: 'pending' });
+    // From a phone a confirm-tool step is its preview alone: the executor's remote form returns the
+    // text with no token, so the step really is read-only there and the write stays on the computer.
+    const previewOnly = context.remote && step.confirmTool !== undefined;
+    const effect = previewOnly ? 'read_only' : step.effect;
+    steps.push({ id: step.id, title: previewOnly ? 'Preview the session note (save it from your computer)' : step.title(options), tool: step.tool, effect,
+      approval: effect === 'read_only' ? 'none' : 'required', required: step.required, status: 'pending',
+      ...(step.confirmTool && !previewOnly ? { confirmTool: step.confirmTool } : {}) });
   }
   return { status: 'planned', workflow: args.workflow, definition, steps, stepArgs };
 }
@@ -189,7 +239,7 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
   const snapshot = (stored: StoredRun): WorkflowResult => ({ status: 'workflow', run: {
     ...stored.run,
     // Tokens reach the client only while their step awaits approval, as with a single command.
-    steps: stored.run.steps.map(({ approvalToken, ...step }) => step.status === 'awaiting_approval' ? { ...step, approvalToken } : step),
+    steps: stored.run.steps.map(({ approvalToken, ...step }) => step.status === 'awaiting_approval' && !stored.remote ? { ...step, approvalToken } : step),
     recovery: [...stored.run.recovery],
   } });
 
@@ -219,9 +269,11 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
       if (step.status !== 'pending' && !(approvalToken && step.status === 'awaiting_approval')) continue;
       const token = step.status === 'awaiting_approval' ? approvalToken : undefined;
       step.status = 'running';
-      const result = await deps.execute(step.tool, token
+      // A step that throws is a failed step, so the read-only steps after it still run.
+      const result: AgentCommandResult = await deps.execute(token ? step.confirmTool ?? step.tool : step.tool, token
         ? { projectId: run.projectId, approvalToken: token }
-        : { projectId: run.projectId, ...stored.args.get(step.id) });
+        : { projectId: run.projectId, ...stored.args.get(step.id) }, stored.remote ? { remote: true } : {})
+        .catch(() => ({ status: 'failed', reason: 'Studio could not finish this step.' }));
       if (deps.session() !== stored.session) {
         step.status = 'failed';
         step.reason = 'The Studio session changed.';
@@ -229,7 +281,15 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
       }
       delete step.approvalToken;
       delete step.approvalSummary;
-      if (result.status === 'verified') {
+      delete step.approvalDocument;
+      delete step.approvalFilePath;
+      if (result.status === 'preview' && (stored.remote || (result.approval.confirmTool ?? step.tool) !== (step.confirmTool ?? step.tool))) {
+        // A token for a different write than this step names, or any token on a phone run, is never passed on.
+        step.status = 'failed';
+        step.reason = stored.remote ? 'This step needs approval in Wavi Studio on your computer.' : 'The preview does not match this step.';
+        step.retryable = false;
+        if (step.required) return;
+      } else if (result.status === 'verified') {
         step.status = 'verified';
         step.summary = result.receipt.summary;
         step.evidence = result.receipt.evidence;
@@ -238,7 +298,12 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
         step.status = 'awaiting_approval';
         step.approvalSummary = result.approval.summary;
         step.approvalToken = result.approval.token;
+        if (result.approval.document !== undefined) step.approvalDocument = result.approval.document;
+        if (result.approval.filePath !== undefined) step.approvalFilePath = result.approval.filePath;
         return;
+      } else if (result.status === 'not_found' && !token && skipsWhenNotFound(run.workflow, step.id)) {
+        step.status = 'skipped';
+        step.reason = result.reason;
       } else {
         step.status = result.status === 'unavailable' || result.status === 'unsupported' ? 'unavailable' : 'failed';
         if (result.status === 'unsupported') step.retryable = false;
@@ -254,17 +319,17 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
     while (runs.size >= MAX_RUNS) runs.delete(runs.keys().next().value as string);
   }
 
-  async function start(args: Record<string, unknown>, session: string): Promise<WorkflowResult> {
-    const plan = planWorkflow(args);
+  async function start(args: Record<string, unknown>, session: string, context: WorkflowContext): Promise<WorkflowResult> {
+    const plan = planWorkflow(args, context);
     if (plan.status !== 'planned') return plan;
     const { workflow, definition, steps, stepArgs } = plan;
     evictIdle();
-    const stored: StoredRun = { session, args: stepArgs, busy: false, touched: now(), run: {
+    const stored: StoredRun = { session, args: stepArgs, remote: context.remote === true, busy: false, touched: now(), run: {
       runId: newId(), workflow, title: definition.title, projectId: args.projectId as string,
       status: 'proposed', steps, recovery: ['start', 'cancel'], ...(definition.note ? { note: definition.note } : {}),
     } };
     runs.set(stored.run.runId, stored);
-    if (steps.some((step) => step.effect !== 'read_only')) return snapshot(stored);
+    if (steps.some((step) => step.effect !== 'read_only') && (!definition.startsAtOnce || stored.remote)) return snapshot(stored);
     return decide(stored, 'start');
   }
 
@@ -288,6 +353,8 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
             step.status = 'cancelled';
             delete step.approvalToken;
             delete step.approvalSummary;
+            delete step.approvalDocument;
+            delete step.approvalFilePath;
           }
         }
         run.status = 'cancelled';
@@ -299,6 +366,8 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
         awaiting.status = 'skipped';
         delete awaiting.approvalToken;
         delete awaiting.approvalSummary;
+        delete awaiting.approvalDocument;
+        delete awaiting.approvalFilePath;
       }
       if (decision === 'retry') {
         for (const step of run.steps) {
@@ -319,12 +388,13 @@ export function createWorkflowRunner(deps: { execute: Execute; session: () => st
     }
   }
 
-  return async function runWorkflow(args: Record<string, unknown>): Promise<WorkflowResult> {
+  return async function runWorkflow(args: Record<string, unknown>, context: WorkflowContext = {}): Promise<WorkflowResult> {
     const session = deps.session();
     if (!session) return { status: 'denied', reason: 'Sign in to Wavi Studio first.' };
-    if (typeof args.runId !== 'string') return start(args, session);
+    if (typeof args.runId !== 'string') return start(args, session, context);
     const stored = runs.get(args.runId);
-    if (!stored || stored.session !== session || stored.run.projectId !== args.projectId) {
+    // A phone only starts runs, and a phone's run never takes a decision from anywhere.
+    if (!stored || context.remote || stored.remote || stored.session !== session || stored.run.projectId !== args.projectId) {
       return { status: 'not_found', reason: 'That workflow is no longer active. Start it again.' };
     }
     if (now() - stored.touched > RUN_IDLE_LIMIT_MS) {
