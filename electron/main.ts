@@ -24,6 +24,7 @@ import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/r
 import { createRecipeService } from './pluginRecipes/recipeService';
 import type { MixFileRow } from './mixCheck/mixCheck';
 import { createBounceInsight } from './mixCheck/bounceInsight';
+import { createMissingOnSave } from './projectIntelligence/missingOnSave';
 import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
@@ -228,8 +229,9 @@ let watcherManager: WatcherManager | null = null;
 // Bounce Insight: after a new render settles, measure it in the background and
 // send its headline numbers on the existing watcher channel. Nothing is sent when
 // the file cannot be measured; the composer then keeps its plain "New bounce" hint.
-// It shares the Mix Check worker pool, which is FIFO, so it runs one file at a time
-// to keep a producer's own check from waiting behind more than one measurement.
+// It shares the Mix Check worker pool as a background job: a producer's own check
+// goes ahead of it in the queue, and it runs one file at a time so a check never
+// waits behind more than the one measurement already running.
 const bounceInsight = createBounceInsight({
   now: () => Date.now(),
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -243,6 +245,31 @@ const bounceInsight = createBounceInsight({
   checksum: filePath => fileChecksum(filePath).catch(() => null),
   versionIdFor: (projectId, filePath, checksum) => getBounceRevisionId(projectId, filePath, checksum),
   analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
+  send: event => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
+  },
+  log: message => mainLog(message),
+});
+// Missing on save: once a saved project file settles, read it the way "Which plugins
+// am I missing?" does and send the list on the watcher channel, only when the read
+// shows evidence and the list changed since that file's last save. Inline on the main
+// process: a typical Live Set parses in about 30 ms (see missingOnSave.ts).
+const missingOnSave = createMissingOnSave({
+  now: () => Date.now(),
+  sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+  size: async filePath => {
+    try {
+      const stat = await fs.promises.stat(filePath);
+      return stat.isFile() ? stat.size : null;
+    } catch { return null; }
+  },
+  manifest: async (projectId, filePath) => {
+    // The watcher names the file; only read it if the index still has it as this project's file.
+    const row = getProjectById(projectId) as { file_path?: string } | undefined;
+    if (row?.file_path !== filePath) return { status: 'not_found', reason: 'The project moved or left the library.' };
+    return agentManifest(projectId);
+  },
   send: event => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
@@ -613,6 +640,8 @@ app.whenReady().then(async () => {
     try { brainRefresher.markDirty((event as any)?.projectId ?? null); } catch { /* non-fatal */ }
     // Background measurement of a new render; never blocks or breaks the notification below.
     void bounceInsight.handle(event);
+    // Background read of a saved project for missing plugins and files; same rule.
+    void missingOnSave.handle(event);
 
     if (mainWindow && !mainWindow.isDestroyed()) {
       try {
@@ -1528,6 +1557,7 @@ function clearDesktopSession() {
   multiplayerRefs.clear();   // …as does every pmember_/pcontrib_ handle
   contributionOps.clear();   // …and every retained contribution operation key
   bounceInsight.reset();     // a measurement started for the old session is not sent
+  missingOnSave.reset();     // …nor a missing-items list read for it
   mainWindow?.webContents.send('auth:account', { accountId: null });
 }
 
@@ -2451,7 +2481,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); missingOnSave.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }

@@ -187,7 +187,7 @@ describe('review_takes', () => {
     const session = await command('review_takes', { projectId: 'night-drive', since: 'last session' });
     expect(session.status).toBe('verified');
     if (session.status !== 'verified') return;
-    expect(session.receipt.summary).toMatch(/^Measured 6 takes from the last session \(Dec 24, 2026, \d+:30 [AP]M to Dec 24, 2026, \d+:20 [AP]M, gaps of 2 hours or less\)/);
+    expect(session.receipt.summary).toMatch(/^Measured 6 takes from the last session \(Dec 24, 2026, \d+:30 [AP]M to \d+:20 [AP]M, gaps of 2 hours or less\)/);
     expect(session.receipt.summary).not.toContain('Gtr DI');
   });
 

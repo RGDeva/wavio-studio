@@ -167,8 +167,13 @@ export function AgentComposer() {
       if (generation !== epoch.current) return;
       const { projectId } = action.arguments;
       if (result.status === 'preview' && 'approval' in result) {
-        update(id, 'Awaiting approval', result.approval.summary, undefined, {
-          ...action, arguments: { projectId, approvalToken: result.approval.token },
+        // A preview may name a different tool to confirm with (preview_session_report -> write_session_report).
+        // The document it would write is shown as the receipt's evidence before anyone approves.
+        const confirmTool = 'confirmTool' in result.approval && result.approval.confirmTool ? result.approval.confirmTool : action.tool;
+        const document = 'document' in result.approval && result.approval.document
+          ? result.approval.document.split('\n').filter(line => line.trim()) : undefined;
+        update(id, 'Awaiting approval', result.approval.summary, document, {
+          ...action, tool: confirmTool, arguments: { projectId, approvalToken: result.approval.token },
         });
         return;
       }

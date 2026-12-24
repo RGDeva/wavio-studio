@@ -451,3 +451,56 @@ describe('Mix Version Compare intents', () => {
     expect(matchAgentIntent('Compare my mix to Version 2 by Someone')).toMatchObject({ tool: 'compare_mix_to_reference' });
   });
 });
+
+describe('session report intents', () => {
+  const now = new Date(2026, 11, 24, 18, 8);
+  const today = sinceCutoff('today', now)!;
+  const yesterday = sinceCutoff('yesterday', now)!;
+  const projects = [{ id: 'glass', project_name: 'Glass Harbor' }, { id: 'night', project_name: 'Night Drive' }];
+
+  it.each([
+    ['Write up session notes for Glass Harbor', { tool: 'preview_session_report', project: 'Glass Harbor' }],
+    ['Write up session notes for Glass Harbor.', { tool: 'preview_session_report', project: 'Glass Harbor.' }],
+    ['Make a session report', { tool: 'preview_session_report' }],
+    ['Make a session report.', { tool: 'preview_session_report' }],
+    ['Summarize today’s session for my mix engineer', { tool: 'preview_session_report', fields: { since: today } }],
+    ["Summarize today's session for my mix engineer.", { tool: 'preview_session_report', fields: { since: today } }],
+    ['Write up yesterday’s session for the artist', { tool: 'preview_session_report', fields: { since: yesterday } }],
+    ['Make session notes from yesterday', { tool: 'preview_session_report', fields: { since: yesterday } }],
+    ['Generate a session report for Glass Harbor from today', { tool: 'preview_session_report', project: 'Glass Harbor', fields: { since: today } }],
+    ['Write up session notes for Glass Harbor for my mix engineer', { tool: 'preview_session_report', project: 'Glass Harbor' }],
+    ['Write up the last session', { tool: 'preview_session_report', fields: { since: 'last session' } }],
+    ['Summarize the last session for my co-writer', { tool: 'preview_session_report', fields: { since: 'last session' } }],
+    ['Session notes for my co-writer', { tool: 'preview_session_report' }],
+    ['Give me a hand-off note for my mix engineer', { tool: 'preview_session_report' }],
+    ['Draft a session recap', { tool: 'preview_session_report' }],
+    ['Write a report on today’s session', { tool: 'preview_session_report', fields: { since: today } }],
+    ['Summarize this session for my mix engineer', { tool: 'preview_session_report' }],
+    ['Make a session summary', { tool: 'preview_session_report' }],
+    ['Make a session report for this project', { tool: 'preview_session_report' }],
+    ['um, write up this session, thanks', { tool: 'preview_session_report' }],
+  ])('routes %s to the session report preview', (text, expected) => {
+    expect(matchAgentIntent(text, false, now)).toEqual(expected);
+  });
+
+  it('keeps the existing summary, preparation and review-note routes', () => {
+    expect(matchAgentIntent('Summarize this session.', false, now)).toEqual({ tool: 'project_summary' });
+    expect(matchAgentIntent('Summarize this project', false, now)).toEqual({ tool: 'project_summary' });
+    expect(matchAgentIntent('catch me up on this project', false, now)).toEqual({ tool: 'project_summary' });
+    expect(matchAgentIntent('session summary', false, now)).toEqual({ tool: 'project_summary' });
+    expect(matchAgentIntent('project summary', false, now)).toEqual({ tool: 'project_summary' });
+    expect(matchAgentIntent('Prepare this session.', false, now)).toEqual({ tool: 'run_workflow', fields: { workflow: 'session_preparation' } });
+    expect(matchAgentIntent('Work through Maya’s notes', false, now)).toMatchObject({ tool: 'run_workflow', fields: { workflow: 'review_note_resolution' } });
+    expect(matchAgentIntent('Show me the unresolved notes', false, now)).toMatchObject({ tool: 'list_unresolved_comments' });
+    expect(matchAgentIntent('Prepare a handoff for FL Studio', false, now)).toMatchObject({ tool: 'run_workflow', fields: { workflow: 'collaborator_handoff' } });
+    expect(matchAgentIntent('Review the vocal takes from today', false, now)).toMatchObject({ tool: 'review_takes' });
+  });
+
+  it('resolves the named project, and a reader is never taken for a project', () => {
+    const named = matchAgentIntent('Write up session notes for Glass Harbor.', false, now);
+    expect(named && 'tool' in named ? resolveAgentProjectId(named, projects, '', undefined, '') : null).toBe('glass');
+    const reader = matchAgentIntent('Session notes for my mix engineer', false, now);
+    expect(reader).toEqual({ tool: 'preview_session_report' });
+    expect(reader && 'tool' in reader ? resolveAgentProjectId(reader, projects, 'night', undefined, '') : null).toBe('night');
+  });
+});

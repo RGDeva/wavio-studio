@@ -17,7 +17,7 @@ function sineWav(hz, seconds = 1, drive = 0.37) {
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
-  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140', 'Which vocal takes clipped?', 'Review the vocal takes', 'Compare this mix to the last version', 'Did the new bounce get louder?'];
+  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140', 'Which vocal takes clipped?', 'Review the vocal takes', 'Compare this mix to the last version', 'Did the new bounce get louder?', 'Make a session report', 'approve:'];
 (async () => {
   const appDir = process.argv[2], out = process.argv[3];
   const home = path.join(out, 'home');
@@ -88,6 +88,15 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     const composer = (await win.locator('section[aria-label="Wavi Agent"]').innerText()).replace(/\n+/g, ' | ');
     transcript.push(`> ${command}\n${composer}\n`);
     await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, `cmd-${String(index + 1).padStart(2, '0')}.png`) });
+  }
+  // The producer saves the Live Set again; the set references audio that is not on disk.
+  if (!process.env.E2E_SKIP_SAVE) {
+    fs.writeFileSync(path.join(project, 'Glass Harbor.als'),
+      zlib.gzipSync(fs.readFileSync(path.join(appDir, 'electron/projectManifest/fixtures/glass-harbor-mini.als.xml'))));
+    await win.waitForFunction(() => /missing item/.test(document.querySelector('section[aria-label="Wavi Agent"]')?.textContent ?? ''), null, { timeout: 25000 }).catch(() => undefined);
+    const saved = await win.locator('section[aria-label="Wavi Agent"]').innerText().catch(() => '');
+    console.log('SAVE-HINT', saved.replace(/\s+/g, ' ').slice(0, 300));
+    await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, '04-missing-hint.png') });
   }
   fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
   fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));

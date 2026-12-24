@@ -51,6 +51,30 @@ describe('proactive hints', () => {
     expect(matchAgentIntent(MISSING_PLUGINS_COMMAND)).toMatchObject({ tool: 'missing_dependencies' });
   });
 
+  it('offers missing plugins from the follow-up event main sends after the save settles', () => {
+    // What the watcher sends on save, then what missingOnSave sends once the save settled and the Live Set was read.
+    const watcherSave = { type: 'project_changed', filePath: '/Music/Night Drive/Night Drive.als', projectId: 'p1', timestamp: '2026-12-24T10:00:00.000Z' };
+    const followUp = {
+      type: 'project_changed', filePath: '/Music/Night Drive/Night Drive.als', projectId: 'p1',
+      missingDependencies: ['Harmony_Maya_v2.wav', 'Soothe2 (oeksound)'], timestamp: '2026-12-24T10:00:06.500Z',
+    };
+    const expected = {
+      id: 'missing:/Music/Night Drive/Night Drive.als:Harmony_Maya_v2.wav|Soothe2 (oeksound)',
+      projectId: 'p1',
+      text: 'Night Drive was saved with 2 missing items. See which?',
+      command: MISSING_PLUGINS_COMMAND,
+      reason: 'The save of Night Drive.als reported: Harmony_Maya_v2.wav, Soothe2 (oeksound).',
+    };
+    // The plain save alone offers nothing.
+    expect(hint(feed([[watcherSave, T]]))).toBeNull();
+    // Follow-up as its own burst, after the plain save has gone quiet.
+    const late = feed([[watcherSave, T], [followUp, T + 6500]]);
+    expect(hint(late, { now: T + 6500 + SETTLE_MS })).toEqual(expected);
+    expect(hint(late, { now: T + 6500 + SETTLE_MS - 1 })).toBeNull();
+    // Follow-up inside the same burst as the plain save.
+    expect(hint(feed([[watcherSave, T], [followUp, T + 3000]]), { now: T + 3000 + SETTLE_MS })).toEqual(expected);
+  });
+
   it('offers a version comparison only when the compare route exists', () => {
     const version = { type: 'version_created', projectId: 'p1' };
     expect(matchAgentIntent(COMPARE_VERSIONS_COMMAND)).toMatchObject({ tool: 'diff_versions' });

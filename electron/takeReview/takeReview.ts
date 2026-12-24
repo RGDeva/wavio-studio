@@ -262,6 +262,12 @@ const one = (value: number) => (Math.round(value * 10) / 10).toFixed(1).replace(
 const signedOne = (value: number) => `${value > 0 ? '+' : ''}${one(value)}`;
 const duration = (seconds: number) => (seconds < 60 ? `${one(seconds)} s` : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`);
 const readable = (ms: number) => new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+/** "Dec 24, 2026, 8:02 AM to 9:40 AM" on one day, a single time when start and end share a minute, full dates otherwise. */
+const readableRange = (start: number, end: number) => {
+  if (readable(start) === readable(end)) return readable(start);
+  return new Date(start).toDateString() === new Date(end).toDateString() ? `${readable(start)} to ${clock(end)}` : `${readable(start)} to ${readable(end)}`;
+};
 const list = (names: string[], limit = 6) => names.length <= limit ? names.join(', ') : `${names.slice(0, limit).join(', ')} and ${names.length - limit} more`;
 const takeName = (file: MixFileRow) => file.file_name.replace(/\.[^.]+$/, '');
 
@@ -318,7 +324,7 @@ export async function reviewTakes(
     undated = takes.filter(take => time(take.file.modified_at) === null).length;
     if (kept.length) {
       const times = kept.map(take => time(take.file.modified_at)!);
-      window = ` from the last session (${readable(Math.min(...times))} to ${readable(Math.max(...times))}, gaps of 2 hours or less)`;
+      window = ` from the last session (${readableRange(Math.min(...times), Math.max(...times))}, gaps of 2 hours or less)`;
     }
     takes = kept;
   } else if (cutoff !== null) {

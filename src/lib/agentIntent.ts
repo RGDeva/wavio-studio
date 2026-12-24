@@ -363,6 +363,72 @@ export function matchTakeReviewIntent(command: string, now: Date = new Date()): 
   return null;
 }
 
+/** Who a hand-off note is for. "for my mix engineer" names a reader, never a project. */
+const REPORT_READER = /^(?:my|our|the|a|an) /i;
+const REPORT_DAY = String.raw`(?:the |this |my |our |today['’]s |tonight['’]s |yesterday['’]s )`;
+const REPORT_DOC = String.raw`(?:session (?:notes|report|recap|write-?up)|(?:hand-?off|handover) (?:notes?|report)|(?:notes|a report|report|a recap|recap) (?:on|from|for|of) ${REPORT_DAY}?session)`;
+const REPORT_WHEN = String.raw`(today|tonight|this morning|this evening|yesterday|last night|(?:the )?(?:last|latest) session)`;
+
+/**
+ * Session Report: "Write up session notes for Glass Harbor", "Make a session report",
+ * "Summarize today's session for my mix engineer". Previews a Markdown hand-off note; the file
+ * is written only after Approve.
+ *
+ * The rule: a request is a report when it asks for notes, a report, a recap, a write-up or a
+ * hand-off note, names a session by time (today's, yesterday's, the last session), or names who
+ * it is for (for my mix engineer). A bare "Summarize this session" or "Summarize this project"
+ * stays project_summary: a spoken answer with nothing to write.
+ */
+export function matchSessionReportIntent(command: string, now: Date = new Date()): AgentIntent | null {
+  let rest = command.trim();
+  let since: string | undefined;
+  let reader: string | undefined;
+  let m: RegExpExecArray | null;
+  // A trailing window: "…from yesterday", "…for today", "…of the last session".
+  if ((m = new RegExp(String.raw`,? (?:from|for|of|since) ${REPORT_WHEN}$`, 'i').exec(rest))) {
+    const window = takeWindow(m[1].replace(/^the /i, ''), now);
+    if (!window) return null;
+    since = window;
+    rest = rest.slice(0, m.index);
+  }
+  // A trailing reader: "…for my mix engineer", "…so my co-writer can catch up".
+  if ((m = /,? (?:for|to send to|to share with|so) ((?:my|our|the|a|an) [\p{L}\p{N} '’-]{1,40}?)(?: can (?:catch up|follow|read it|see it))?$/iu.exec(rest))) {
+    reader = m[1];
+    rest = rest.slice(0, m.index);
+  }
+  const VERB = String.raw`(?:write up|write|make|create|generate|draft|put together|prepare|prep|do|give me|get me|i need|start)`;
+  let project: string | undefined;
+  let day: string | undefined;
+  // A bare "session summary" stays project_summary; "make a session summary" asks for a document.
+  if ((m = new RegExp(String.raw`^${VERB} (?:a |the |some |my |our )?(?:quick |short )?(?:${REPORT_DOC}|session summary)(?: (?:for|on|from|about|of) (.+?))?$`, 'iu').exec(rest))
+      || (m = new RegExp(String.raw`^${REPORT_DOC}(?: (?:for|on|from|of) (.+?))?$`, 'iu').exec(rest))) {
+    project = m[1];
+    day = /\b(today|tonight|yesterday)['’]s session\b/i.exec(rest)?.[1];
+  } else if ((m = new RegExp(String.raw`^(?:summari[sz]e|recap|write up|sum up|wrap up|document) (?:the |my |our )?(today|tonight|yesterday|last night)['’]s session(?: (?:for|on|in) (.+?))?$`, 'iu').exec(rest))) {
+    day = m[1];
+    project = m[2];
+  } else if ((m = new RegExp(String.raw`^(?:summari[sz]e|recap|write up|sum up|wrap up|document) (?:the |my |our )?(last|latest) session(?: (?:for|on|in) (.+?))?$`, 'iu').exec(rest))) {
+    day = 'last session';
+    project = m[2];
+  } else if ((m = /^(?:write up|recap|wrap up|document) (?:this|the|my|our) session$/i.exec(rest))
+      || (reader && (m = /^(?:summari[sz]e|recap|sum up|write up|wrap up) (?:this|the|my|our) (?:session|project)$/i.exec(rest)))) {
+    // "Summarize this session" alone stays project_summary; naming a reader or asking for a write-up makes it a note.
+  } else {
+    return null;
+  }
+  if (project && REPORT_READER.test(project) && !reader) { reader = project; project = undefined; }
+  if (project && /^(?:this|the|my|our|current) (?:project|session)$/i.test(project)) project = undefined;
+  if (day && !since) {
+    const window = takeWindow(day, now);
+    if (!window) return null;
+    since = window;
+  }
+  const intent: AgentIntent = { tool: 'preview_session_report' };
+  if (project) intent.project = project;
+  if (since) intent.fields = { since };
+  return intent;
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -406,6 +472,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   if (/^(?:inspect|check|audit) (?:the |my |this project['’]s )?(?:missing )?dependencies$/i.test(command)) {
     return { tool: 'run_workflow', fields: { workflow: 'missing_dependency_inspection' } };
   }
+  // ── Session Report: a hand-off note, previewed first; the file is written only after Approve ──
+  const reportIntent = matchSessionReportIntent(command, now);
+  if (reportIntent) return reportIntent.project ? { ...reportIntent, project: project(reportIntent.project) } : reportIntent;
   // ── Take Review: measures the producer's own takes; never judges a performance ──
   const takeIntent = matchTakeReviewIntent(command, now);
   if (takeIntent) return takeIntent;
