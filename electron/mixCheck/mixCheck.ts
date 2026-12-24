@@ -8,7 +8,8 @@
  * sounds good or is better than a reference.
  */
 import path from 'node:path';
-import { analyzeMixFile, type BandEnergy, type MixAnalysis, type MixAnalysisFailure } from './analysis';
+import { type BandEnergy, type MixAnalysis, type MixAnalysisFailure } from './analysis';
+import { analyzeMixFileOffThread } from './analysisPool';
 import { DELIVERY_TARGETS, KNOWN_TARGET_NAMES, resolveTarget, targetOutcome, type DeliveryTarget } from './targets';
 
 /** One indexed file, as much of Studio's `files` row as Mix Check reads. */
@@ -28,7 +29,7 @@ export interface MixCheckDeps {
   projectFiles: (projectId: string) => MixFileRow[];
   /** Every indexed file in Studio's library: projects and sample folders. */
   libraryFiles: () => MixFileRow[];
-  /** Injected for tests; defaults to the real analyser. */
+  /** Injected for tests; defaults to the real analyser on a worker thread. */
   analyze?: (filePath: string) => Promise<MixAnalysis | MixAnalysisFailure>;
 }
 
@@ -206,7 +207,7 @@ async function measureRow(deps: MixCheckDeps, file: MixFileRow): Promise<Measure
   if (!MEASURABLE.test(file.file_name)) {
     return { status: 'unsupported', reason: `${file.file_name} is not WAV or AIFF. Mix Check measures uncompressed WAV and AIFF; bounce the mix as WAV and check that file.` };
   }
-  const analysis = await (deps.analyze ?? analyzeMixFile)(file.file_path);
+  const analysis = await (deps.analyze ?? analyzeMixFileOffThread)(file.file_path);
   if (analysis.status !== 'verified') {
     return { status: analysis.status, reason: analysis.status === 'unavailable' ? `${file.file_name}: ${analysis.reason} Restore it or re-render, then ask again.` : `${file.file_name}: ${analysis.reason}` };
   }
