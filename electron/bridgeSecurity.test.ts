@@ -359,6 +359,7 @@ describe('GET /v1/capabilities', () => {
       preview_session_report: [{ projectId }, { projectId, since: 'last session' }, { projectId, since: '2026-12-24T00:00:00Z' }, { projectId, reader: 'mix engineer' }],
       write_session_report: [{ projectId, approvalToken: 'approval-1' }],
       recent_insights: [{ projectId }, { projectId, limit: '5' }],
+      next_fixes: [{ projectId }],
       run_workflow: [{ projectId, workflow: 'session_preparation' }, { projectId, workflow: 'collaborator_handoff', targetDaw: 'fl-studio', author: 'Maya' },
         { projectId, workflow: 'mix_handoff', reader: 'mix engineer' },
         { projectId, runId: 'run-1', decision: 'start' }, { projectId, runId: 'run-1', decision: 'approve', approvalToken: 'approval-1' }],
@@ -382,7 +383,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
-    expect(handlers.agentCommand).toHaveBeenCalledTimes(56);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(57);
     expect(handlers.runWorkflow).toHaveBeenCalledTimes(5);
   });
 });

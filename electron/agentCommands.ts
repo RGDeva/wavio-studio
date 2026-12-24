@@ -17,6 +17,7 @@ import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
 import { buildSessionReport } from './sessionReport/sessionReport';
 import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessionReport/reportFile';
 import { MAX_PER_PROJECT, recentInsightsReceipt, type InsightSnapshot } from './insights/insightLog';
+import { MAX_FIXES, collectFixes, nextFixesReceipt, offerNextCommands, type NotesRead } from './insights/nextFixes';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -47,7 +48,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'check_delivery'
   | 'check_stems'
   | 'preview_session_report' | 'write_session_report'
-  | 'recent_insights';
+  | 'recent_insights'
+  | 'next_fixes';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -145,12 +147,17 @@ interface CommandDependencies {
   mixVersions?: MixVersionsDeps;
   /** What Bounce Insight, Stem Insight and Missing on save sent this run (insights/insightLog). Read-only, in memory. */
   insights?: (projectId: string) => InsightSnapshot;
+  /**
+   * The composer's own matcher, asked through the window (remoteIntentBridge.ts). next_fixes offers a
+   * next command only when this routes it exactly. Untrusted: its answer is compared, never run.
+   */
+  matchIntent?: (text: string) => Promise<unknown>;
   now?: () => number;
 }
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
 /** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
-const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights']);
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -203,6 +210,24 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if (!deps.insights) return { status: 'unavailable', reason: 'Studio’s insight log is unavailable.' };
       const limit = typeof args.limit === 'string' ? Math.min(Number(args.limit), MAX_PER_PROJECT) : MAX_PER_PROJECT;
       const result = recentInsightsReceipt(project.name, deps.insights(projectId), limit, now());
+      return receipt(result.summary, result.evidence);
+    }
+    if (tool === 'next_fixes') {
+      // Read-only: ranks what the insight log already holds and the published review notes say.
+      // It measures nothing and re-reads no audio or project file (insights/nextFixes.ts).
+      if (!deps.insights) return { status: 'unavailable', reason: 'Studio’s insight log is unavailable.' };
+      const snapshot = deps.insights(projectId);
+      const read = deps.reviewVersions
+        ? await deps.reviewVersions(projectId).catch(() => ({ status: 'unavailable' as const, reason: 'Published review notes are unavailable right now.' }))
+        : { status: 'unavailable' as const, reason: 'Published review notes are unavailable.' };
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      const notes: NotesRead = !('status' in read) ? { status: 'read', versions: read }
+        : read.status === 'not_found' ? { status: 'none' } : { status: 'failed', reason: read.reason.replace(/\.$/, '') };
+      const collected = collectFixes({ projectName: project.name, snapshot, notes, remote: context.remote === true });
+      const offered = await offerNextCommands(collected.items.slice(0, MAX_FIXES), deps.matchIntent);
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      const result = nextFixesReceipt(project.name, { shown: offered.items, total: collected.items.length,
+        notChecked: collected.notChecked, unchecked: offered.unchecked }, now());
       return receipt(result.summary, result.evidence);
     }
     if (INTELLIGENCE_TOOLS.has(tool)) {

@@ -39,6 +39,29 @@ const note = (commentId: string, extra: Partial<ReviewNote> = {}): ReviewNote =>
 const v3 = (notes: ReviewNote[]): ReviewVersion => ({ versionId: 'pv-3', versionNumber: 3, notes });
 
 describe('Note Insight', () => {
+  it('never reports a note it forgot for room on a project with more notes than it keeps', async () => {
+    const h = harness();
+    // One more note than the per-project cap, each with its own creation time.
+    const many = Array.from({ length: 5001 }, (_, index) => note(`c${index}`, { createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString() }));
+    for (let pass = 0; pass < 3; pass++) {
+      await h.read('p1', h.ok([v3(many)]));
+      h.advance(NOTE_RATE_MS);
+    }
+    expect(h.sent).toEqual([]);
+    // A note left after all of them is still news.
+    await h.read('p1', h.ok([v3([...many, note('fresh', { createdAt: '2026-12-24T10:00:00.000Z', text: 'new idea' })])]));
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ count: 1, notes: [{ text: 'new idea' }] });
+    // Without creation times a forgotten note is still not reported again.
+    const untimed = harness();
+    const plain = Array.from({ length: 5002 }, (_, index) => note(`u${index}`));
+    for (let pass = 0; pass < 3; pass++) {
+      await untimed.read('p1', untimed.ok([v3(plain)]));
+      untimed.advance(NOTE_RATE_MS);
+    }
+    expect(untimed.sent).toEqual([]);
+  });
+
   it('records the notes already there on the first answer and never hints about them', async () => {
     const h = harness();
     await h.read('p1', h.ok([v3([note('c1'), note('c2', { author: 'Jordan' })])]));

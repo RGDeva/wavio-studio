@@ -171,7 +171,9 @@ export function insightFromEvent(event: unknown): InsightEntry | null {
   // Only Missing on save's follow-up carries the list; a plain save event is not a finding.
   if (raw.type === 'project_changed' && 'missingDependencies' in raw) {
     const missing = names(raw.missingDependencies);
-    if (!missing?.length || !name(raw.filePath) || !validTime(raw.timestamp)) return null;
+    // An empty list is Missing on save saying a later save of the file is clean; kept so the fix
+    // list knows the older list is history.
+    if (!missing || !name(raw.filePath) || !validTime(raw.timestamp)) return null;
     return { kind: 'missing_on_save', projectId, measuredAt: raw.timestamp, fileName: path.basename(raw.filePath), missing };
   }
   return null;
@@ -231,7 +233,7 @@ const versusText = (entry: Extract<InsightEntry, { kind: 'bounce' }>) => (entry.
  * "delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (2640 runs) and 1 more",
  * the composer hint's wording. The evidence line lists every failure.
  */
-function deliveryText(delivery: BounceDelivery, all: boolean): string {
+export function deliveryText(delivery: BounceDelivery, all: boolean): string {
   const { preset, checks, fails } = delivery;
   const shown = all ? fails : fails.slice(0, 2);
   const more = fails.length - shown.length;
@@ -239,7 +241,7 @@ function deliveryText(delivery: BounceDelivery, all: boolean): string {
   return `delivery (${preset}): ${fails.length} of ${checks} ${fails.length === 1 ? 'checks fails' : 'checks fail'}: ${named}`;
 }
 
-function stemCounts(entry: Extract<InsightEntry, { kind: 'stems' }>): string {
+export function stemCounts(entry: Extract<InsightEntry, { kind: 'stems' }>): string {
   const { checks, fails, warnings, unknown } = entry;
   if (!fails.length && !warnings.length && !unknown) return `all ${checks} checks pass`;
   const parts = [fails.length ? `${fails.length} of ${checks} ${fails.length === 1 ? 'checks fails' : 'checks fail'}` : `none of ${checks} checks fail`];
@@ -280,6 +282,7 @@ function headline(entry: InsightEntry): string {
   if (entry.kind === 'samples') {
     return `${entry.samples.length} samples from your library fit (${sessionFacts(entry)}): ${entry.samples.map(sample => sample.fileName).join(', ')}`;
   }
+  if (!entry.missing.length) return `saved ${entry.fileName} with nothing missing`;
   return `saved ${entry.fileName} with ${plural(entry.missing.length, 'missing item')}`;
 }
 
@@ -301,6 +304,7 @@ function detail(entry: InsightEntry): string {
     const fits = entry.samples.map(sample => `${sample.fileName}: ${sample.matches.map(match => `${match.text} (${match.provenance}: ${match.source})`).join(', ')}`);
     return `samples that fit | ${sessionFacts(entry)} | ${fits.join('; ')} | ranked from your indexed library, nothing downloaded, generated or moved`;
   }
+  if (!entry.missing.length) return `saved with nothing missing | ${entry.fileName} | the save Studio read after one with missing items; a plugin counts as missing when no installed plugin matches its name`;
   // The event does not say which names are plugins, and plugin matches are inferred, so say so.
   return `saved with missing items | ${entry.fileName} | ${entry.missing.join(', ')} | a plugin counts as missing when no installed plugin matches its name`;
 }
@@ -308,7 +312,7 @@ function detail(entry: InsightEntry): string {
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
 /** "11:42 AM" for today, "Dec 23, 2026, 11:42 PM" otherwise, in the computer's own time zone. */
-function clock(value: string | number, now: number): string {
+export function clock(value: string | number, now: number): string {
   const at = new Date(value);
   return sameDay(at, new Date(now)) ? at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
     : at.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });

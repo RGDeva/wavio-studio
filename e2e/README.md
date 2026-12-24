@@ -26,7 +26,11 @@ Glass Harbor” sent, printed as `NOTE-DETAILS`; the run fails with `NOTE-DETAIL
 receipt is play_section's browser handoff “Sent to browser · Wavi requested mix v3 at 1:12. Press Play
 in the player. Playback isn’t verified.” with evidence `pv-e2e-3` and exactly one player URL ending
 `/project-link/e2e-v3?t=72`; for that one step the harness records the URL in place of
-`shell.openExternal`, so no browser opens, and puts it back before the commands), `app.log`. The added note is real data for the later commands too, so
+`shell.openExternal`, so no browser opens, and puts it back before the commands), `10-fix-list.png`
+(“What should I fix next?” sent once after that step, printed as `FIX-LIST` with the receipt summary; it
+should rank the master's delivery failures, Maya's open note and Lead Vox take 5, and prints
+`FIX-LIST-INCOMPLETE` naming any that are absent without failing the run; skip with `E2E_SKIP_FIX_LIST=1`;
+it is not one of the 28 transcript commands, so their counts do not change), `app.log`. The added note is real data for the later commands too, so
 “What did Maya and Jordan change?” and “Summarize this session.” now mention Maya's note on v3. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 

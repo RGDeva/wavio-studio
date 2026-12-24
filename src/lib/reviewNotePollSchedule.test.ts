@@ -121,14 +121,37 @@ describe('createReviewNotePollSchedule', () => {
     h.schedule.stop();
   });
 
-  it('focus refreshes a healthy project at once', async () => {
+  it('focus refreshes a healthy project at once when its last read is 20 s old', async () => {
     const h = harness(['a']);
     h.schedule.start();
     await advance(0);
-    await advance(5_000);
+    // The timer finds the window offline for a while (as after the computer sleeps).
+    h.state.online = false;
+    await advance(REVIEW_POLL_BASE_MS * 2 + 5_000);
+    h.state.online = true;
     h.schedule.focus();
     await advance(0);
-    expect(times(h, start)).toEqual([0, 5]);
+    expect(times(h, start)).toEqual([0, 45]);
+    h.schedule.stop();
+  });
+
+  it('never reads a project twice within 20 s, however often the window gets focus', async () => {
+    const h = harness(['a', 'b']);
+    h.schedule.start();
+    await advance(0);
+    // Ten focus events in two seconds, a little after the first read.
+    await advance(1_000);
+    for (let i = 0; i < 10; i++) { h.schedule.focus(); await advance(200); }
+    expect(h.count('a')).toBe(1);
+    expect(h.count('b')).toBe(1);
+    // Focus just before the 20 s are up waits for them, then the timer keeps the 20 s beat.
+    await advance(15_000); // t = 18 s
+    h.schedule.focus();
+    await advance(REVIEW_POLL_BASE_MS * 2 + 2_000);
+    const gaps = (id: string) => times(h, start, id).map((t, i, all) => (i ? t - all[i - 1] : t));
+    expect(gaps('a').every(gap => gap === 0 || gap >= 20)).toBe(true);
+    expect(gaps('b').every(gap => gap === 0 || gap >= 20)).toBe(true);
+    expect(times(h, start, 'a')).toEqual([0, 20, 40, 60]);
     h.schedule.stop();
   });
 

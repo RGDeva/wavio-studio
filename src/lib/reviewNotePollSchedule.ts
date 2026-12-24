@@ -12,6 +12,11 @@
  * Focus refreshes healthy projects at once (that is what focus is for) but does not cut a failing
  * project's wait short, or switching windows would undo the backoff.
  *
+ * No project is ever read twice within REVIEW_POLL_BASE_MS, whatever asks: switching windows back
+ * and forth does not add reads (Note Insight rides on these answers, so an extra read buys nothing).
+ * Focus after a long gap, such as waking the computer, still reads at once. A timer pass that
+ * reaches a project a few seconds early waits those seconds instead of skipping a whole tick.
+ *
  * Kept free of React and of the IPC bridge so the timing can be tested with fake timers.
  */
 
@@ -36,6 +41,8 @@ export interface ReviewNotePollDeps<P> {
   now?: () => number;
   setInterval?: (run: () => void, ms: number) => unknown;
   clearInterval?: (timer: unknown) => void;
+  /** Waits inside a pass, for the few seconds before a project's 20 s are up. */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface ReviewNotePollSchedule {
@@ -64,7 +71,11 @@ export function createReviewNotePollSchedule<P>(deps: ReviewNotePollDeps<P>): Re
   const now = deps.now ?? (() => Date.now());
   const every = deps.setInterval ?? ((run, ms) => setInterval(run, ms));
   const clear = deps.clearInterval ?? (timer => clearInterval(timer as ReturnType<typeof setInterval>));
+  const sleep = deps.sleep ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms)));
   const state = new Map<string, ProjectState>();
+  // When each project's last read started, whatever its outcome. Kept across reset: the spacing is
+  // about the server, which is the same for the next account.
+  const lastStarted = new Map<string, number>();
   const inFlight = new Set<string>();
   let timer: unknown = null;
   let running: Promise<void> | null = null;
@@ -87,11 +98,20 @@ export function createReviewNotePollSchedule<P>(deps: ReviewNotePollDeps<P>): Re
     const listed = new Set(projects.map(deps.idOf));
     // Projects that left the list (unlinked, deleted) take their backoff with them.
     for (const id of state.keys()) if (!listed.has(id)) state.delete(id);
+    for (const id of lastStarted.keys()) if (!listed.has(id)) lastStarted.delete(id);
     for (const project of projects) {
       if (!live()) return;
       const id = deps.idOf(project);
       if (inFlight.has(id) || !due(id, force)) continue;
+      const last = lastStarted.get(id);
+      const early = last === undefined ? 0 : last + REVIEW_POLL_BASE_MS - now();
+      if (early > DUE_SLACK_MS) continue;
+      if (early > 0) {
+        await sleep(early);
+        if (!live() || inFlight.has(id)) continue;
+      }
       inFlight.add(id);
+      lastStarted.set(id, now());
       const startedAt = now();
       let outcome: ReviewPollOutcome;
       try { outcome = await deps.poll(project); } catch { outcome = 'failed'; } finally { inFlight.delete(id); }
