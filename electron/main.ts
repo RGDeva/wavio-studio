@@ -32,6 +32,7 @@ import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import { REMOTE_READ_ONLY_TOOLS, StudioRemoteReceiver } from './remoteReceiver';
+import { createRendererIntentMatcher } from './remoteIntentBridge';
 import { RemotePoller } from './remotePoller';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
@@ -4577,6 +4578,8 @@ const remoteReceiver = new StudioRemoteReceiver({
   // The receiver narrows both to read-only tools and workflows and re-checks the pairing scope first.
   agentCommand,
   runWorkflow,
+  // A phone's typed sentence is read by the composer's matcher in the window; see remoteIntentBridge.ts.
+  matchIntent: createRendererIntentMatcher({ getWindow: () => mainWindow, ipcMain }),
   getToken: getDecryptedToken,
   getServerUrl: () => WEB_BASE,
 });

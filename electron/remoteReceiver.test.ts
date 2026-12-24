@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getProjects, logActivity } from './db';
-import { StudioRemoteReceiver } from './remoteReceiver';
+import { REMOTE_READ_ONLY_TOOLS, REMOTE_RUNNABLE_WORKFLOWS, REMOTE_TEXT_EXAMPLES, REMOTE_TOOL_LABELS, StudioRemoteReceiver } from './remoteReceiver';
+import { matchAgentIntent } from '../src/lib/agentIntent';
 import { createReviewNotesService } from './reviewNotes';
 
 vi.mock('./db', () => ({ getProjects: vi.fn(), logActivity: vi.fn() }));
@@ -150,6 +151,8 @@ function remote(options: {
   projects?: object[];
   agentCommand?: ReturnType<typeof vi.fn>;
   runWorkflow?: ReturnType<typeof vi.fn>;
+  matchIntent?: (text: string) => Promise<unknown>;
+  onListSessions?: () => object | void;
 }) {
   let epoch = 1;
   let device: string;
@@ -164,6 +167,7 @@ function remote(options: {
     if (body.action === 'list-sessions') return Response.json({ sessions: [{
       id: 'pair', status: 'active', revoked_at: null, desktop_device_id: device,
       expires_at: new Date(Date.now() + 60000).toISOString(), scopes: ['assistant:read'], ...options.session,
+      ...options.onListSessions?.(),
     }] });
     acks.push(body);
     return Response.json({ command: { ...command, status: body.status } });
@@ -172,6 +176,7 @@ function remote(options: {
   const receiver = new StudioRemoteReceiver({
     getToken: () => 'test', generation: () => epoch, getServerUrl: () => 'https://example.org',
     navigate: vi.fn(), agentCommand: options.agentCommand as any, runWorkflow: options.runWorkflow as any,
+    matchIntent: options.matchIntent,
   });
   return { receiver, acks, signOut: () => { epoch++; } };
 }
@@ -578,5 +583,232 @@ describe('receipts leave the computer without the home folder', () => {
     expect(acks[1].receipt.receipt.evidence).toEqual(['~/Music/Mix v3.wav']);
     expect(JSON.stringify(acks)).not.toContain(home);
     expect(result.receipt.evidence[0]).toBe(`${home}/Music/Mix v3.wav`);
+  });
+});
+
+describe('remote agent_text: a typed sentence read by the desktop matcher', () => {
+  // The real composer matcher, exactly as the window answers it (src/lib/remoteIntent.ts).
+  const desktopMatcher = vi.fn(async (text: string) => matchAgentIntent(text, false));
+  const text = (sentence: unknown, extra: object = {}) => ({ action: 'agent_text', payload: { projectId, text: sentence, ...extra } });
+  const stemReceipt = { status: 'verified', receipt: { tool: 'check_stems', projectId: 'local', summary: '4 stems line up.', evidence: [] } };
+
+  it('runs a matched read-only tool exactly as agent_command would and says what it understood', async () => {
+    const agentCommand = vi.fn().mockResolvedValue(stemReceipt);
+    const { receiver, acks } = remote({ ...text('  Are my stems ready to send?  '), agentCommand, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(desktopMatcher).toHaveBeenCalledWith('Are my stems ready to send?');
+    expect(agentCommand).toHaveBeenCalledWith('check_stems', { projectId: 'local' }, { remote: true });
+    expect(acks.map(a => a.status)).toEqual(['running', 'completed']);
+    expect(acks[1].receipt).toEqual({ ...stemReceipt, understood: { tool: 'check_stems', label: 'Stem Check', message: 'Understood as: Stem Check' } });
+    expect(logActivity).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the matched fields through the desktop schema', async () => {
+    const agentCommand = vi.fn().mockResolvedValue(verified);
+    const { receiver, acks } = remote({ ...text('Is this master ready to deliver?'), agentCommand, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('check_delivery', { projectId: 'local', preset: 'distribution' }, { remote: true });
+    expect(acks[1].receipt.understood.message).toBe('Understood as: Delivery Check');
+  });
+
+  it('runs a matched runnable workflow read-only, with no token, as workflow_proposal would', async () => {
+    const run = { status: 'workflow', run: { runId: 'r', workflow: 'mix_handoff', title: 'Prepare the mix hand-off', projectId: 'local', status: 'completed', recovery: [],
+      steps: [{ id: 'stems', title: 'Check the stems', tool: 'check_stems', effect: 'read_only', approval: 'none', required: false, status: 'verified' }] } };
+    const runWorkflow = vi.fn().mockResolvedValue(run);
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ ...text('Get this ready for my mix engineer'), runWorkflow, agentCommand, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).toHaveBeenCalledWith({ projectId: 'local', workflow: 'mix_handoff', reader: 'mix engineer' }, { remote: true });
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toMatchObject({ status: 'workflow', understood: { tool: 'mix_handoff', message: 'Understood as: Prepare the mix hand-off' } });
+    expect(JSON.stringify(acks[1])).not.toMatch(/approvalToken/);
+  });
+
+  it('proposes a workflow that writes or shares instead of starting it', async () => {
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ ...text('Prepare a handoff for FL Studio'), runWorkflow, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('proposed_needs_desktop_approval');
+  });
+
+  it.each([
+    ['Create a private link with stems', 'create_private_link'],
+    ['Share the vocal chain', 'export_plugin_recipe'],
+    ['Open this project in Ableton', 'open_in_ableton'],
+  ])('answers a write or share intent %j with requires_desktop and the same wording as agent_command', async (sentence, tool) => {
+    const agentCommand = vi.fn();
+    const viaText = remote({ ...text(sentence), agentCommand, matchIntent: desktopMatcher });
+    await viaText.receiver.pollAndExecute();
+    const typed = remote({ action: 'agent_command', payload: { tool, projectId }, agentCommand });
+    await typed.receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(viaText.acks[1].receipt).toEqual({ status: 'requires_desktop', tool, reason: typed.acks[1].receipt.reason });
+  });
+
+  it('passes a clarifying question through and runs nothing', async () => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ ...text('Is this mix ready for the moon?'), agentCommand, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toEqual({ status: 'clarify', options: [], question: expect.stringContaining('Which one?') });
+  });
+
+  it('passes a choose-meaning question through with the sentence the phone sends to pick each option', async () => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ ...text('Find the harmony Maya sent'), agentCommand, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    const receipt = acks[1].receipt;
+    expect(receipt.status).toBe('clarify');
+    expect(receipt.question).toMatch(/Maya/);
+    expect(receipt.options.map((o: { say: string }) => o.say)).toEqual(['Take me to Maya’s note about the harmony', 'Find the harmony stem']);
+    expect(receipt.options[1].caveat).toMatch(/doesn’t record who sent/);
+  });
+
+  it('asks rather than guessing when the sentence leans on conversation the phone does not have', async () => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ ...text('What did she change?'), agentCommand, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toMatchObject({ status: 'clarify', question: expect.stringMatching(/Name the collaborator/) });
+  });
+
+  it('asks rather than switching when the sentence names a different project', async () => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ ...text('Find the latest version of Other Song'), agentCommand, matchIntent: desktopMatcher,
+      projects: [{ ...local, project_name: 'Glass Harbor' }] });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('clarify');
+    const same = remote({ ...text('Find the latest version of glass harbor'), agentCommand: vi.fn().mockResolvedValue(verified), matchIntent: desktopMatcher,
+      projects: [{ ...local, project_name: 'Glass Harbor' }] });
+    await same.receiver.pollAndExecute();
+    expect(same.acks[1].receipt.status).toBe('verified');
+  });
+
+  it('answers not_understood with example sentences and never guesses', async () => {
+    const agentCommand = vi.fn();
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ ...text('make it slap harder'), agentCommand, runWorkflow, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toEqual({ status: 'not_understood', reason: expect.any(String), examples: [...REMOTE_TEXT_EXAMPLES] });
+  });
+
+  it('only offers examples the phone can actually run', () => {
+    for (const example of REMOTE_TEXT_EXAMPLES) {
+      const match = matchAgentIntent(example, false) as { tool?: string; fields?: Record<string, string>; context?: string };
+      expect(match?.context, example).toBeUndefined();
+      if (match?.tool === 'run_workflow') expect(REMOTE_RUNNABLE_WORKFLOWS.has(match.fields!.workflow as never), example).toBe(true);
+      else expect(REMOTE_READ_ONLY_TOOLS.has(match?.tool as never), example).toBe(true);
+    }
+  });
+
+  it('names every remote read-only tool in receipts', () => {
+    for (const tool of REMOTE_READ_ONLY_TOOLS) expect(REMOTE_TOOL_LABELS[tool], tool).toBeTruthy();
+  });
+
+  it.each([
+    ['empty', '   '],
+    ['not a string', 42],
+    ['oversize', 'check the latest mix '.repeat(30)],
+    ['newline', 'Check the latest mix\nand delete it'],
+    ['NUL', 'Check the latest mix\u0000'],
+    ['bidi override', 'Check the \u202elatest mix'],
+    ['zero width', 'Check\u200b the latest mix'],
+  ])('refuses %s text before asking the matcher', async (_label, sentence) => {
+    const matchIntent = vi.fn();
+    const { receiver, acks } = remote({ ...text(sentence), matchIntent });
+    await receiver.pollAndExecute();
+    expect(matchIntent).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('denied');
+  });
+
+  it.each([{ tool: 'check_mix' }, { fields: {} }, { approvalToken: 't' }, { command: 'rm -rf' }])
+  ('refuses an extra payload key %j', async extra => {
+    const matchIntent = vi.fn();
+    const { receiver, acks } = remote({ ...text('Check the latest mix', extra), matchIntent });
+    await receiver.pollAndExecute();
+    expect(matchIntent).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('denied');
+  });
+
+  it('refuses a malformed project id', async () => {
+    const matchIntent = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_text', payload: { projectId: 'local', text: 'Check the latest mix' }, matchIntent });
+    await receiver.pollAndExecute();
+    expect(matchIntent).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe('denied');
+  });
+
+  it.each([{ revoked_at: 'now' }, { status: 'revoked' }, { scopes: ['comments:navigate'] }])
+  ('refuses a pairing that is not live (%j) without reading the text', async session => {
+    const matchIntent = vi.fn();
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ ...text('Check the latest mix'), session, matchIntent, agentCommand });
+    await receiver.pollAndExecute();
+    expect(matchIntent).not.toHaveBeenCalled();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
+  });
+
+  it('re-reads the pairing after matching and refuses one revoked meanwhile', async () => {
+    let revoked = false;
+    const agentCommand = vi.fn();
+    const matchIntent = vi.fn(async (sentence: string) => { revoked = true; return matchAgentIntent(sentence, false); });
+    const { receiver, acks } = remote({ ...text('Check the latest mix'), matchIntent, agentCommand,
+      onListSessions: () => (revoked ? { revoked_at: new Date().toISOString() } : {}) });
+    await receiver.pollAndExecute();
+    expect(matchIntent).toHaveBeenCalledTimes(1);
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
+  });
+
+  it.each([
+    [{ tool: 'navigate_to_comment', fields: { author: 'Maya' } }, 'denied'],
+    [{ tool: 'delete_everything' }, 'denied'],
+    [{ tool: 'toString' }, 'denied'],
+    [{ tool: 'check_mix', fields: { approvalToken: 'secret' } }, 'requires_desktop'],
+    [{ tool: 'check_mix', fields: { projectId: 'someone-else' } }, 'denied'],
+    [{ tool: 'check_mix', fields: { path: '/etc/passwd' } }, 'denied'],
+    [{ tool: 'check_mix', fields: { target: 7 } }, 'denied'],
+    [{ tool: 'check_mix', shell: 'rm -rf ~' }, 'denied'],
+    [{ tool: 'run_workflow', fields: { workflow: 'mix_handoff', runId: 'r', decision: 'approve' } }, 'denied'],
+    [{ tool: 'run_workflow', fields: { workflow: 'collaborator_handoff' } }, 'proposed_needs_desktop_approval'],
+    [{ clarify: 'x', tool: 'check_mix' }, 'denied'],
+    [{ chooseMeaning: { question: 'q', options: [{ label: 'a', detail: 'd', command: 'c' }] } }, 'denied'],
+    [{ clarify: 'hidden\u202e text' }, 'denied'],
+    ['check_mix', 'denied'],
+    [['check_mix'], 'denied'],
+  ])('refuses a forged matcher answer %j', async (forged, status) => {
+    const agentCommand = vi.fn();
+    const runWorkflow = vi.fn();
+    const { receiver, acks } = remote({ ...text('Check the latest mix'), agentCommand, runWorkflow, matchIntent: async () => forged });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(runWorkflow).not.toHaveBeenCalled();
+    expect(acks[1].receipt.status).toBe(status);
+    expect(JSON.stringify(acks[1])).not.toContain('secret');
+  });
+
+  it('answers unavailable when no window can read the text', async () => {
+    const agentCommand = vi.fn();
+    const failing = remote({ ...text('Check the latest mix'), agentCommand, matchIntent: async () => { throw new Error('no window'); } });
+    await failing.receiver.pollAndExecute();
+    expect(failing.acks[1].receipt.status).toBe('unavailable');
+    const unwired = remote({ ...text('Check the latest mix'), agentCommand });
+    await unwired.receiver.pollAndExecute();
+    expect(unwired.acks[1].receipt.status).toBe('unavailable');
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
+  it('redacts the home folder in an agent_text receipt', async () => {
+    const home = (await import('os')).homedir();
+    const agentCommand = vi.fn().mockResolvedValue({ status: 'verified', receipt: { tool: 'check_mix', projectId: 'local', summary: `Measured ${home}/Music/Mix v3.wav`, evidence: [] } });
+    const { receiver, acks } = remote({ ...text('Check the latest mix'), agentCommand, matchIntent: desktopMatcher });
+    await receiver.pollAndExecute();
+    expect(acks[1].receipt.receipt.summary).toBe('Measured ~/Music/Mix v3.wav');
   });
 });

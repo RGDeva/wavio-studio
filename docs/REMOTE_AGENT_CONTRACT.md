@@ -38,7 +38,7 @@ or expired token, because the desktop treats 401 as "sign in again".
 
 | Scope | Grants |
 |---|---|
-| `assistant:read` | `agent_command` (read-only tools only) and `workflow_proposal` |
+| `assistant:read` | `agent_command` (read-only tools only), `workflow_proposal` and `agent_text` |
 
 The desktop re-reads the session (`list-sessions`) before every assistant command and
 refuses unless all of these hold: same `desktop_device_id`, `status = 'active'`,
@@ -98,6 +98,64 @@ Payload:
 - Everything else (`collaborator_handoff`, `review_note_resolution`, future workflows) comes
   back as a proposal for the producer to start in Studio.
 
+### `agent_text`
+
+The phone types a plain sentence instead of a typed tool call. Studio reads it with the same
+deterministic matcher the desktop composer uses (`matchAgentIntent` in `src/lib/agentIntent.ts`)
+and then runs it under exactly the rules above: a read-only tool runs as `agent_command` would,
+a runnable workflow runs as `workflow_proposal` would, and anything that writes, shares or needs
+approval comes back `requires_desktop` or as a proposal. Studio never guesses.
+
+Payload:
+
+```json
+{ "projectId": "<cloud project uuid>", "text": "Are my stems ready to send?" }
+```
+
+- `text` is required, trimmed, at most 500 characters, and refused (`denied`) if it holds control
+  characters, line breaks, zero-width marks or bidi overrides. `projectId` is optional (a sentence
+  such as "Find the projects I worked on this week" needs none) but must be a uuid when sent.
+  Any other key is `denied`. `natural_language_input` on the command record is not read; the
+  payload is the only input.
+- The sentence is only ever matched. It never becomes a command string, never reaches a shell
+  and is never sent to any network service: main hands it to the app's own window over a
+  dedicated IPC channel (`electron/remoteIntentBridge.ts`) and treats the answer as untrusted,
+  re-checking it against `REMOTE_READ_ONLY_TOOLS`, `REMOTE_RUNNABLE_WORKFLOWS` and the desktop
+  argument schemas. With no Studio window open, or no answer within 3 s, the receipt is `unavailable`.
+- The pairing is checked before matching and read again after matching, before anything runs.
+- A sentence that names a project other than the one selected on the phone is answered with
+  `clarify`, never switched to. A sentence that leans on an earlier conversation ("What did she
+  change?") is answered with `clarify`, since the phone has none.
+
+Extra fields on `agent_text` receipts:
+
+| Status | Shape | Meaning |
+|---|---|---|
+| any result of a matched tool or workflow | `{ ...result, understood: { tool, label, message } }` | `message` reads "Understood as: Stem Check". `tool` is the tool or workflow id. |
+| `clarify` | `{ status, question, options[{ label, detail, say, caveat? }] }` | Nothing ran. To pick an option, the phone sends its `say` text as a new `agent_text`. `options` is empty for a plain question. |
+| `not_understood` | `{ status, reason, examples[] }` | Nothing ran. `examples` are sentences the phone can run (`REMOTE_TEXT_EXAMPLES`). |
+| `denied` | `{ status, reason }` | Bad payload or text, or a matcher answer outside the allowed shapes. |
+| `unavailable` | `{ status, reason }` | No window could read the text. |
+
+Examples:
+
+```json
+> { "projectId": "…", "text": "Are my stems ready to send?" }
+< { "status": "verified", "receipt": { "tool": "check_stems", … }, "understood": { "tool": "check_stems", "label": "Stem Check", "message": "Understood as: Stem Check" } }
+
+> { "projectId": "…", "text": "Get this ready for my mix engineer" }
+< { "status": "workflow", "run": { "workflow": "mix_handoff", "steps": [ … 4 read-only steps … ] }, "understood": { "tool": "mix_handoff", "label": "Prepare the mix hand-off", "message": "Understood as: Prepare the mix hand-off" } }
+
+> { "projectId": "…", "text": "Create a private link with stems" }
+< { "status": "requires_desktop", "tool": "create_private_link", "reason": "A Project Link is visible to other people, so Studio previews it and you approve it on your computer." }
+
+> { "projectId": "…", "text": "Is this mix ready for the moon?" }
+< { "status": "clarify", "question": "Wavi has loudness references for Spotify, … Which one?", "options": [] }
+
+> { "projectId": "…", "text": "make it slap harder" }
+< { "status": "not_understood", "reason": "Studio did not recognize that request, so nothing ran.", "examples": ["Are my stems ready to send?", "Check the latest mix", …] }
+```
+
 ## Receipts
 
 Acks for the new actions use the existing ack statuses:
@@ -148,10 +206,13 @@ Previously an empty query matched everything and a miss returned the first proje
 
 ## Backend work checklist (web repo)
 
-1. Accept `agent_command` and `workflow_proposal` in the action_type check and queue endpoint.
+1. Accept `agent_command`, `workflow_proposal` and `agent_text` in the action_type check and queue endpoint.
+   For `agent_text`, cap `text` at 500 characters server-side too.
 2. Add `assistant:read` to allowed pairing scopes and to the pairing consent UI.
 3. Enforce scope server-side too before queueing (defense in depth; the desktop also checks).
 4. Render `receipt.status` values above; show `requires_desktop` and
    `proposed_needs_desktop_approval` as "Open Wavi Studio on your computer to continue".
+   For `agent_text`, show `understood.message`, render `clarify` options as buttons that send
+   their `say` text, and show `not_understood` examples as tappable suggestions.
 5. Update `find_latest_mix` and `prepare_share_link` rendering to the new shapes.
 6. Keep `last_seen_at` current on queue and return 401 for a bad token (see Background pickup).
