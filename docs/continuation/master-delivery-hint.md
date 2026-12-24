@@ -74,3 +74,12 @@ Effects on later steps: the clipped take hint still ranks above it. "What did Wa
 4. Bounce `<Song> Mix v4.wav` hot: no "Delivery" (not a master).
 5. Ask "What did Wavi notice?": the master line carries the delivery text, no paths.
 6. Sign out while a master is measuring: no hint arrives for it.
+
+## Real-app checks (edee9f3)
+- Phone e2e: ALL PASSED. 0 of 26 receipts leak a path.
+- Desktop e2e: 28 commands (23 verified, 2 need detail, 3 approvals). The hints in order were bounce (with "Versus v2"), samples, stems, master, then take 5.
+- Master hint: "New bounce in Glass Harbor: Glass Harbor Master.wav, -2.7 LUFS, true peak 0.0 dBTP (over -1 dBTP), 10460 clipped runs. Versus v3: about the same loudness, true peak about the same. Delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (10460 runs) and 1 more. Details?"
+- In the same run, check_delivery on Mix v3 answered "3 of 9 checks fail: mono (stereo expected), clipping (8800 runs) and true peak (+0.0 dBTP, limit -1.0)". That is the same preset, check count and fragment wording.
+- The first run caught a fixture mistake: the staged master was byte-identical to Mix v3, and Bounce Insight correctly skipped content it had already measured. The fixture now uses its own tone.
+- The master and the mixes share the title "Glass Harbor", so the master is compared with v3. compare_mix_versions groups them the same way.
+- The companion phrase is wavi-agent #24.
