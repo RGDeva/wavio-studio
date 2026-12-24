@@ -84,7 +84,10 @@ Acks for the new actions use the existing ack statuses:
 | `proposed_needs_desktop_approval` | `{ status, workflow, title, note?, steps[], approvalsNeeded[{id,title}], desktopOnlySteps[{id,title}], reason }` | Nothing ran. `steps` omit `status` because no run exists. |
 
 Receipts may include local file names or ids as evidence. They go only to the signed-in
-owner's backend record, the same place existing receipts go.
+owner's backend record, the same place existing receipts go. Before acking, the desktop
+replaces the user's home folder with `~` in every receipt string (`redactHomePaths`), so a
+path reads `~/Music/Glass Harbor Project/Bounces/Mix v3.wav` and never carries the OS
+account name. Paths outside the home folder (an external drive) are sent as they are.
 
 ## Changed receipts for existing actions
 
