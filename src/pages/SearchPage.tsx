@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Search, X, FolderOpen, Music2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatBytes } from '../lib/utils';
@@ -14,7 +14,6 @@ export function SearchPage({ visible }: { visible?: boolean }) {
   const [dawPaths, setDawPaths] = useState<Record<string, string>>({});
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>|null>(null);
 
   useEffect(() => { if (visible) setTimeout(() => inputRef.current?.focus(), 80); }, [visible]);
 
@@ -22,21 +21,27 @@ export function SearchPage({ visible }: { visible?: boolean }) {
     api.settings.get('dawPaths').then((d) => { if (d) setDawPaths(d); });
   }, []);
 
-  const runSearch = useCallback(async (q: string, f: Filter) => {
-    if (!q.trim()) { setResults([]); return; }
-    setLoading(true);
-    try {
-      const raw = await api.files.search(q);
-      setResults(f === 'all' ? raw : raw.filter((r:any) => r.file_type === f));
-    } catch { setResults([]); }
-    setLoading(false);
-  }, []);
+  useEffect(() => {
+    setResults([]);
+    setLoading(!!query.trim());
+    if (!query.trim()) return;
 
-  const onChange = (q: string) => {
-    setQuery(q);
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => runSearch(q, filter), 280);
-  };
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await api.files.search(query);
+        if (active) setResults(filter === 'all' ? rows : rows.filter(row => row.file_type === filter));
+      } catch {
+        if (active) setResults([]);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }, 280);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query, filter]);
 
   const configuredDaws = Object.entries(dawPaths).filter(([, v]) => !!v);
 
@@ -50,14 +55,14 @@ export function SearchPage({ visible }: { visible?: boolean }) {
       <div className="flex-shrink-0 px-6 pt-6 pb-4 border-b border-hairline space-y-3">
         <div className="relative">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-fg-quaternary pointer-events-none" />
-          <input ref={inputRef} value={query} onChange={e => onChange(e.target.value)}
+          <input ref={inputRef} value={query} onChange={e => setQuery(e.target.value)}
             placeholder="Search by name, BPM, key, project…"
             className="w-full bg-layer-2 border border-hairline-strong rounded-xl pl-11 pr-10 py-3 text-sm text-white placeholder-white/25 focus:outline-none focus:border-primary/40 transition-all" />
-          {query && <button onClick={() => { setQuery(''); setResults([]); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-quaternary hover:text-fg-tertiary"><X className="w-4 h-4" /></button>}
+          {query && <button onClick={() => setQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-quaternary hover:text-fg-tertiary"><X className="w-4 h-4" /></button>}
         </div>
         <div className="flex gap-1.5">
           {FILTERS.map(f => (
-            <button key={f} onClick={() => { setFilter(f); runSearch(query, f); }}
+            <button key={f} onClick={() => setFilter(f)}
               className={`px-2.5 py-1 rounded-lg text-meta font-medium border transition-all ${filter===f?'bg-primary/20 text-primary border-primary/30':'text-fg-quaternary border-hairline-strong hover:text-fg-tertiary'}`}>
               {f.toUpperCase()}
             </button>
