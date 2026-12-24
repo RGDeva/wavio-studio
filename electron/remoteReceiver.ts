@@ -108,6 +108,13 @@ export const REMOTE_RUNNABLE_WORKFLOWS: ReadonlySet<WorkflowId> = new Set<Workfl
 /** A refusal whose message is safe to send back to the phone. */
 class RemoteRefusal extends Error {}
 
+/** A non-2xx answer from /api/remote. The background poll reads `status` to tell a 401 from a 5xx. */
+export class RemoteApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 type ProjectRow = { id: string; project_name?: string; daw_type?: string; cloud_id?: string; sync_status?: string; modified_at?: string };
 type ProjectMatch =
   | { status: 'found'; project: ProjectRow }
@@ -185,6 +192,11 @@ export class StudioRemoteReceiver {
       .slice(0, 16);
   }
 
+  /** The id this desktop pairs and polls under, so the background poll only counts its own pairings. */
+  get desktopDeviceId(): string {
+    return this.deviceId;
+  }
+
   private async callApi(action: string, body: Record<string, unknown> = {}): Promise<any> {
     const token = this.opts.getToken();
     if (!token) {
@@ -200,9 +212,16 @@ export class StudioRemoteReceiver {
       },
       body: JSON.stringify({ action, ...body }),
     });
-    const data = await resp.json();
+    let data: any;
+    try {
+      data = await resp.json();
+    } catch (error) {
+      // A proxy 502 page is not JSON. Keep its status so the caller can back off instead of crashing.
+      if (resp.ok) throw error;
+      data = {};
+    }
     if (!resp.ok) {
-      throw new Error(data.error || `Remote API error (${resp.status})`);
+      throw new RemoteApiError(data?.error || `Remote API error (${resp.status})`, resp.status);
     }
     return data;
   }
