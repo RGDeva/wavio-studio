@@ -119,6 +119,13 @@ export function createTakeInsight(deps: TakeInsightDeps): TakeInsight {
   const lastSent = new Map<string, number>();
   const held = new Map<string, Held>();
   let floor = deps.now();
+  /**
+   * When each take folder was first reported this run. A folder added to Studio mid-session is
+   * scanned at once, and the takes already in it were recorded before Studio was watching: they
+   * belong to review_takes, not to a "just landed" hint. Only files written after the folder was
+   * first seen (and after Studio start or the last reset) count as new.
+   */
+  const firstSeen = new Map<string, number>();
   let generation = 0;
   // One folder at a time, like Stem Insight: the pool queues background jobs behind user checks
   // but cannot pre-empt a running one, so a producer waits at most one take measurement.
@@ -221,7 +228,8 @@ export function createTakeInsight(deps: TakeInsightDeps): TakeInsight {
     if (!watch || started !== generation) return;
     const entries = await listFolder(dir);
     if (started !== generation || waiting.get(dir) !== watch) return;
-    const fresh = (entries ?? []).filter(entry => entry.mtimeMs >= floor - MTIME_GRACE_MS && !done.has(fileKey(watch.projectId, path.join(dir, entry.name), entry)));
+    const since = Math.max(floor, firstSeen.get(dir) ?? floor);
+    const fresh = (entries ?? []).filter(entry => entry.mtimeMs >= since - MTIME_GRACE_MS && !done.has(fileKey(watch.projectId, path.join(dir, entry.name), entry)));
     const previous = watch.sizes;
     watch.sizes = new Map(fresh.map(entry => [entry.name, entry.size]));
     // Same size at two looks a settle apart: the DAW has stopped writing it.
@@ -251,6 +259,7 @@ export function createTakeInsight(deps: TakeInsightDeps): TakeInsight {
     handle(event) {
       const candidate = takeCandidate(event);
       if (!candidate) return;
+      if (!firstSeen.has(candidate.dir)) firstSeen.set(candidate.dir, deps.now());
       let watch = waiting.get(candidate.dir);
       if (!watch) {
         watch = { projectId: candidate.projectId, timer: null, sizes: new Map(), looks: 0, indexTries: 0 };
@@ -272,6 +281,7 @@ export function createTakeInsight(deps: TakeInsightDeps): TakeInsight {
       reported.clear();
       history.clear();
       lastSent.clear();
+      firstSeen.clear();
       floor = deps.now();
     },
   };

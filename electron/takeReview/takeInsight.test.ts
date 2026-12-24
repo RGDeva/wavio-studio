@@ -239,6 +239,27 @@ describe('take insight', () => {
     expect(h.sent).toEqual([]);
   });
 
+  it('leaves takes already in a folder added mid-session to review_takes, and flags takes recorded into it after', async () => {
+    const h = harness();
+    // Recorded before the folder was added, but after Studio started: the first event for the
+    // folder comes from the add's scan, a few seconds later.
+    const takePath = h.pathOf('Recordings/Lead Vox take 1.wav');
+    writeFileSync(takePath, take(1.2));
+    utimesSync(takePath, Date.now() / 1000, Date.now() / 1000);
+    h.index('Recordings/Lead Vox take 1.wav');
+    await vi.advanceTimersByTimeAsync(5000);
+    h.insight.handle({ type: 'dependency_found', filePath: takePath, projectId: 'p1', timestamp: 'x' });
+    await h.settle();
+    expect(h.analyze).not.toHaveBeenCalled();
+    expect(h.sent).toEqual([]);
+    // A take recorded into that folder afterwards is new.
+    h.land('Recordings/Lead Vox take 2.wav', take(1.2));
+    await h.settle();
+    expect(h.sent).toHaveLength(1);
+    expect(JSON.stringify(h.sent[0])).toContain('Lead Vox take 2');
+    expect(JSON.stringify(h.sent[0])).not.toContain('Lead Vox take 1');
+  });
+
   it('only looks at audio inside a known project', () => {
     expect(takeCandidate({ type: 'dependency_found', filePath: '/a/Recordings/Vox take 1.wav', projectId: 'p1' })).toEqual({ projectId: 'p1', dir: '/a/Recordings' });
     expect(takeCandidate({ type: 'bounce_detected', filePath: '/a/Bounces/Vox take 1.aif', projectId: 'p1' })).not.toBeNull();

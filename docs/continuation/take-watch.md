@@ -86,3 +86,12 @@ The fixture takes 1 to 4 are written before launch, so they are older than the f
 5. Record two more clipped takes within a minute. You should get one combined hint at the one-minute mark, not two.
 6. Sign out or switch account while a take is being measured. No hint should appear for it, and `What did Wavi notice?` should be empty after signing back in.
 7. While a take is being measured, run `Check the latest mix`. It should not be noticeably delayed.
+
+## Integration review fix: takes already in an added folder stay quiet
+
+The first real-app run showed takes 1 to 4 as a new-take hint ahead of the bounce hint. The fixture writes those takes just before Studio launches, and the cutoff was only "since Studio started" with a 1 s grace. The same thing would happen to a producer who adds a folder of takes recorded minutes ago. Each take folder now has its own cutoff, the moment Studio first saw it: takes already there when the folder is added go to review_takes, and takes recorded into it afterwards are flagged. A new test fails without the change and passes with it.
+
+Real-app desktop e2e after the fix: exit 0, 28 commands (23 verified, 2 need detail, 3 approvals). The hints read:
+- Bounce: "New bounce in Glass Harbor: Glass Harbor Mix v3.wav, -2.9 LUFS, true peak 0.0 dBTP (over -1 dBTP), 8800 clipped runs."
+- Take: "New Lead Vox take in Glass Harbor: Clipped: Lead Vox take 5."
+- "What did Wavi notice?" listed 6 things, the new take first.
