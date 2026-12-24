@@ -122,6 +122,21 @@ async function run() {
     assert.equal(await button('Glass Harbor Mix v1.wav').count(), 0);
     await capture('filtered');
     await win.getByLabel('Search library').fill('');
+    await button('Advanced search').click();
+    const search = win.getByPlaceholder('Search by name, BPM, key, project…');
+    await search.fill('Mix v2');
+    await button('MP3').click();
+    // Wait past the 280ms typing debounce to catch stale unfiltered results.
+    await win.waitForTimeout(600);
+    await capture('advanced-filter');
+    await win.getByText('No results for "Mix v2"').waitFor({ timeout: 2000 });
+    await button('WAV').click();
+    await win.getByText('Glass Harbor Mix v2.wav', { exact: true }).filter({ visible: true }).first().waitFor();
+    await search.fill('Mix');
+    await search.locator('..').getByRole('button').click();
+    await win.waitForTimeout(600);
+    assert.equal(await win.getByTitle('Reveal in Finder').filter({ visible: true }).count(), 0);
+    await button('Browse').click();
     await openProject();
     await button('Share').click();
     await win.getByRole('button', { name: 'Review', pressed: true }).waitFor();
