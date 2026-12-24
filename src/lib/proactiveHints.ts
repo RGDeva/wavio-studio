@@ -25,11 +25,24 @@ export type HintEvent = {
   missingDependencies?: unknown;
   // Only on 'bounce_insight': what Studio measured on this computer after the render settled.
   insight?: BounceMeasurement & { fileName: string; measuredAt?: string };
+  // Only on 'stem_insight': what Stem Check found in a stem export folder once it went quiet.
+  stems?: StemMeasurement;
   receivedAt: number;
 };
 
 /** The headline numbers the main process measured for one render. Never estimated. */
 export type BounceMeasurement = { integratedLufs: number; truePeakDbtp: number; clipRuns: number };
+
+/** Stem Check's counts for one export folder (electron/mixCheck/stemInsight.ts). Never estimated. */
+export type StemMeasurement = {
+  folder: string;
+  key: string;
+  files: number;
+  checks: number;
+  fails: string[];
+  warnings: string[];
+  unknown: number;
+};
 
 export type ProactiveHint = {
   id: string;
@@ -43,9 +56,19 @@ export type ProactiveHint = {
 export type HintQuiet = { busy: boolean; approvalPending: boolean; choicePending: boolean; inputHasText: boolean };
 
 export const BOUNCE_INSIGHT_TYPE = 'bounce_insight';
+export const STEM_INSIGHT_TYPE = 'stem_insight';
 export const CHECK_MIX_COMMAND = 'Check the latest mix';
 export const MISSING_PLUGINS_COMMAND = 'Which plugins am I missing?';
 export const COMPARE_VERSIONS_COMMAND = 'Compare this version with the previous one';
+/** "Details?" on a stem hint runs check_stems on exactly that folder. See matchStemCheckIntent. */
+export const stemsCommand = (folder: string) => `Check the stems in \u201c${folder}\u201d`;
+
+// Priorities, highest first. Stems 4: the stem hint only exists once Stem Check has finished, so it
+// is always a concrete result, and a stem export is the hand-off step that usually follows the final
+// bounce, about files that are going to someone else. It ranks above bounce 3 so it is not hidden
+// behind a bounce from the same burst; the bounce hint comes back once it is dismissed or answered.
+// Then version 2 and missing 1, unchanged.
+const PRIORITY = { stems: 4, bounce: 3, version: 2, missing: 1 } as const;
 
 // A DAW render or save writes several files within a few seconds. Wait until the
 // burst has gone quiet, then speak once about the most useful thing in it.
@@ -103,6 +126,32 @@ function parseInsight(raw: Record<string, unknown>): HintEvent['insight'] {
   return { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt: typeof measuredAt === 'string' ? measuredAt : undefined };
 }
 
+function parseStems(raw: Record<string, unknown>): StemMeasurement | undefined {
+  const count = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+  const texts = (value: unknown) => (Array.isArray(value) && value.every(item => typeof item === 'string' && item) ? value as string[] : null);
+  const { folder, key, files, checks, unknown } = raw;
+  const fails = texts(raw.fails), warnings = texts(raw.warnings);
+  if (typeof folder !== 'string' || !folder || typeof key !== 'string' || !key) return undefined;
+  if (!count(files) || !count(checks) || !count(unknown) || !fails || !warnings || checks < 1) return undefined;
+  if (fails.length + warnings.length + unknown > checks) return undefined;
+  return { folder, key, files, checks, fails, warnings, unknown };
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+/**
+ * The measured part of a stem hint: "1 of 8 checks fails: clipping (Drums.wav, 3 runs)" when
+ * something fails, warnings next, and "all 8 checks pass" only when every check passed.
+ */
+export function formatStemMeasurement(stems: StemMeasurement): string {
+  const { checks, fails, warnings, unknown } = stems;
+  if (fails.length) return `${fails.length} of ${checks} ${fails.length === 1 ? 'checks fails' : 'checks fail'}: ${fails.join('; ')}`;
+  const parts = [`none of the ${checks} checks fail`];
+  if (warnings.length) parts.push(`${plural(warnings.length, 'warning')}: ${warnings.join('; ')}`);
+  if (unknown) parts.push(`${unknown} not measured`);
+  return warnings.length || unknown ? parts.join(', ') : `all ${checks} checks pass`;
+}
+
 /** Turns raw IPC payloads into stamped events, dropping anything malformed. Keeps the history short. */
 export function recordEvent(events: HintEvent[], payload: unknown, now: number): HintEvent[] {
   if (!payload || typeof payload !== 'object') return events;
@@ -122,6 +171,10 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
     // An insight without real numbers or a project to match is useless; drop it instead of guessing.
     event.insight = parseInsight(raw);
     if (!event.insight || !event.projectId) return events;
+  }
+  if (event.type === STEM_INSIGHT_TYPE) {
+    event.stems = parseStems(raw);
+    if (!event.stems || !event.projectId) return events;
   }
   return [...events, event].filter(row => now - row.receivedAt <= EXPIRE_MS).slice(-MAX_EVENTS);
 }
@@ -167,7 +220,7 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
     const reason = `Studio saw ${file} land in an export folder${name ? ` for ${name}` : ''}.`;
     const insight = insightFor(event, insights);
     // Same id either way, so a dismissal or an answer covers the plain and the measured wording alike.
-    return { priority: 3, at: event.receivedAt, hint: {
+    return { priority: PRIORITY.bounce, at: event.receivedAt, hint: {
       id: `bounce:${event.filePath}`,
       projectId: known,
       text: insight ? `${lead}, ${formatBounceMeasurement(insight)}. Details?` : `${lead}. Check it?`,
@@ -175,9 +228,21 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
       reason: insight ? `${reason} Measured on this computer after the render finished.` : reason,
     } };
   }
+  // Unlike a bounce insight this is news of its own: the stem files themselves raise no hint.
+  if (event.type === STEM_INSIGHT_TYPE && event.stems && hasRoute(stemsCommand(event.stems.folder))) {
+    const { stems } = event;
+    const where = `${plural(stems.files, 'file')} in ${stems.folder}`;
+    return { priority: PRIORITY.stems, at: event.receivedAt, hint: {
+      id: `stems:${event.projectId}:${stems.folder}:${stems.key}`,
+      projectId: known,
+      text: `${name ? `New stems in ${name}: ${where}` : `New stems: ${where}`}, ${formatStemMeasurement(stems)}. Details?`,
+      command: stemsCommand(stems.folder),
+      reason: `Studio checked the stems in ${stems.folder} on this computer after the export went quiet.`,
+    } };
+  }
   // A version hint needs a real project to compare in, so an unknown project gets none.
   if (event.type === 'version_created' && known && hasRoute(COMPARE_VERSIONS_COMMAND)) {
-    return { priority: 2, at: event.receivedAt, hint: {
+    return { priority: PRIORITY.version, at: event.receivedAt, hint: {
       id: versionKey(event),
       projectId: known,
       text: `New version of ${name} saved. Compare it with the previous one?`,
@@ -190,7 +255,7 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
     if (!missing.length) return null;
     const file = fileName(event.filePath);
     const count = `${missing.length} missing ${missing.length === 1 ? 'item' : 'items'}`;
-    return { priority: 1, at: event.receivedAt, hint: {
+    return { priority: PRIORITY.missing, at: event.receivedAt, hint: {
       id: `missing:${event.filePath}:${[...missing].sort().join('|')}`,
       projectId: known,
       text: name ? `${name} was saved with ${count}. See which?` : `${file} was saved with ${count}. See which?`,
