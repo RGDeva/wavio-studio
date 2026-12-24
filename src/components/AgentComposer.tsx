@@ -362,6 +362,20 @@ export function AgentComposer() {
     hasRoute: command => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; },
   });
   const line = pickSuggestion(proactive, suggestion, shownProject, quiet);
+  // A hint is answered once its command runs, typed or clicked; it should not keep asking.
+  const settleAnsweredHint = (command: string) => {
+    const waiting = deriveHint(hintEvents, {
+      now: Date.now(), projects, dismissed: dismissedHints,
+      quiet: { busy: false, approvalPending: false, choicePending: false, inputHasText: false },
+      hasRoute: text => { const intent = matchAgentIntent(text); return !!intent && 'tool' in intent; },
+    });
+    if (!waiting) return;
+    const asked = matchAgentIntent(command);
+    const offered = matchAgentIntent(waiting.command);
+    if (asked && offered && 'tool' in asked && 'tool' in offered && asked.tool === offered.tool) {
+      setDismissedHints(current => new Set(current).add(waiting.id));
+    }
+  };
   const control = 'rounded-md border border-border bg-surface px-2 py-1.5 text-xs text-foreground';
   return (
     <section aria-label="Wavi Agent" className="shrink-0 border-t border-border bg-background px-4 py-3">
@@ -374,7 +388,7 @@ export function AgentComposer() {
             </button>}
           </div>
         )}
-        <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (!latest?.approval) submit(); }}>
+        <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (!latest?.approval) { settleAnsweredHint(input); submit(); } }}>
           <label className="text-xs font-semibold text-foreground" htmlFor="wavi-agent-input">Wavi Agent</label>
           <input id="wavi-agent-input" ref={inputRef} value={input} maxLength={500} onChange={event => setInput(event.target.value)}
             className="min-w-40 flex-1 rounded-md border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline focus-visible:outline-accent"

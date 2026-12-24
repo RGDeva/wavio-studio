@@ -4,9 +4,10 @@
 const { _electron } = require('playwright');
 const path = require('path'), fs = require('fs'), zlib = require('zlib');
 // One second of a 16-bit mono sine so Studio's audio analysis has real samples to read.
-function sineWav(hz) {
-  const rate = 44100, frames = rate, data = Buffer.alloc(frames * 2);
-  for (let i = 0; i < frames; i++) data.writeInt16LE(Math.round(Math.sin(2 * Math.PI * hz * i / rate) * 12000), i * 2);
+function sineWav(hz, seconds = 1, drive = 0.37) {
+  const rate = 44100, frames = rate * seconds, data = Buffer.alloc(frames * 2);
+  // drive above 1 clips at full scale, like an overdriven master.
+  for (let i = 0; i < frames; i++) data.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(Math.sin(2 * Math.PI * hz * i / rate) * 32767 * drive))), i * 2);
   const header = Buffer.alloc(44);
   header.write('RIFF', 0); header.writeUInt32LE(36 + data.length, 4); header.write('WAVE', 8); header.write('fmt ', 12);
   header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22); header.writeUInt32LE(rate, 24);
@@ -16,7 +17,7 @@ function sineWav(hz) {
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
-  'Check Lead Vox.wavi-recipe.json for REAPER'];
+  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140'];
 (async () => {
   const appDir = process.argv[2], out = process.argv[3];
   const home = path.join(out, 'home');
@@ -54,6 +55,16 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
   }
   await win.waitForTimeout(8000);
   await win.screenshot({ path: path.join(out, '02-project.png') });
+  // A bounce lands while Studio is open, as it would when the producer renders from the DAW.
+  // Hot enough to clip so Mix Check has something real to report.
+  if (!process.env.E2E_SKIP_BOUNCE) {
+    fs.mkdirSync(path.join(project, 'Bounces'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v3.wav'), sineWav(440, 10, 1.15));
+    await win.waitForTimeout(9000);
+    const hint = await win.locator('section[aria-label="Wavi Agent"]').innerText().catch(() => '');
+    console.log('HINT', hint.replace(/\s+/g, ' ').slice(0, 300));
+    await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, '03-bounce-hint.png') });
+  }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];
   for (const [index, command] of commands.entries()) {

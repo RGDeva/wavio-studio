@@ -445,5 +445,8 @@ describe('remote allowlist covers the newer read-only tools', () => {
     expect(REMOTE_READ_ONLY_TOOLS.has('find_samples')).toBe(true);
     expect(REMOTE_READ_ONLY_TOOLS.has('check_plugin_recipe')).toBe(true);
     expect(REMOTE_READ_ONLY_TOOLS.has('export_plugin_recipe')).toBe(false);
+    // Mix Check only measures indexed audio, so a phone may ask whether the mix is ready.
+    expect(REMOTE_READ_ONLY_TOOLS.has('check_mix')).toBe(true);
+    expect(REMOTE_READ_ONLY_TOOLS.has('compare_mix_to_reference')).toBe(true);
   });
 });
