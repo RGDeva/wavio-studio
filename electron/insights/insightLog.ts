@@ -2,7 +2,7 @@
  * Insight log: the proactive findings Studio already measured this run, kept so a producer
  * away from the computer can ask "What did Wavi notice?" from the phone.
  *
- * Bounce Insight, Stem Insight, Missing on save and Sample Insight only send their events to the renderer,
+ * Bounce Insight, Stem Insight, Take Insight, Missing on save and Sample Insight only send their events to the renderer,
  * where a hint fades after a few minutes. This keeps a short copy of each event as it is
  * sent, newest first and per project. It stores only what the event carried (file names,
  * counts, measured numbers, the time it was measured), never re-measures and never fills a
@@ -24,6 +24,8 @@ export type InsightEntry =
   | Base & { kind: 'bounce'; fileName: string; integratedLufs: number; truePeakDbtp: number; clipRuns: number }
   | Base & { kind: 'stems'; folder: string; files: number; checks: number; fails: string[]; warnings: string[]; unknown: number }
   | Base & { kind: 'missing_on_save'; fileName: string; missing: string[] }
+  // Take names as Take Review gives them (no path, no extension) and Take Review's own problem labels.
+  | Base & { kind: 'takes'; source: string; takes: Array<{ name: string; problems: string[] }> }
   | Base & {
     kind: 'samples';
     // The session facts Sample Scout ranked against, with the project manifest's provenance.
@@ -86,6 +88,23 @@ function sampleEntry(raw: Record<string, unknown>, projectId: string): InsightEn
   };
 }
 
+/** Take Insight reports only these Take Review labels; anything else is not a take finding. */
+const TAKE_PROBLEMS = ['Clipped', 'Too quiet', 'Very short', 'Inconsistent level'];
+
+/** Take Insight's payload, or null when anything is missing. At least one take, each with a known problem. */
+function takeEntry(raw: Record<string, unknown>, projectId: string): InsightEntry | null {
+  const { source, measuredAt } = raw;
+  if (!name(source) || !validTime(measuredAt) || !Array.isArray(raw.takes) || !raw.takes.length) return null;
+  const takes: Array<{ name: string; problems: string[] }> = [];
+  for (const item of raw.takes) {
+    const row = record(item);
+    const problems = row ? names(row.problems) : null;
+    if (!row || !name(row.name) || !baseName(row.name) || !problems?.length || !problems.every(label => TAKE_PROBLEMS.includes(label))) return null;
+    takes.push({ name: baseName(row.name), problems });
+  }
+  return { kind: 'takes', projectId, measuredAt, source: source.trim(), takes };
+}
+
 /** The log entry for one watcher event, or null when it is not an insight or is malformed. */
 export function insightFromEvent(event: unknown): InsightEntry | null {
   if (!event || typeof event !== 'object') return null;
@@ -105,6 +124,7 @@ export function insightFromEvent(event: unknown): InsightEntry | null {
     return { kind: 'stems', projectId, measuredAt, folder, files, checks, fails, warnings, unknown };
   }
   if (raw.type === 'sample_insight') return sampleEntry(raw, projectId);
+  if (raw.type === 'take_insight') return takeEntry(raw, projectId);
   // Only Missing on save's follow-up carries the list; a plain save event is not a finding.
   if (raw.type === 'project_changed' && 'missingDependencies' in raw) {
     const missing = names(raw.missingDependencies);
@@ -176,9 +196,18 @@ function sessionFacts(entry: Extract<InsightEntry, { kind: 'samples' }>): string
     .filter(Boolean).join('; ');
 }
 
+/** "Clipped: Lead Vox take 3, Lead Vox take 5; Too quiet: Lead Vox take 4", in Take Review's label order. */
+export function takeProblems(takes: Array<{ name: string; problems: string[] }>): string {
+  return TAKE_PROBLEMS.map(label => {
+    const named = takes.filter(take => take.problems.includes(label)).map(take => take.name);
+    return named.length ? `${label}: ${named.join(', ')}` : '';
+  }).filter(Boolean).join('; ');
+}
+
 function headline(entry: InsightEntry): string {
   if (entry.kind === 'bounce') return `new bounce ${entry.fileName} (${bounceNumbers(entry)})`;
   if (entry.kind === 'stems') return `new stems in ${entry.folder} (${stemCounts(entry)})`;
+  if (entry.kind === 'takes') return `new ${entry.source} ${entry.takes.length === 1 ? 'take' : 'takes'} to check (${takeProblems(entry.takes)})`;
   if (entry.kind === 'samples') {
     return `${entry.samples.length} samples from your library fit (${sessionFacts(entry)}): ${entry.samples.map(sample => sample.fileName).join(', ')}`;
   }
@@ -192,6 +221,7 @@ function detail(entry: InsightEntry): string {
       ...(entry.fails.length ? [`fails: ${entry.fails.join('; ')}`] : []),
       ...(entry.warnings.length ? [`warnings: ${entry.warnings.join('; ')}`] : [])].join(' | ');
   }
+  if (entry.kind === 'takes') return `new takes | ${entry.source} | ${takeProblems(entry.takes)} | measured as Take Review measures; Wavi measures level, clipping and noise, not performance`;
   if (entry.kind === 'samples') {
     const fits = entry.samples.map(sample => `${sample.fileName}: ${sample.matches.map(match => `${match.text} (${match.provenance}: ${match.source})`).join(', ')}`);
     return `samples that fit | ${sessionFacts(entry)} | ${fits.join('; ')} | ranked from your indexed library, nothing downloaded, generated or moved`;
