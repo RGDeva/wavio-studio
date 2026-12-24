@@ -250,3 +250,20 @@ describe('cross-DAW and link phrasing parity with Wavi Agent', () => {
     expect(matchAgentIntent('Show me how this link performed.')).toEqual({ tool: 'link_listener_analytics' });
   });
 });
+
+describe('plugin chain recipes', () => {
+  it('routes sharing a chain to an export preview with the spoken track', () => {
+    expect(matchAgentIntent('Share the vocal chain.')).toEqual({ tool: 'export_plugin_recipe', fields: { track: 'vocal' } });
+    expect(matchAgentIntent('Export the plugin chain on the vocal track')).toEqual({ tool: 'export_plugin_recipe', fields: { track: 'vocal' } });
+    expect(matchAgentIntent('export the fx chain from Lead Vox')).toEqual({ tool: 'export_plugin_recipe', fields: { track: 'Lead Vox' } });
+    expect(matchAgentIntent('Share the plugin chain.')).toEqual({ clarify: expect.stringContaining('Which track') });
+  });
+
+  it('routes rebuild and check questions to the read-only check, with the DAW resolved', () => {
+    expect(matchAgentIntent('Can I rebuild this chain in FL Studio?')).toEqual({ tool: 'check_plugin_recipe', context: 'recipe', fields: { targetDaw: 'fl-studio' } });
+    expect(matchAgentIntent('Check this recipe for REAPER')).toEqual({ tool: 'check_plugin_recipe', context: 'recipe', fields: { targetDaw: 'reaper' } });
+    expect(matchAgentIntent('can I rebuild the vocal chain in Logic?')).toEqual({ tool: 'check_plugin_recipe', fields: { track: 'vocal', targetDaw: 'logic' } });
+    expect(matchAgentIntent('Check Lead Vox.wavi-recipe.json for Pro Tools')).toEqual({ tool: 'check_plugin_recipe', fields: { path: 'Lead Vox.wavi-recipe.json', targetDaw: 'pro-tools' } });
+    expect(matchAgentIntent('Can I rebuild this chain in Bitwig?')).toEqual({ clarify: expect.stringContaining('which DAW') });
+  });
+});

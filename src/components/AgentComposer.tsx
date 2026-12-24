@@ -41,6 +41,8 @@ export function AgentComposer() {
   const lastNote = useRef<{ projectId: string; commentId: string; text: string; author: string } | null>(null);
   // Only names Studio verified (a note author or a Room sender) ever become the referent of “she” or “they”.
   const lastCollaborator = useRef<{ projectId: string; name: string } | null>(null);
+  // The recipe file the last verified export wrote, so “check this recipe for REAPER” has a real target.
+  const lastRecipe = useRef<{ projectId: string; path: string } | null>(null);
   const recentProject = useRef('');
   const answeredChoices = useRef(new Set<number>());
   const target = project || active;
@@ -68,6 +70,7 @@ export function AgentComposer() {
       running.current = false;
       lastNote.current = null;
       lastCollaborator.current = null;
+      lastRecipe.current = null;
       recentProject.current = '';
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
@@ -147,6 +150,9 @@ export function AgentComposer() {
       const handoff = playerHandoffReceipt(result, action.arguments.position);
       if (result.status === 'verified' && 'receipt' in result) {
         if (typeof projectId === 'string') recentProject.current = projectId;
+        if (action.tool === 'export_plugin_recipe' && result.receipt.filePath && typeof projectId === 'string') {
+          lastRecipe.current = { projectId, path: result.receipt.filePath };
+        }
         update(id, 'Verified', result.receipt.summary, result.receipt.evidence, undefined, result.receipt.filePath);
       } else if (result.status === 'seek_verified') {
         if (typeof projectId === 'string') recentProject.current = projectId;
@@ -246,6 +252,13 @@ export function AgentComposer() {
       }
       fields.author = reference.author;
     }
+    if (intent.context === 'recipe') {
+      if (!lastRecipe.current || lastRecipe.current.projectId !== projectId) {
+        update(id, 'Failed', 'Which recipe? Export one first (“Share the vocal chain”), or name the file, like “Check Lead Vox.wavi-recipe.json for REAPER”.');
+        return;
+      }
+      fields.path = lastRecipe.current.path;
+    }
     if (intent.context === 'versionPair') {
       if (projectId !== target || !pair[0] || !pair[1] || pair[0] === pair[1]) {
         if (!target && projectId) setProject(projectId);
@@ -309,7 +322,7 @@ export function AgentComposer() {
           <div aria-live="polite" className="mb-2 text-xs text-muted-foreground">
             <strong className="text-foreground">{latest.stages.at(-1)}</strong>{latest.message && ` · ${latest.message}`}
             {latest.filePath && <button type="button" className="ml-2 underline" onClick={() => void api.shell.revealInFinder(latest.filePath!)}>
-              Reveal WAV
+              {latest.filePath.toLowerCase().endsWith('.wav') ? 'Reveal WAV' : 'Reveal file'}
             </button>}
           </div>
         )}

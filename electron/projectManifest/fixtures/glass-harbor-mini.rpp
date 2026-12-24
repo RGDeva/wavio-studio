@@ -5,9 +5,11 @@
     NAME "Lead Vox"
     <FXCHAIN
       SHOW 0
+      BYPASS 0 0 0
       <VST "VST3: Pro-Q 3 (FabFilter)" "FabFilter Pro-Q 3.vst3" 0 "" 1234<56789> ""
         ZXE=
       >
+      BYPASS 1 0 0
       <JS "utility/volume" ""
         0 - - - -
       >
