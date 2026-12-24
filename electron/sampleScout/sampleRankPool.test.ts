@@ -182,8 +182,8 @@ describe('sample rank pool', () => {
     await hanging.rank(projectId, manifest);
     const controller = new AbortController();
     const pending = hanging.rank('hang', manifest, { signal: controller.signal });
-    await vi.waitFor(() => expect(hanging.stats().running).toBe(1));
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // The worker is already ready, so once the job is running the abort always finds a worker to stop.
+    await vi.waitFor(() => expect(hanging.stats()).toMatchObject({ running: 1, workersReady: 1 }), { timeout: 5000 });
     controller.abort();
     expect(await pending).toEqual({ status: 'unavailable', reason: RANK_CANCELLED });
     expect(hanging.stats()).toMatchObject({ running: 0, workersTerminated: 1 });
