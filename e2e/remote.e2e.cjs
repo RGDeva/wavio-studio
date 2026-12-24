@@ -158,6 +158,17 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     check(receiptOf(smuggled).status === 'requires_desktop', 'an approval token sent from the phone is refused');
     check(!fs.existsSync(notesDir), 'no session notes file exists after the write attempt');
 
+    // The one-ask hand-off from the phone: the same checks run, the note comes back as text, nothing is saved.
+    const handoff = await run('mix_handoff workflow', { workflow: 'mix_handoff', projectId: cloud.id, reader: 'mix engineer' }, sessionId, 'workflow_proposal');
+    const handoffRun = receiptOf(handoff).run;
+    const handoffSteps = handoffRun?.steps ?? [];
+    check(handoffSteps.length === 4 && handoffSteps.every(step => step.effect === 'read_only'),
+      'mix_handoff runs from the phone as 4 read-only steps', handoffSteps.map(step => `${step.tool}:${step.status}`).join(', ') || handoff.raw.slice(0, 300));
+    check(handoffSteps.find(step => step.tool === 'check_stems')?.status === 'verified' && /mix engineer/.test(handoff.raw),
+      'the phone gets the stem check and the note text for the mix engineer');
+    check(!/approvalToken|confirmTool/.test(handoff.raw) && !fs.existsSync(notesDir),
+      'the phone hand-off carries no approval token and writes nothing to disk');
+
     // ── refusals ──
     const unknown = await run('unknown tool', { tool: 'delete_everything', projectId: cloud.id, fields: {} });
     check(receiptOf(unknown).status === 'denied', 'an unknown tool is refused', receiptOf(unknown).reason);
