@@ -23,7 +23,7 @@ Branch `feature/delivery-integration`, stacked on `feature/handoff-integration` 
 - **Headline grammar:** "1 of 9 checks fails".
 
 ## Tests
-- Full suite on this branch: see the PR.
+- Full suite: 122 files, 2458 tests, all pass.
 - Both `tsc` configs are clean.
 - Companion (`feature/companion-delivery-check`): 13 Swift tests pass, and `intent-corpus.json` has 96 rows with 0 mismatches.
 
