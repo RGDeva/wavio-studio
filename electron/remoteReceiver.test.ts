@@ -231,7 +231,7 @@ describe('remote agent_command', () => {
     const agentCommand = vi.fn().mockResolvedValue(verified);
     const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'project_summary', projectId }, agentCommand });
     await receiver.pollAndExecute();
-    expect(agentCommand).toHaveBeenCalledWith('project_summary', { projectId: 'local' });
+    expect(agentCommand).toHaveBeenCalledWith('project_summary', { projectId: 'local' }, { remote: true });
     expect(acks.map(a => a.status)).toEqual(['running', 'completed']);
     expect(acks[1].receipt).toEqual(verified);
     expect(logActivity).toHaveBeenCalledTimes(1);
@@ -251,7 +251,7 @@ describe('remote agent_command', () => {
     const agentCommand = vi.fn().mockResolvedValue(verified);
     const ok = remote({ action: 'agent_command', payload: { tool: 'compare_mix_versions', projectId, fields: { from: 'v2', to: 'v3' } }, agentCommand });
     await ok.receiver.pollAndExecute();
-    expect(agentCommand).toHaveBeenCalledWith('compare_mix_versions', { projectId: 'local', from: 'v2', to: 'v3' });
+    expect(agentCommand).toHaveBeenCalledWith('compare_mix_versions', { projectId: 'local', from: 'v2', to: 'v3' }, { remote: true });
     expect(ok.acks[1]).toMatchObject({ status: 'completed', receipt: verified });
     agentCommand.mockClear();
     const bad = remote({ action: 'agent_command', payload: { tool: 'compare_mix_versions', projectId, fields: { path: '/tmp/x.wav' } }, agentCommand });
@@ -264,7 +264,7 @@ describe('remote agent_command', () => {
     const agentCommand = vi.fn().mockResolvedValue(verified);
     const ok = remote({ action: 'agent_command', payload: { tool: 'cross_daw_blockers', projectId, fields: { targetDaw: 'reaper' } }, agentCommand });
     await ok.receiver.pollAndExecute();
-    expect(agentCommand).toHaveBeenCalledWith('cross_daw_blockers', { projectId: 'local', targetDaw: 'reaper' });
+    expect(agentCommand).toHaveBeenCalledWith('cross_daw_blockers', { projectId: 'local', targetDaw: 'reaper' }, { remote: true });
     agentCommand.mockClear();
     for (const fields of [{ unknown: 'x' }, { targetDaw: 7 }, { projectId: 'other' }, ['x']]) {
       const bad = remote({ action: 'agent_command', payload: { tool: 'cross_daw_blockers', projectId, fields }, agentCommand });
@@ -278,7 +278,7 @@ describe('remote agent_command', () => {
     const agentCommand = vi.fn().mockResolvedValue({ status: 'verified', receipt: { tool: 'list_recent_projects', projectId: '', summary: 'x', evidence: [] } });
     const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'list_recent_projects' }, agentCommand });
     await receiver.pollAndExecute();
-    expect(agentCommand).toHaveBeenCalledWith('list_recent_projects', {});
+    expect(agentCommand).toHaveBeenCalledWith('list_recent_projects', {}, { remote: true });
     expect(acks[1].receipt.status).toBe('verified');
   });
 
@@ -467,5 +467,38 @@ describe('remote allowlist covers the newer read-only tools', () => {
   it('lets the phone ask what changed between mix versions, which only measures indexed renders', async () => {
     const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
     expect(REMOTE_READ_ONLY_TOOLS.has('compare_mix_versions')).toBe(true);
+  });
+
+  it('lets the phone read a session report but never write one', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('preview_session_report')).toBe(true);
+    expect(REMOTE_READ_ONLY_TOOLS.has('write_session_report')).toBe(false);
+  });
+
+  it('runs preview_session_report as a remote read, and refuses the write as desktop-only', async () => {
+    const report = { status: 'verified', receipt: { tool: 'preview_session_report', projectId: 'local', summary: 'Session report for Glass Harbor. Nothing was written.', evidence: ['# Session notes: Glass Harbor'] } };
+    const agentCommand = vi.fn().mockResolvedValue(report);
+    const read = remote({ action: 'agent_command', payload: { tool: 'preview_session_report', projectId, fields: { since: 'last session' } }, agentCommand });
+    await read.receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('preview_session_report', { projectId: 'local', since: 'last session' }, { remote: true });
+    expect(read.acks[1]).toMatchObject({ status: 'completed', receipt: report });
+    agentCommand.mockClear();
+    const write = remote({ action: 'agent_command', payload: { tool: 'write_session_report', projectId, fields: { approvalToken: 'token' } }, agentCommand });
+    await write.receiver.pollAndExecute();
+    expect(write.acks[1].receipt).toMatchObject({ status: 'requires_desktop', tool: 'write_session_report' });
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
+  it('never forwards an approval token to or from the phone, even if a report preview carried one', async () => {
+    const agentCommand = vi.fn().mockResolvedValue({ status: 'preview', approval: { token: 'secret-token', summary: 'Write session notes?' } });
+    const leaked = remote({ action: 'agent_command', payload: { tool: 'preview_session_report', projectId }, agentCommand });
+    await leaked.receiver.pollAndExecute();
+    expect(leaked.acks[1].receipt).toMatchObject({ status: 'requires_desktop' });
+    expect(JSON.stringify(leaked.acks)).not.toContain('secret-token');
+    agentCommand.mockClear();
+    const sent = remote({ action: 'agent_command', payload: { tool: 'preview_session_report', projectId, fields: { approvalToken: 'x' } }, agentCommand });
+    await sent.receiver.pollAndExecute();
+    expect(sent.acks[1].receipt).toMatchObject({ status: 'requires_desktop' });
+    expect(agentCommand).not.toHaveBeenCalled();
   });
 });

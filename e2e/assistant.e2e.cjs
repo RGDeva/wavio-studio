@@ -17,7 +17,7 @@ function sineWav(hz, seconds = 1, drive = 0.37) {
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
-  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140', 'Which vocal takes clipped?', 'Review the vocal takes', 'Compare this mix to the last version', 'Did the new bounce get louder?'];
+  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140', 'Which vocal takes clipped?', 'Review the vocal takes', 'Compare this mix to the last version', 'Did the new bounce get louder?', 'Make a session report', 'approve:'];
 (async () => {
   const appDir = process.argv[2], out = process.argv[3];
   const home = path.join(out, 'home');
