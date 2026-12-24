@@ -246,6 +246,8 @@ export interface WaviAPI {
     pollStatus: () => Promise<RemotePollStatus>;
     listReferenceTakes: (reviewStatus?: 'pending' | 'approved' | 'rejected') => Promise<any[]>;
     reviewReferenceTake: (takeId: string, decision: 'approved' | 'rejected', notes?: string) => Promise<any>;
+    /** Answers main's request to read a phone's typed sentence. The answer is re-validated in main. */
+    onMatchIntent?: (handler: (text: string) => unknown) => void;
   };
   shell: {
     openPath: (p: string) => Promise<void>;

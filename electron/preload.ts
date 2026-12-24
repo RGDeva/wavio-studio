@@ -155,6 +155,17 @@ contextBridge.exposeInMainWorld('waviAPI', {
     pollNow: () => ipcRenderer.invoke('remote:pollNow'),
     pollStatus: () => ipcRenderer.invoke('remote:pollStatus'),
     listReferenceTakes: (reviewStatus?: string) => ipcRenderer.invoke('remote:listReferenceTakes', reviewStatus),
+    // Main asks the window to read a phone's sentence with the composer's matcher. The request id
+    // stays here, so the page can only answer the request it was given. Registering again replaces the handler.
+    onMatchIntent: (handler: (text: string) => unknown) => {
+      ipcRenderer.removeAllListeners('remote:match-intent');
+      ipcRenderer.on('remote:match-intent', (_event, message: { requestId?: unknown; text?: unknown }) => {
+        if (typeof message?.requestId !== 'string' || typeof message.text !== 'string') return;
+        let result: unknown = null;
+        try { result = handler(message.text) ?? null; } catch { result = null; }
+        ipcRenderer.send('remote:match-intent-result', { requestId: message.requestId, result });
+      });
+    },
     reviewReferenceTake: (takeId: string, decision: string, notes?: string) =>
       ipcRenderer.invoke('remote:reviewReferenceTake', takeId, decision, notes),
   },
