@@ -84,6 +84,8 @@ export default defineConfig({
       'electron/stagingSmoke.test.ts',
       'src/lib/collaborationView.test.ts',
       'src/lib/roomActions.test.ts',
+      'src/lib/liveRoom.test.ts',
+      'src/lib/roomTake.test.ts',
       'src/lib/designSystem.test.ts',
       'electron/coreWorkflow.integration.test.ts',
       'electron/restoreAdoption.test.ts',

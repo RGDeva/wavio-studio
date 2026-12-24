@@ -123,7 +123,7 @@
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
-        "NSMicrophoneUsageDescription": "Wavi Studio uses the microphone for on-device commands when you choose to record."
+        "NSMicrophoneUsageDescription": "Wavi Studio uses the microphone for commands, local takes and Room voice chat. Other participants hear you when you unmute."
       },
       "target": [
         {
