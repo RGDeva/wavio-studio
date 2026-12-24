@@ -1,5 +1,14 @@
 # Open-source decisions
 
+## Two-person Live Room — keep direct WebRTC
+
+Local LiveKit 1.14.1 and livekit-client 2.26.3 (Apache-2.0) added a server
+without lowering the median synthetic one-way pulse onset: 103 ms for
+both paths over seven pulses each in isolated Chromium. Neither ships.
+This is not a network, microphone, Room notification or playhead measurement.
+Direct ICE may fail across NAT. Revisit relay coverage, larger rooms and
+server-side moderation before expanding. See Web docs/LIVE_ROOM.md.
+
 ## Sample audition — defer Signalsmith Stretch
 
 Evaluated the official web build `signalsmith-stretch@1.3.2` (MIT per npm,
