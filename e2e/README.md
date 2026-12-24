@@ -30,8 +30,9 @@ Live seek and FL Studio actions report their honest unavailable states.
 ## Studio Remote run
 
 `e2e/remote.e2e.cjs` uses the same fixture and launch (`e2e/lib.cjs`), pairs from Settings,
-Remote, then acts as the phone against the mock and clicks "Check pending commands" so Studio
-runs each command through its own receiver and executor. Restart `mock-api.cjs` before each
+Remote, then acts as the phone against the mock. Studio picks each command up through its
+background poll (one case still clicks "Check pending commands") and runs it through its own
+receiver and executor. Restart `mock-api.cjs` before each
 run: it keeps pairings and cloud links in memory.
 
 ```sh

@@ -10,6 +10,14 @@ declare global {
   }
 }
 
+/** Mirrors RemotePollStatus in electron/remotePoller.ts. */
+export interface RemotePollStatus {
+  state: 'listening' | 'waiting_for_phone' | 'no_pairing' | 'sign_in_again' | 'signed_out' | 'suspended' | 'stopped';
+  lastCheckedAt: number | null;
+  nextCheckAt: number | null;
+  consecutiveErrors: number;
+}
+
 export interface WatchedFolder {
   path: string;
   available: boolean;
@@ -234,6 +242,8 @@ export interface WaviAPI {
     listSessions: () => Promise<any[]>;
     revokeSession: (sessionId: string) => Promise<any>;
     pollNow: () => Promise<{ processed: number }>;
+    /** Background pickup of phone commands, read from main. No network call. */
+    pollStatus: () => Promise<RemotePollStatus>;
     listReferenceTakes: (reviewStatus?: 'pending' | 'approved' | 'rejected') => Promise<any[]>;
     reviewReferenceTake: (takeId: string, decision: 'approved' | 'rejected', notes?: string) => Promise<any>;
   };
@@ -474,7 +484,7 @@ const remoteUnavailable = async (): Promise<never> => { throw new Error('Remote 
 const _stub: WaviAPI = {
   remote: {
     createPairing: remoteUnavailable, listSessions: remoteUnavailable, revokeSession: remoteUnavailable,
-    pollNow: remoteUnavailable, listReferenceTakes: remoteUnavailable, reviewReferenceTake: remoteUnavailable,
+    pollNow: remoteUnavailable, pollStatus: remoteUnavailable, listReferenceTakes: remoteUnavailable, reviewReferenceTake: remoteUnavailable,
   },
   auth: { getToken: _noop, setToken: _noop, clearToken: _noop },
   copilot: { toggle: _noop, getContext: _noop, runTool: _noop, chat: _noop, confirmTool: _noop },

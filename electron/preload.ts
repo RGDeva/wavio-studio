@@ -153,6 +153,7 @@ contextBridge.exposeInMainWorld('waviAPI', {
     listSessions: () => ipcRenderer.invoke('remote:listSessions'),
     revokeSession: (sessionId: string) => ipcRenderer.invoke('remote:revokeSession', sessionId),
     pollNow: () => ipcRenderer.invoke('remote:pollNow'),
+    pollStatus: () => ipcRenderer.invoke('remote:pollStatus'),
     listReferenceTakes: (reviewStatus?: string) => ipcRenderer.invoke('remote:listReferenceTakes', reviewStatus),
     reviewReferenceTake: (takeId: string, decision: string, notes?: string) =>
       ipcRenderer.invoke('remote:reviewReferenceTake', takeId, decision, notes),

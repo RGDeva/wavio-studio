@@ -1,6 +1,6 @@
 import { checkpointStatus, inviteDraft, saveCheckpoint, type InviteDraft } from './checkpoints';
 import { getDb } from './db';
-import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
+import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage, powerMonitor } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { execFile } from 'child_process';
@@ -30,6 +30,7 @@ import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import { StudioRemoteReceiver } from './remoteReceiver';
+import { RemotePoller } from './remotePoller';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
@@ -277,6 +278,8 @@ const missingOnSave = createMissingOnSave({
   log: message => mainLog(message),
 });
 let syncAgent: SyncAgent | null = null;
+// Background pickup of phone commands. Assigned at module scope below, next to the receiver.
+let remotePoller: RemotePoller | null = null;
 let tray: Tray | null = null;
 let _trayRebuildTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -690,6 +693,10 @@ app.whenReady().then(async () => {
       // Token corrupt — user will re-auth
     }
   }
+  // Pick up phone commands while paired. Asleep, the network is gone, so pause and check once on wake.
+  remotePoller?.refresh();
+  powerMonitor.on('suspend', () => remotePoller?.suspend());
+  powerMonitor.on('resume', () => remotePoller?.resume());
 
   // Step 4 (cont): Start services — all folder scanning deferred below
   const storedMaxConcurrent = store.get('maxConcurrent', 2) as number;
@@ -1078,6 +1085,7 @@ app.whenReady().then(async () => {
 // Gracefully close watchers BEFORE Node/Electron tears down — prevents
 // fsevents native module SIGABRT on mutex cleanup race.
 app.on('before-quit', async (e) => {
+  remotePoller?.quit();
   if (watcherManager) {
     e.preventDefault();
     unregisterCopilot();
@@ -1307,6 +1315,7 @@ async function handleDeepLink(url: string) {
     store.set('authToken', toStore);
     captureAccountId(accountId, finalToken);
     syncAgent?.setAuthToken(finalToken);
+    remotePoller?.refresh();
     authLog('token-stored', { ...describeToken(finalToken), encrypted: safeStorage.isEncryptionAvailable() });
     // Signal renderer that auth succeeded; send token so renderer can set authed=true.
     // The renderer does NOT store the token on disk — that is main process responsibility.
@@ -1552,6 +1561,7 @@ function clearDesktopSession() {
   currentAccountId = null;
   agentSelectedProjectId = null;
   plCoordinator.bumpGeneration();
+  remotePoller?.stop('signed_out'); // the generation bump already voids any check in flight
   savedSkills.invalidate();
   assistantLinkRefs.clear(); // every assistant link ref dies with the session
   multiplayerRefs.clear();   // …as does every pmember_/pcontrib_ handle
@@ -4529,10 +4539,23 @@ const remoteReceiver = new StudioRemoteReceiver({
   getServerUrl: () => WEB_BASE,
 });
 
-ipcMain.handle('remote:createPairing', (_e, ttlHours?: number) => remoteReceiver.createPairing(ttlHours));
+// Uses only the receiver's existing calls (list-sessions, poll-commands, ack-command), never a new endpoint.
+const poller = new RemotePoller({ receiver: remoteReceiver, getToken: getDecryptedToken, generation: plCoordinator.generation });
+remotePoller = poller;
+
+ipcMain.handle('remote:createPairing', async (_e, ttlHours?: number) => {
+  const pairing = await remoteReceiver.createPairing(ttlHours);
+  poller.refresh(); // watch for the phone to claim it
+  return pairing;
+});
 ipcMain.handle('remote:listSessions', () => remoteReceiver.listSessions());
-ipcMain.handle('remote:revokeSession', (_e, sessionId: string) => remoteReceiver.revokeSession(sessionId));
-ipcMain.handle('remote:pollNow', () => remoteReceiver.pollAndExecute());
+ipcMain.handle('remote:revokeSession', async (_e, sessionId: string) => {
+  const session = await remoteReceiver.revokeSession(sessionId);
+  poller.refresh(); // stops at once if that was the last pairing
+  return session;
+});
+ipcMain.handle('remote:pollNow', () => poller.checkNow());
+ipcMain.handle('remote:pollStatus', () => poller.status());
 ipcMain.handle('remote:listReferenceTakes', (_e, reviewStatus?: 'pending' | 'approved' | 'rejected') =>
   remoteReceiver.listReferenceTakes(reviewStatus),
 );

@@ -9,6 +9,31 @@ Transport is unchanged: the desktop polls `poll-commands` over authenticated HTT
 acks with `ack-command`. No local port is opened. Every new action is claimed first with
 a `running` ack, exactly like `play_comment`, so two desktops or two polls cannot run it twice.
 
+## Background pickup (when the desktop polls)
+
+The desktop now polls on its own while paired (`electron/remotePoller.ts`); the manual
+"Check pending commands" button stays. It uses only calls that already exist: `list-sessions`
+to decide whether to poll, then `poll-commands` and `ack-command` through the same
+`pollAndExecute` path, so per-command pairing re-validation, the read-only allowlist and the
+token and generation checks are unchanged.
+
+- Polls only while signed in and while `list-sessions` returns a pairing for this desktop
+  that is `active`, unrevoked, unexpired and holds `assistant:read`. A `pending` pairing this
+  desktop created in the last 10 minutes is watched (`list-sessions` only) until the phone claims it.
+- About every 5 s while the pairing was active in the last 3 minutes (`last_seen_at`, a command
+  run, or a start, wake or manual check), otherwise every 30 s. Plus or minus 20 percent jitter.
+- Network errors, 5xx and other failures back off exponentially from 10 s, capped at 2 minutes.
+  A 401 from any call stops the poll until the next sign-in or manual check.
+- Never overlaps itself or the manual button. Stops on sign-out or token change (generation
+  bump), when the last assistant pairing is revoked or expires, and on quit. Pauses on system
+  suspend and checks once on resume.
+
+Load on the backend, per paired desktop: at most 2 requests per 5 s while active
+(`list-sessions` plus `poll-commands`), 2 per 30 s when idle, none while paused.
+Backend asks: keep `last_seen_at` current when the phone queues a command, so the desktop
+uses the fast interval while someone is using the phone; answer 401 (not 403) for an invalid
+or expired token, because the desktop treats 401 as "sign in again".
+
 ## New session scope
 
 | Scope | Grants |
@@ -121,3 +146,4 @@ Previously an empty query matched everything and a miss returned the first proje
 4. Render `receipt.status` values above; show `requires_desktop` and
    `proposed_needs_desktop_approval` as "Open Wavi Studio on your computer to continue".
 5. Update `find_latest_mix` and `prepare_share_link` rendering to the new shapes.
+6. Keep `last_seen_at` current on queue and return 401 for a bad token (see Background pickup).

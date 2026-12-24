@@ -68,7 +68,7 @@ still works, no receipt contains the home path, Activity lists the remote comman
 3. Settings, Remote, Generate Pairing Code. On the phone, signed in as the same owner, open
    `/remote`, enter the code within 5 minutes and opt in to assistant access.
 4. From the phone run Check mix, Compare versions, Review takes, Find samples, Session report;
-   then ask to save the report. On the Mac click "Check pending commands" (there is no
-   background poll in this build). Expect receipts on the phone, paths shown as `~/...`, and
+   then ask to save the report. Studio picks them up on its own within about 5 s
+   (background poll, see docs/continuation/remote-poll.md). Expect receipts on the phone, paths shown as `~/...`, and
    "Open Wavi Studio on your computer" for the save, with no `Wavi Notes` file created.
 5. Revoke the pairing on the Mac, queue a command from the phone, check: it must be refused.
