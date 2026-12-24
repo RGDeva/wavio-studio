@@ -142,6 +142,24 @@ const isPlainObject = (value: unknown): value is Record<string, unknown> =>
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
+/**
+ * Replace the user's home folder with `~` in every string of a receipt before it leaves this
+ * computer. Executor evidence carries absolute paths, which would put the OS account name and
+ * folder layout in the cloud record; the phone only needs the path below home. Sync uploads
+ * send basenames for the same reason. Only a whole path segment matches, so `/Users/sam` never
+ * rewrites `/Users/samantha`.
+ */
+export function redactHomePaths<T>(value: T, home: string = os.homedir()): T {
+  const root = home.replace(/[\\/]+$/, '');
+  if (!root || root.length < 2) return value;
+  const pattern = new RegExp(root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?=[\\\\/]|$)', 'g');
+  const walk = (item: unknown): unknown => typeof item === 'string' ? item.replace(pattern, '~')
+    : Array.isArray(item) ? item.map(walk)
+    : isPlainObject(item) ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)]))
+    : item;
+  return walk(value) as T;
+}
+
 interface ReceiverOptions {
   getToken: () => string | null;
   getServerUrl: () => string;
@@ -456,13 +474,13 @@ export class StudioRemoteReceiver {
         status: 'failed',
         errorMessage: cmd.action_type === 'play_comment'
           ? 'Navigation not confirmed. Check pairing permissions and select a specific project and comment.'
-          : error instanceof RemoteRefusal ? error.message : 'Execution failed',
+          : error instanceof RemoteRefusal ? redactHomePaths(error.message) : 'Execution failed',
       });
       return;
     }
 
     if (!current()) return;
-    await this.callApi('ack-command', { commandId: cmd.id, status: 'completed', receipt });
+    await this.callApi('ack-command', { commandId: cmd.id, status: 'completed', receipt: redactHomePaths(receipt) });
     if (!current()) return;
     logActivity({
       id: crypto.randomUUID(),

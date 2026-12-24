@@ -26,3 +26,18 @@ better-sqlite3 rebuilt for Electron (`npx electron-rebuild -f -w better-sqlite3`
 Limits: no plugin scan on Linux, so plugin checks report "not scanned"; the fixture WAVs are
 placeholders without audio metadata, so they are not counted as indexed stems; no DAW runs, so
 Live seek and FL Studio actions report their honest unavailable states.
+
+## Studio Remote run
+
+`e2e/remote.e2e.cjs` uses the same fixture and launch (`e2e/lib.cjs`), pairs from Settings,
+Remote, then acts as the phone against the mock and clicks "Check pending commands" so Studio
+runs each command through its own receiver and executor. Restart `mock-api.cjs` before each
+run: it keeps pairings and cloud links in memory.
+
+```sh
+xvfb-run -a node e2e/remote.e2e.cjs "$PWD" /tmp/wavi-remote-e2e
+```
+
+Output: `remote-transcript.txt` (PASS/FAIL per assertion and the raw command JSON the phone
+read back), `remote-NN-*.png`, `app.log`. Exits 1 on any failed assertion. The phone side is
+served on `POST /__e2e/phone`, a test-only path: the real phone endpoints live in the web repo.
