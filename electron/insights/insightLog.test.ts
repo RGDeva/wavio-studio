@@ -35,6 +35,12 @@ const takes = (projectId: string, measuredAt = at(14, 20)) => ({
   takes: [{ name: 'Lead Vox take 5', problems: ['Clipped'] }, { name: 'Lead Vox take 6', problems: ['Too quiet', 'Inconsistent level'] }],
 });
 
+/** What electron/collabNotes/noteInsight.ts sends for new notes from one collaborator. */
+const notes = (projectId: string, measuredAt = at(14, 40)) => ({
+  type: 'note_insight', projectId, key: 'n1', author: 'Maya', versionId: 'pv-3', versionNumber: 3, count: 3, measuredAt,
+  notes: [{ seconds: 72, text: 'vocal too loud in the chorus' }, { seconds: 160, text: 'kick masks the bass' }],
+});
+
 describe('insight log', () => {
   it('keeps only well-formed insight events and never a full path', () => {
     expect(insightFromEvent(bounce('p1', 'Mix v3.wav'))).toEqual({ kind: 'bounce', projectId: 'p1', measuredAt: at(11, 42),
@@ -260,5 +266,23 @@ describe('recent_insights receipt', () => {
     const signedOut = createAgentCommandExecutor({ session: () => null, project: () => ({ name: 'G', source: '/g.als' }),
       versions: () => [], files: () => [], package: async () => null, insights: projectId => log.snapshot(projectId) });
     expect(await signedOut('recent_insights', { projectId: 'p1' })).toMatchObject({ status: 'denied' });
+  });
+
+  it('keeps a collaborator note insight by display name, version number, moments and short text only, and says it in the receipt', () => {
+    expect(insightFromEvent(notes('p1'))).toEqual({ kind: 'notes', projectId: 'p1', measuredAt: at(14, 40), author: 'Maya', versionNumber: 3, count: 3,
+      notes: [{ seconds: 72, text: 'vocal too loud in the chorus' }, { seconds: 160, text: 'kick masks the bass' }] });
+    // No version id, comment id, email or account id is kept.
+    expect(JSON.stringify(insightFromEvent(notes('p1')))).not.toContain('pv-3');
+    // A long text is cut again here, whatever the sender did.
+    const long = insightFromEvent({ ...notes('p1'), notes: [{ seconds: 1, text: 'x'.repeat(200) }] });
+    expect(long && long.kind === 'notes' && Array.from(long.notes[0].text)).toHaveLength(60);
+    for (const bad of [{ author: '' }, { versionNumber: 0 }, { count: 0 }, { count: 1 }, { notes: [] }, { notes: [{ seconds: -1, text: 'x' }] }, { measuredAt: 'soon' }]) {
+      expect(insightFromEvent({ ...notes('p1'), ...bad })).toBeNull();
+    }
+    const log = createInsightLog({ now: () => NOW });
+    log.record(notes('p1'));
+    const receipt = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(receipt.summary).toBe(`Since 2:40 PM Wavi noticed 1 thing in Glass Harbor: Maya left 3 notes on published v3 (1:12 \u201cvocal too loud in the chorus\u201d, 2:40 \u201ckick masks the bass\u201d and 1 more). ${LOG_SCOPE}`);
+    expect(receipt.evidence).toEqual([`2:40 PM | review notes | Maya | published v3 | 1:12 \u201cvocal too loud in the chorus\u201d, 2:40 \u201ckick masks the bass\u201d and 1 more | new since Studio's previous read of the published review notes; text cut at 60 characters`]);
   });
 });

@@ -32,6 +32,8 @@ export type HintEvent = {
   sampleFit?: SampleFit;
   // Only on 'take_insight': new takes Take Review would flag, measured once each stopped growing.
   takes?: TakeProblems;
+  // Only on 'note_insight': new published review notes from a collaborator, found by Note Insight.
+  noteNews?: NoteNews;
   receivedAt: number;
 };
 
@@ -82,6 +84,20 @@ export type SampleFit = {
  */
 export type TakeProblems = { source: string; key: string; takes: Array<{ name: string; problems: string[] }> };
 
+/**
+ * What Note Insight (electron/collabNotes/noteInsight.ts) found: new notes one collaborator left on
+ * one published version, by the display name the review-notes read returned. At most two moments
+ * with their text already cut to about 60 characters; `count` covers the rest.
+ */
+export type NoteNews = {
+  key: string;
+  author: string;
+  versionId: string;
+  versionNumber: number;
+  notes: Array<{ seconds: number; text: string }>;
+  count: number;
+};
+
 export type ProactiveHint = {
   id: string;
   // Null when the event's project is not one the composer knows. The hint then names the file only.
@@ -89,6 +105,9 @@ export type ProactiveHint = {
   text: string;
   command: string;
   reason: string;
+  // Only on a note hint: the published version and moment its Details plays. The composer adds the
+  // version id to play_section when the producer sends exactly this command, so it plays that version.
+  section?: { position: string; versionId: string };
 };
 
 export type HintQuiet = { busy: boolean; approvalPending: boolean; choicePending: boolean; inputHasText: boolean };
@@ -97,6 +116,7 @@ export const BOUNCE_INSIGHT_TYPE = 'bounce_insight';
 export const STEM_INSIGHT_TYPE = 'stem_insight';
 export const SAMPLE_INSIGHT_TYPE = 'sample_insight';
 export const TAKE_INSIGHT_TYPE = 'take_insight';
+export const NOTE_INSIGHT_TYPE = 'note_insight';
 /** "Details?" on a sample hint runs find_samples on the hint's project. See matchSampleIntent. */
 export const FIND_SAMPLES_COMMAND = 'Find samples that fit';
 export const CHECK_MIX_COMMAND = 'Check the latest mix';
@@ -116,6 +136,12 @@ export const deliveryCommand = (file: string, preset: string) => `Check \u201c${
 // A quote inside a name could close the quoted phrase early and let the rest of the name steer it.
 const QUOTE_CHAR = /["\u201c\u201d]/;
 
+/** The project name a command routes to, if any. */
+function routedProject(command: string): string | undefined {
+  const intent = matchAgentIntent(command);
+  return intent && 'tool' in intent ? (intent as { project?: string }).project : undefined;
+}
+
 /**
  * True only when the command routes to exactly this tool with exactly these fields. A file name is
  * free text, so a phrase built from it can parse as another tool or another file; "Details?" must
@@ -134,6 +160,12 @@ export const stemsCommand = (folder: string) => `Check the stems in \u201c${fold
 export const takesCommand = (source: string) => `Review the ${source.toLowerCase()} takes from the last session`;
 /** Used when the source name is not something the take phrase can carry (punctuation, more than three words). */
 export const ALL_TAKES_COMMAND = 'Review the takes from the last session';
+/**
+ * "Details?" on a note hint runs play_section at the note's moment. The project is named so the
+ * command still targets it if the picker moves; without a name that routes exactly, the hint fills
+ * the bare form and points the picker at the project instead. See the play_section rule in agentIntent.
+ */
+export const playFromCommand = (position: string, project?: string) => `Play from ${position}${project ? ` in ${project}` : ''}`;
 
 // Priorities, highest first. A clipped take 5, above everything: it arrives mid-session, while the
 // producer can still punch in again with the gain down, and every take recorded after it at the same
@@ -146,7 +178,10 @@ export const ALL_TAKES_COMMAND = 'Review the takes from the last session';
 // behind a bounce from the same burst; the bounce hint comes back once it is dismissed or answered.
 // Then version 2 and missing 1, unchanged. Samples 0, lowest: a suggestion from the producer's own
 // library is nice to have, never more urgent than a render, a version or a save that lost something.
-const PRIORITY = { takeClipped: 5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
+// Collaborator notes 4.5: a person is waiting on an answer about a mix they were sent, and the hint
+// comes from a poll, not from something the producer just did, so it has no burst to wait for and
+// would otherwise sit behind every local event until it expires. A clipped take still goes first.
+const PRIORITY = { takeClipped: 5, notes: 4.5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
 
 // A DAW render or save writes several files within a few seconds. Wait until the
 // burst has gone quiet, then speak once about the most useful thing in it.
@@ -331,6 +366,43 @@ export function formatTakeProblems(takes: TakeProblems['takes']): string {
   }).filter(Boolean).join('; ');
 }
 
+/** "1:12" for 72.4 seconds: the m:ss play_section takes, seconds dropped rather than rounded past the note. */
+export function noteClock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
+const NOTE_TEXT_MAX = 60;
+const NOTES_SHOWN = 2;
+
+/** Main already cut the text; this cut keeps the line short whatever arrives. */
+function shortNote(text: string): string {
+  const chars = Array.from(text.replace(/\s+/gu, ' ').trim());
+  return chars.length <= NOTE_TEXT_MAX ? chars.join('') : `${chars.slice(0, NOTE_TEXT_MAX - 1).join('').trimEnd()}\u2026`;
+}
+
+function parseNoteNews(raw: Record<string, unknown>): NoteNews | undefined {
+  const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+  const { key, author, versionId, versionNumber, count } = raw;
+  if (!text(key) || !text(author) || !text(versionId) || versionId.length > 128) return undefined;
+  if (typeof versionNumber !== 'number' || !Number.isSafeInteger(versionNumber) || versionNumber < 1) return undefined;
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) return undefined;
+  if (!Array.isArray(raw.notes) || !raw.notes.length || raw.notes.length > Math.min(count, NOTES_SHOWN)) return undefined;
+  const notes: NoteNews['notes'] = [];
+  for (const item of raw.notes) {
+    const row = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null;
+    if (!row || typeof row.seconds !== 'number' || !Number.isFinite(row.seconds) || row.seconds < 0 || !text(row.text)) return undefined;
+    notes.push({ seconds: row.seconds, text: shortNote(row.text) });
+  }
+  return { key, author: author.replace(/\s+/gu, ' ').trim(), versionId, versionNumber, notes, count };
+}
+
+/** "1:12 “vocal too loud in the chorus”, 2:40 “kick masks the bass” and 1 more". */
+export function formatNoteMoments(news: NoteNews): string {
+  const named = news.notes.map(note => `${noteClock(note.seconds)} \u201c${note.text}\u201d`).join(', ');
+  return news.count > news.notes.length ? `${named} and ${news.count - news.notes.length} more` : named;
+}
+
 /** Turns raw IPC payloads into stamped events, dropping anything malformed. Keeps the history short. */
 export function recordEvent(events: HintEvent[], payload: unknown, now: number): HintEvent[] {
   if (!payload || typeof payload !== 'object') return events;
@@ -363,6 +435,10 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
     event.takes = parseTakes(raw);
     if (!event.takes || !event.projectId) return events;
   }
+  if (event.type === NOTE_INSIGHT_TYPE) {
+    event.noteNews = parseNoteNews(raw);
+    if (!event.noteNews || !event.projectId) return events;
+  }
   return [...events, event].filter(row => now - row.receivedAt <= EXPIRE_MS).slice(-MAX_EVENTS);
 }
 
@@ -375,8 +451,9 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
  * A take insight is settled in main too, and the next take's file events must not push
  * it out of the latest burst while the producer keeps recording, so it is offered on its own.
  */
-const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE]);
-const ON_THEIR_OWN = new Set([SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE]);
+// A note hint comes from a poll of the published review notes, not from a file event, so it is offered on its own too.
+const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE]);
+const ON_THEIR_OWN = new Set([SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE]);
 
 function latestBurst(events: HintEvent[]): HintEvent[] {
   const sorted = events.filter(event => !OUTSIDE_BURSTS.has(event.type)).sort((a, b) => a.receivedAt - b.receivedAt);
@@ -491,6 +568,29 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
       reason: `Studio measured ${takes.length === 1 ? 'this take' : 'these takes'} on this computer once ${takes.length === 1 ? 'it' : 'each'} stopped growing, the way Take Review does. Wavi measures level, clipping and noise, not performance.`,
     } };
   }
+  // play_section opens a project's published version, so a note on a project the composer does not
+  // know gets no hint. Details is offered only as a command that routes to play_section at exactly
+  // this moment (and this project, when named); otherwise there is no hint rather than a wrong click.
+  if (event.type === NOTE_INSIGHT_TYPE && event.noteNews && known && name) {
+    const news = event.noteNews;
+    const position = noteClock(news.notes[0].seconds);
+    const named = !QUOTE_CHAR.test(name) ? playFromCommand(position, name) : null;
+    const namedRoutes = !!named && hasRoute(named) && routesExactly(named, 'play_section', { position })
+      && routedProject(named) === name;
+    const bare = playFromCommand(position);
+    const bareRoutes = hasRoute(bare) && routesExactly(bare, 'play_section', { position }) && routedProject(bare) === undefined;
+    const command = namedRoutes ? named! : bareRoutes ? bare : null;
+    if (!command) return null;
+    const what = news.count === 1 ? 'a note' : `${news.count} notes`;
+    return { priority: PRIORITY.notes, at: event.receivedAt, hint: {
+      id: `notes:${known}:${news.key}`,
+      projectId: known,
+      text: `${news.author} left ${what} on ${name} (published v${news.versionNumber}): ${formatNoteMoments(news)}. Play ${position}?`,
+      command,
+      section: { position, versionId: news.versionId },
+      reason: `Studio read the published review notes for ${name} and found ${what} from ${news.author} it had not seen before. Details opens published v${news.versionNumber} in the Wavi player at ${position}.`,
+    } };
+  }
   // A version hint needs a real project to compare in, so an unknown project gets none.
   if (event.type === 'version_created' && known && hasRoute(COMPARE_VERSIONS_COMMAND)) {
     return { priority: PRIORITY.version, at: event.receivedAt, hint: {
@@ -533,7 +633,8 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
   const burst = latestBurst(events);
   // Sample and take insights were settled in main before they were sent, so they need no wait of
   // their own, but they never jump in while a burst is still settling.
-  const samples = events.filter(event => (event.type === SAMPLE_INSIGHT_TYPE && event.sampleFit) || (event.type === TAKE_INSIGHT_TYPE && event.takes));
+  const samples = events.filter(event => (event.type === SAMPLE_INSIGHT_TYPE && event.sampleFit) || (event.type === TAKE_INSIGHT_TYPE && event.takes)
+    || (event.type === NOTE_INSIGHT_TYPE && event.noteNews));
   if (!burst.length && !samples.length) return null;
   if (burst.length && now - burst[burst.length - 1].receivedAt < SETTLE_MS) return null;
   const names = new Map(options.projects.map(row => [row.id, row.project_name]));

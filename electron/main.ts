@@ -28,6 +28,7 @@ import { createStemInsight } from './mixCheck/stemInsight';
 import { createTakeInsight } from './takeReview/takeInsight';
 import { MAX_PROJECT_BYTES as MISSING_ON_SAVE_MAX_BYTES, createMissingOnSave } from './projectIntelligence/missingOnSave';
 import { createInsightLog } from './insights/insightLog';
+import { createNoteInsight } from './collabNotes/noteInsight';
 import { createSampleInsight } from './sampleScout/sampleInsight';
 import { createSampleRankPool, studioWorkerData } from './sampleScout/sampleRankPool';
 import { rankInsightSamples } from './sampleScout/insightRanking';
@@ -1686,6 +1687,7 @@ function clearDesktopSession() {
   takeInsight.reset();       // …nor a take measurement or a take hint held for its rate limit
   missingOnSave.reset();     // …nor a missing-items list read for it
   sampleInsight.reset();     // …nor a library ranking queued for it
+  noteInsight.reset();       // …nor a review-note answer, and the next sign-in starts from a fresh baseline
   insightLog.reset();        // …and what they found stays with the old session
   phoneHandoff.reset();      // …as does anything a phone asked this computer to do
   mainWindow?.webContents.send('auth:account', { accountId: null });
@@ -2319,7 +2321,26 @@ const reviewNotes = createReviewNotesService({
     return { modifiedAtMs };
   },
 });
-ipcMain.handle('review:listNotes', (_e, projectId: unknown) => reviewNotes.listNotes(projectId));
+// Note Insight: watches the published review-note reads Studio already makes (the window's 20 s
+// review-note check calls review:listNotes; collaborator_activity and project_summary read the same
+// notes) and says when a collaborator left new notes. It makes no request of its own. The first
+// answer per project is a baseline.
+const noteInsight = createNoteInsight({
+  now: () => Date.now(),
+  setTimer: (run, ms) => setTimeout(run, ms),
+  clearTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
+  send: event => {
+    // Logged even with the window closed: Studio read the notes either way.
+    insightLog.record(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
+  },
+  log: message => mainLog(message),
+});
+ipcMain.handle('review:listNotes', (_e, projectId: unknown) => {
+  const read = reviewNotes.listNotes(projectId);
+  return typeof projectId === 'string' ? noteInsight.observe(projectId, read, answer => answer.status === 'ok' ? answer.versions : null) : read;
+});
 
 let studioBounds: { bounds: Electron.Rectangle; maximized: boolean } | null = null;
 ipcMain.handle('room:size', (event, mode) => {
@@ -2455,7 +2476,7 @@ const agentCommand = createAgentCommandExecutor({
     },
     versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     versionHistory: id => getVersionsByProject(id, 'history') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
-    reviewVersions: projectId => reviewNotes.publishedNotes(projectId),
+    reviewVersions: projectId => noteInsight.observe(projectId, reviewNotes.publishedNotes(projectId), answer => Array.isArray(answer) ? answer : null),
     // Sample Scout reads only Studio's own index: no network, no downloads. The read and ranking
     // run on the sample rank worker (about 110 ms of main-thread stall at 20,000 rows otherwise).
     sampleLibrary: () => getSampleLibraryFiles(),
@@ -2631,7 +2652,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); insightLog.reset(); phoneHandoff.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); noteInsight.reset(); insightLog.reset(); phoneHandoff.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }

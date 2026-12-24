@@ -8,6 +8,9 @@
 // - Studio Remote on /api/remote (docs/REMOTE_AGENT_CONTRACT.md, electron/remoteReceiver.ts):
 //   create-pairing, list-sessions, revoke-session, list-reference-takes, poll-commands and
 //   ack-command, with the bodies electron/remoteReceiver.ts sends.
+// - Published review notes on GET /desktop/projects/:cloudProjectId/review-notes, the read
+//   electron/reviewNotes.ts makes (docs/ACTIONS_CONTRACT.md "Assumed web endpoint"). Empty until a
+//   test adds a note through `POST /__e2e/notes`, a harness-only path no Studio code calls.
 // The phone side lives in the web repo and its endpoints are not in this repo, so it is served
 // on a separate `POST /__e2e/phone` path (claim-pairing, list-projects, queue-command,
 // get-command, release-command) that no Studio code calls. It never pretends to be the real web API, and it does
@@ -22,6 +25,7 @@ const ACCOUNTS = { wv_e2e_local_only: 'acct-e2e', phone_e2e_owner: 'acct-e2e', p
 const sessions = new Map(); // id -> session row plus account and pairing code
 const commands = new Map(); // id -> command row plus account
 const cloudProjects = new Map(); // `${account}:${localProjectId}` -> { id, name, account }
+const reviewNotes = new Map(); // cloudProjectId -> { versions, reads }
 const PAIRING_TTL_MS = 5 * 60 * 1000;
 
 const now = () => new Date().toISOString();
@@ -126,6 +130,44 @@ function phone(action, body, account) {
   }
 }
 
+const cloudProjectOf = (account, id) => [...cloudProjects.values()].find(p => p.account === account && p.id === id) || null;
+
+/** GET /desktop/projects/:id/review-notes: only the owner's own cloud projects, counted so a test can wait for a read. */
+function reviewNotesRead(url, account) {
+  const match = /^\/desktop\/projects\/([^/]+)\/review-notes$/.exec(url);
+  if (!match) return null;
+  if (!account) return [401, { error: 'INVALID_TOKEN' }];
+  const project = cloudProjectOf(account, decodeURIComponent(match[1]));
+  if (!project) return [404, { error: 'Project not found' }];
+  const entry = reviewNotes.get(project.id) || { versions: [], reads: 0 };
+  entry.reads++;
+  reviewNotes.set(project.id, entry);
+  return [200, { versions: entry.versions }];
+}
+
+// Harness only: `status` says whether Studio has read a project's notes yet (so a note added next is
+// news, not baseline); `add` appends a collaborator's note to a published version, creating it if needed.
+function notesHarness(action, body, account) {
+  if (!account) return [401, { error: 'INVALID_TOKEN' }];
+  const owned = [...cloudProjects.values()].filter(p => p.account === account);
+  const project = owned.find(p => p.name.toLowerCase().includes(String(body.projectName || '').toLowerCase())) || null;
+  if (!project) return [404, { error: 'No cloud project linked yet' }];
+  const entry = reviewNotes.get(project.id) || { versions: [], reads: 0 };
+  reviewNotes.set(project.id, entry);
+  if (action === 'status') return [200, { cloudProjectId: project.id, reads: entry.reads }];
+  if (action !== 'add') return [404, { error: 'Unknown e2e notes action' }];
+  const versionNumber = Number(body.versionNumber) || 1;
+  let version = entry.versions.find(v => v.versionNumber === versionNumber);
+  if (!version) {
+    version = { versionId: `pv-e2e-${versionNumber}`, versionNumber, publishedAt: now(), playerUrl: `/project-link/e2e-v${versionNumber}`, notes: [] };
+    entry.versions.push(version);
+  }
+  const note = { commentId: crypto.randomUUID(), author: String(body.author || 'Maya'), text: String(body.text || ''),
+    timestampSeconds: Number(body.timestampSeconds) || 0, createdAt: now(), resolved: false, authorIsViewer: body.authorIsViewer === true };
+  version.notes.push(note);
+  return [200, { note }];
+}
+
 function desktopIndex(action, body, account) {
   if (action !== 'daw-sync' || !account || typeof body.localProjectId !== 'string') return null;
   const key = `${account}:${body.localProjectId}`;
@@ -146,6 +188,8 @@ http.createServer((req, res) => {
     const answer = req.method === 'POST' && req.url === '/api/remote' ? remote(String(body.action || action), body, account)
       : req.method === 'POST' && req.url === '/__e2e/phone' ? phone(String(body.action || ''), body, account)
       : req.method === 'POST' && req.url === '/desktop/index' ? desktopIndex(action, body, account)
+      : req.method === 'GET' && req.url.startsWith('/desktop/projects/') ? reviewNotesRead(req.url, account)
+      : req.method === 'POST' && req.url === '/__e2e/notes' ? notesHarness(String(body.action || ''), body, account)
       : null;
     res.setHeader('Content-Type', 'application/json');
     if (answer) {

@@ -18,7 +18,16 @@ xvfb-run -a node e2e/assistant.e2e.cjs "$PWD" /tmp/wavi-e2e   # drop xvfb-run on
 Output in the folder you pass: `transcript.txt` (command and composer text), `cmd-NN.png` per
 command, `01-signed-in.png`, `02-project.png`, `07-master-hint.png` (a failing master's delivery
 hint, also printed as `MASTER-HINT`; the run fails with `MASTER-HINT-MISSING` when it does not
-appear; skip with `E2E_SKIP_MASTER=1`), `app.log`. Set `E2E_COMMANDS` to commands
+appear; skip with `E2E_SKIP_MASTER=1`), `08-note-hint.png` (a collaborator note added through the
+mock's harness-only `POST /__e2e/notes` after Studio's first review-note read, also printed as
+`NOTE-HINT`; the run fails with `NOTE-HINT-MISSING` when it does not appear; skip with
+`E2E_SKIP_NOTES=1`), `09-note-details.png` (the note hint pressed and its filled “Play from 1:12 in
+Glass Harbor” sent, printed as `NOTE-DETAILS`; the run fails with `NOTE-DETAILS-WRONG` unless the
+receipt is play_section's browser handoff “Sent to browser · Wavi requested mix v3 at 1:12. Press Play
+in the player. Playback isn’t verified.” with evidence `pv-e2e-3` and exactly one player URL ending
+`/project-link/e2e-v3?t=72`; for that one step the harness records the URL in place of
+`shell.openExternal`, so no browser opens, and puts it back before the commands), `app.log`. The added note is real data for the later commands too, so
+“What did Maya and Jordan change?” and “Summarize this session.” now mention Maya's note on v3. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 
 Requirements: Playwright (`require('playwright')`), the Electron binary

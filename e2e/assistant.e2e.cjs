@@ -2,7 +2,7 @@
 // Ableton project from a disposable HOME, then types each command into the Agent composer and
 // saves the composer text and a screenshot per command. See e2e/README.md.
 const path = require('path'), fs = require('fs');
-const { AGENT, sineWav, buildFixture, launchApp, addFolders, dropBounces, writeLiveSet } = require('./lib.cjs');
+const { MOCK_PORT, AGENT, sineWav, buildFixture, launchApp, addFolders, dropBounces, writeLiveSet } = require('./lib.cjs');
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
@@ -102,6 +102,92 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     if (!/Clipped: Lead Vox take 5/.test(takeHint)) console.log('TAKE-HINT-MISSING: no take hint appeared for the clipped take');
     console.log('TAKE-HINT', takeHint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator(AGENT).screenshot({ path: path.join(out, '06-take-hint.png') });
+  }
+  // A collaborator leaves a timestamped note on the published Glass Harbor v3 while Studio is open.
+  // Studio already checks published review notes every 20 seconds; its first answer for a project is a
+  // baseline, so the run waits for that read before adding the note, then waits for the note hint.
+  if (!process.env.E2E_SKIP_NOTES) {
+    const notes = async body => {
+      const res = await fetch(`http://127.0.0.1:${MOCK_PORT}/__e2e/notes`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wv_e2e_local_only' }, body: JSON.stringify(body) });
+      return { status: res.status, data: await res.json().catch(() => ({})) };
+    };
+    let baseline = false;
+    for (let waited = 0; waited < 90_000 && !baseline; waited += 2000) {
+      const status = await notes({ action: 'status', projectName: 'Glass Harbor' });
+      baseline = status.status === 200 && status.data.reads > 0;
+      if (!baseline) await win.waitForTimeout(2000);
+    }
+    if (!baseline) console.log('NOTE-BASELINE-MISSING: Studio never read the published review notes for Glass Harbor');
+    else console.log('NOTE-ADDED', JSON.stringify((await notes({ action: 'add', projectName: 'Glass Harbor', versionNumber: 3, author: 'Maya',
+      text: 'vocal too loud in the chorus', timestampSeconds: 72 })).status));
+    const NOTE_HINT = /Maya left a note on .*\(published v3\): 1:12 .vocal too loud in the chorus.\. Play 1:12\?/;
+    // Earlier hints may still be up (a clipped take ranks above notes), so dismiss until it shows.
+    for (let tries = 0; baseline && tries < 8; tries++) {
+      const shown = await win.waitForFunction(sel => /Maya left a note on/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 8000 }).then(() => true, () => false);
+      if (shown) break;
+      await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
+    }
+    const noteHint = (await win.locator(AGENT).innerText().catch(() => '')).replace(/\s+/g, ' ');
+    console.log('NOTE-HINT', noteHint.slice(0, 400));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '08-note-hint.png') });
+    // Required, like the master hint: the only end-to-end proof that a collaborator's note reaches the composer.
+    if (!NOTE_HINT.test(noteHint)) {
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error('NOTE-HINT-MISSING: no hint appeared for the collaborator note on Glass Harbor v3');
+    }
+    // Details: clicking the hint only fills the input; the producer sends it. Studio then runs play_section
+    // on the note's published version at the note's moment. No DAW runs here, so the honest outcome is the
+    // browser handoff: "Sent to browser · Wavi requested mix v3 at 1:12. Press Play in the player. Playback
+    // isn’t verified." (playerHandoffReceipt in src/lib/agentIntent.ts). The harness records the player URL
+    // in place of shell.openExternal so no real browser opens, then puts the real one back before the
+    // commands below, so their results are as before.
+    const stubbed = await app.evaluate(({ shell }) => {
+      const g = globalThis;
+      if (!g.__waviE2eOpenExternal) {
+        g.__waviE2eOpenExternal = shell.openExternal;
+        g.__waviE2eOpened = [];
+        shell.openExternal = async url => { g.__waviE2eOpened.push(String(url)); };
+      }
+      return shell.openExternal !== g.__waviE2eOpenExternal;
+    }).catch(() => false);
+    if (!stubbed) console.log('NOTE-DETAILS-STUB-MISSING: the real shell.openExternal will be used');
+    await win.locator(`${AGENT} button`, { hasText: 'Maya left a note on' }).first().click({ timeout: 5000 }).catch(() => undefined);
+    const filled = await win.inputValue('#wavi-agent-input').catch(() => '');
+    console.log('NOTE-DETAILS-FILL', JSON.stringify(filled));
+    if (/^Play from 1:12( in Glass Harbor)?$/.test(filled)) {
+      await win.click('button[aria-label="Run command"]');
+      await win.waitForFunction(sel => /^(Sent to browser|Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/
+        .test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? ''), AGENT, { timeout: 20000 }).catch(() => undefined);
+    }
+    const receipt = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    // The receipt's evidence (the published version id) sits in the collapsed Execution receipts list.
+    const evidence = await win.evaluate(sel => document.querySelector(`${sel} details li`)?.textContent ?? '', AGENT).catch(() => '');
+    const opened = await app.evaluate(({ shell }) => {
+      const g = globalThis;
+      const urls = g.__waviE2eOpened || [];
+      if (g.__waviE2eOpenExternal) { shell.openExternal = g.__waviE2eOpenExternal; delete g.__waviE2eOpenExternal; delete g.__waviE2eOpened; }
+      return urls;
+    }).catch(() => []);
+    console.log('NOTE-DETAILS', receipt.slice(0, 300), '| evidence', evidence.replace(/\s+/g, ' ').slice(0, 300), '| opened', JSON.stringify(opened));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '09-note-details.png') });
+    // Required: the only end-to-end proof that Details plays the note's moment on the note's version.
+    // The receipt must be play_section's browser handoff for v3 at 1:12, its evidence the mock's v3 id, and,
+    // when the URL was recorded, exactly one player URL for v3 at 72 s.
+    const NOTE_DETAILS = /^Sent to browser · Wavi requested mix v3 at 1:12\. Press Play in the player\. Playback isn.t verified\.$/;
+    const detailsOk = NOTE_DETAILS.test(receipt) && /Evidence: pv-e2e-3\b/.test(evidence)
+      && (!stubbed || (opened.length === 1 && /\/project-link\/e2e-v3\?t=72$/.test(opened[0])));
+    if (!detailsOk) {
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error(`NOTE-DETAILS-WRONG: expected play_section's browser handoff for v3 at 1:12, got "${receipt.slice(0, 200)}"`);
+    }
+    // Sending the filled command settles the note hint. Dismiss it only if it is somehow still up, so it
+    // does not outrank the missing-items hint the save step below waits for, and no other hint is dismissed.
+    if (/Maya left a note on/.test(await win.locator(AGENT).innerText().catch(() => ''))) {
+      await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
+    }
   }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];
