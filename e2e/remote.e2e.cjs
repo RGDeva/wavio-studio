@@ -169,6 +169,27 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     check(!/approvalToken|confirmTool/.test(handoff.raw) && !fs.existsSync(notesDir),
       'the phone hand-off carries no approval token and writes nothing to disk');
 
+    // ── free text: the phone types a sentence, Studio's window reads it with the composer's matcher ──
+    const said = (sentence) => ({ projectId: cloud.id, text: sentence });
+    const stemText = await run('free text: stems', said('Are my stems ready to send?'), sessionId, 'agent_text');
+    check(receiptOf(stemText).status === 'verified' && receiptOf(stemText).understood?.message === 'Understood as: Stem Check'
+      && /Drums\.wav/.test(receiptOf(stemText).receipt?.summary ?? ''),
+      'a typed "Are my stems ready to send?" runs Stem Check and says so', receiptOf(stemText).understood?.message ?? stemText.raw.slice(0, 300));
+    const handoffText = await run('free text: hand-off', said('Get this ready for my mix engineer'), sessionId, 'agent_text');
+    const handoffTextSteps = receiptOf(handoffText).run?.steps ?? [];
+    check(receiptOf(handoffText).status === 'workflow' && handoffTextSteps.length === 4 && handoffTextSteps.every(step => step.effect === 'read_only')
+      && !/approvalToken|confirmTool/.test(handoffText.raw) && !fs.existsSync(notesDir),
+      'a typed "Get this ready for my mix engineer" runs the hand-off read-only and saves nothing',
+      handoffTextSteps.map(step => `${step.tool}:${step.status}`).join(', ') || handoffText.raw.slice(0, 300));
+    const linkText = await run('free text: share', said('Create a private link with stems'), sessionId, 'agent_text');
+    check(receiptOf(linkText).status === 'requires_desktop' && receiptOf(linkText).tool === 'create_private_link',
+      'a typed request to share comes back requires_desktop', receiptOf(linkText).reason);
+    const vagueText = await run('free text: not understood', said('make it slap harder'), sessionId, 'agent_text');
+    check(receiptOf(vagueText).status === 'not_understood' && (receiptOf(vagueText).examples?.length ?? 0) > 0,
+      'a sentence Studio does not recognize is not_understood with examples, nothing ran', receiptOf(vagueText).examples?.join(' | '));
+    const hiddenText = await run('free text: control character', said('Check the latest mix\u202e'), sessionId, 'agent_text');
+    check(receiptOf(hiddenText).status === 'denied', 'typed text with a hidden control character is refused', receiptOf(hiddenText).reason);
+
     // ── refusals ──
     const unknown = await run('unknown tool', { tool: 'delete_everything', projectId: cloud.id, fields: {} });
     check(receiptOf(unknown).status === 'denied', 'an unknown tool is refused', receiptOf(unknown).reason);
@@ -212,6 +233,16 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     // The original pairing still works after another one was revoked.
     const still = await run('original pairing after revoke', { tool: 'check_mix', projectId: cloud.id, fields: {} });
     check(receiptOf(still).status === 'verified', 'the original pairing is unaffected by the revoke');
+
+    // "What did Wavi notice?" from the phone: dropBounces wrote Mix v3 before pairing and Bounce
+    // Insight measured it in this run, so the in-memory log has it. Nothing is measured on request.
+    const insights = await run('recent_insights', { tool: 'recent_insights', projectId: cloud.id, fields: {} });
+    const insightSummary = receiptOf(insights).receipt?.summary ?? '';
+    check(receiptOf(insights).status === 'verified' && /Wavi noticed \d+ things? in Glass Harbor/.test(insightSummary)
+      && /new bounce Glass Harbor Mix v3\.wav \(-?\d+\.\d LUFS, true peak [-+]?\d+\.\d dBTP, /.test(insightSummary)
+      && /only this run of Studio/.test(insightSummary),
+      'recent_insights tells the phone about the bounce Studio measured in this run', insightSummary || receiptOf(insights).reason);
+    check(!insights.raw.includes(home), 'the recent_insights receipt carries no home folder path');
 
     // Receipts go to the cloud record: absolute paths are shown below `~`, never with the home folder.
     check(raws.length > 10 && raws.every(raw => !raw.includes(home)), 'no receipt sent to the backend contains the home folder path',
