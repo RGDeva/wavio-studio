@@ -166,6 +166,9 @@ describe('timeout, crash and cancel', () => {
   it('cancels a running job (terminating its worker), a queued job, and an already aborted signal', async () => {
     const worker = pool({ workerPath: testWorker });
     const { mono16 } = fixtures();
+    // Warm the worker first. A cancel that lands while the worker is still starting has nothing
+    // to terminate (the job was never posted), so on a loaded CI runner a fixed sleep raced it.
+    expect((await worker.analyze(mono16)).status).toBe('verified');
     const running = new AbortController();
     const queued = new AbortController();
     const first = worker.analyze(join(folder, 'hang.wav'), { signal: running.signal });
