@@ -802,3 +802,38 @@ it.each(['early', 'late', 'restart', 'uploading'])('rescan and watcher share one
   if (mode === 'uploading') expect(db.prepare("SELECT id FROM sync_queue WHERE status = 'uploading'").get()).toEqual({ id: imported.id });
   db.close();
 });
+it.each(['standalone', 'project'])('expires only inferred values on %s WAV replacement', (kind) => {
+  const db = initDatabaseForTesting(':memory:');
+  const root = mkdtempSync(join(tmpdir(), 'audio-revisions-'));
+  try {
+    const filePath = join(root, 'Mix.wav');
+    const date = '2026-10-01';
+    upsertProject({ id: 'song', project_name: 'Song', file_path: join(root, 'song.rpp'),
+      daw_type: 'reaper', file_size: 100, created_at: date, modified_at: date });
+    const observe = (seconds: number) => {
+      const wav = Buffer.alloc(44 + 8000 * seconds, 128);
+      Buffer.from('524946460000000057415645666d74201000000001000100401f0000401f0000010008006461746100000000', 'hex').copy(wav);
+      wav.writeUInt32LE(wav.length - 8, 4);
+      wav.writeUInt32LE(wav.length - 44, 40);
+      writeFileSync(filePath, wav);
+      const checksum = createHash('sha256').update(wav).digest('hex');
+      const file = { id: 'mix', file_path: filePath, file_name: 'Mix.wav', file_type: 'wav',
+        file_size: wav.length, checksum, created_at: date, modified_at: date };
+      if (kind === 'project') upsertFile({ ...file, project_id: 'song' });
+      else upsertStandaloneFile(file);
+      return checksum;
+    };
+    const first = observe(3);
+    const facts = { bpm: 97, key: 'C major', duration: 3, evidence: {} } as import('./audioFacts').AudioFacts;
+    updateImportedAudioMetadata('mix', first, 97, 'C major', 3, facts);
+    db.prepare("UPDATE files SET bpm=117 WHERE id='mix'").run();
+    const second = observe(5);
+    expect(getFileById('mix')).toMatchObject({ bpm: 117, key_note: null, duration: null });
+    expect(updateImportedAudioMetadata('mix', first, 97, 'C major', 3, facts)).toBe(false);
+    updateImportedAudioMetadata('mix', second, 120, 'D minor', 5, { ...facts, bpm: 120, key: 'D minor', duration: 5 });
+    expect(getFileById('mix')).toMatchObject({ bpm: 117, key_note: 'D minor', duration: 5 });
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

@@ -533,6 +533,21 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
     );
   }
 
+  // Both project and standalone upserts can replace a path. Retire only
+  // columns still equal to this revision's automatic values, not later edits.
+  instance.exec(`
+    CREATE TRIGGER IF NOT EXISTS expire_audio_facts AFTER UPDATE OF checksum ON files
+    WHEN OLD.checksum IS NOT NEW.checksum
+    BEGIN
+      UPDATE files SET
+        bpm = CASE WHEN bpm = json_extract(a.facts, '$.bpm') THEN NULL ELSE bpm END,
+        key_note = CASE WHEN key_note = json_extract(a.facts, '$.key') THEN NULL ELSE key_note END,
+        duration = CASE WHEN duration = json_extract(a.facts, '$.duration') THEN NULL ELSE duration END
+      FROM audio_facts AS a
+      WHERE files.id = NEW.id AND a.file_id = NEW.id AND a.checksum = OLD.checksum;
+      DELETE FROM audio_facts WHERE file_id = NEW.id AND checksum = OLD.checksum;
+    END;
+  `);
   db = instance;
   return instance;
 }
