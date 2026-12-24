@@ -140,7 +140,10 @@ export function ShareSheet({open,close,project,files,room,checkpoint,onRoom}:Pro
             {!version && <option value={selected}>{versions.length ? 'Choose a version' : 'No published mix available'}</option>}
             {versions.map(v => <option key={v.versionId} value={v.versionId}>Published mix · v{v.versionNumber}</option>)}
           </select>
-          {checkpoint?.render !== 'current' && <p className="text-warning">{checkpoint?.render === 'stale' ? 'Render out of date.' : 'Render freshness unknown.'} Saving a session does not update this mix.</p>}
+          <p className="text-warning">
+            {checkpoint?.render === 'stale' && 'Local render out of date. '}
+            Local renders do not update published mixes. Check the selected version before sharing.
+          </p>
           {scope === 'review' && <label className="flex items-center gap-2"><input type="checkbox" checked={download} onChange={e => setDownload(e.target.checked)}/>Allow pinned pack downloads</label>}
           {scope === 'release' && online && (!host ? <p>Join the project’s Room as host to approve a mix.</p> : !validPreview ?
             <Button disabled={!version} onClick={() => run(async () => {

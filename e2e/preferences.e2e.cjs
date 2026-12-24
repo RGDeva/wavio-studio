@@ -125,6 +125,9 @@ async function run() {
     await openProject();
     await button('Share').click();
     await win.getByRole('button', { name: 'Review', pressed: true }).waitFor();
+    await win.getByText('Queued · Local render detected').waitFor({ state: 'attached' });
+    await win.getByText(/Local renders do not update published mixes/).waitFor();
+    await capture('share-warning');
     await button('Close share sheet').click();
     await button('Settings').click();
     await button('Preferences').click();
