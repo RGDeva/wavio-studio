@@ -591,8 +591,12 @@ export class SyncAgent {
     };
     const indexedFile = getFileById(file.id) as typeof file;
     const matchingFile = indexedFile?.checksum === checksum ? indexedFile : null;
-    const metadata = await (pendingImportedAudio(file.file_path, checksum) ??
-      (matchingFile && !needsAudioMetadata(file.file_path, matchingFile) ? matchingFile : readAudioMetadata(file.file_path)));
+    const analysis = pendingImportedAudio(file.file_path, checksum) ??
+      (matchingFile && !needsAudioMetadata(file.file_path, matchingFile) ? Promise.resolve(matchingFile) : readAudioMetadata(file.file_path));
+    // Reuse results already available, but don't gate storage on a worker queue.
+    let metadata = matchingFile ?? { bpm: null, key_note: null, duration: null };
+    void analysis.then(result => { metadata = result; }).catch(() => {});
+    await new Promise<void>(resolve => setImmediate(resolve));
     assertUnchanged();
 
     // Step 1: Get pre-signed upload URL (handles dedup check server-side)

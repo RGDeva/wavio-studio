@@ -23,7 +23,7 @@ import { createHash } from 'node:crypto';
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'fs';
+import { symlinkSync, existsSync, mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import { join, sep } from 'path';
@@ -427,7 +427,12 @@ describe('responsive library discovery', () => {
   });
 
   it('processes the compiled metadata worker and serves a main-thread callback before analysis completes', async () => {
-    for (const name of ['audioMetadata', 'audioMetadataWorker', 'audioAnalyzer', 'bpmDetector']) {
+    symlinkSync(join(__dirname, '../node_modules'), join(root, 'node_modules'), 'junction');
+    const worker = ts.transpileModule(readFileSync(join(__dirname, 'audioMetadataWorker.mts'), 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
+    });
+    writeFileSync(join(root, 'audioMetadataWorker.mjs'), worker.outputText);
+    for (const name of ['audioMetadata', 'audioFacts', 'audioFeatures']) {
       const source = readFileSync(join(__dirname, `${name}.ts`), 'utf8');
       const compiled = ts.transpileModule(source, {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
@@ -465,8 +470,12 @@ describe('responsive library discovery', () => {
     expect(await results).toEqual([
       { bpm: null, key_note: null, duration: null },
       { bpm: null, key_note: null, duration: null },
-      { bpm: null, key_note: null, duration: 1 },
-      { bpm: null, key_note: null, duration: 1 },
+      { bpm: null, key_note: null, duration: 1, facts: expect.objectContaining({
+        sampleRate: 8000, channels: 1, bitDepth: 16, waveform: Array(128).fill(0),
+      }) },
+      { bpm: null, key_note: null, duration: 1, facts: expect.objectContaining({
+        sampleRate: 8000, channels: 1, bitDepth: 16, waveform: Array(128).fill(0),
+      }) },
     ]);
     expect(order).toEqual(['active', 'export', 'upload', 'bulk']);
   });

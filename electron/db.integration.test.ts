@@ -27,7 +27,7 @@ import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native
 import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject, upsertStandaloneFile } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
-import { enqueueSyncItemIdempotent, repairStalledQueue, getFileByPath, updateImportedAudioMetadata } from './db';
+import { enqueueSyncItemIdempotent, repairStalledQueue, getFileByPath, getAudioFacts, updateImportedAudioMetadata } from './db';
 import { needsAudioMetadata } from './audioMetadata';
 
 vi.mock('better-sqlite3', async () => {
@@ -51,9 +51,15 @@ it('only applies asynchronous analysis to the matching imported revision', () =>
     updateFileSyncStatus(imported.id, 'synced', 'url', 'asset', {
       checksum: 'original', size: 10, modifiedAt: '2026-10-01', bpm: null, keyNote: null, duration: null,
     });
+    expect(updateImportedAudioMetadata(imported.id, 'original', 97, 'A minor', 11, {
+      title: 'Take', evidence: { title: { source: 'tag', confidence: 0.9 } },
+    } as import('./audioFacts').AudioFacts)).toBe(true);
+    expect(getAudioFacts(imported.id)?.title).toBe('Take');
+    expect(getFileById(imported.id)).toMatchObject({ key_note: 'C major' });
     expect(getFileById(imported.id)).toMatchObject({ checksum: 'original', bpm: 120, duration: 10 });
     expect(needsAudioMetadata(imported.file_path, getFileByPath(imported.file_path)!)).toBe(false);
     upsertStandaloneFile({ ...imported, checksum: 'replacement', file_size: 20, modified_at: '2026-10-02' });
+    expect(getAudioFacts(imported.id)).toBeUndefined();
     expect(updateImportedAudioMetadata(imported.id, 'original', 140, 'D major', 12)).toBe(false);
     expect(getFileById(imported.id)).toMatchObject({ checksum: 'replacement', bpm: 120, duration: 10 });
   } finally {

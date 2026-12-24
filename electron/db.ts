@@ -41,6 +41,12 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   // app restart happened to patch them in (ALTER now succeeds once the table
   // exists). Moved here so a fresh DB is fully migrated on its very first launch.
   db.exec(`
+    CREATE TABLE IF NOT EXISTS audio_facts (
+      file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      checksum TEXT NOT NULL,
+      facts TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
       project_name TEXT NOT NULL,
@@ -926,11 +932,27 @@ export function getFileByPath(filePath: string): {
   return db.prepare('SELECT id, checksum, bpm, key_note, duration, role FROM files WHERE file_path = ?').get(filePath) as ReturnType<typeof getFileByPath>;
 }
 
-export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null, key: string | null, duration: number | null): boolean {
-  return db.prepare(`
-    UPDATE files SET bpm = COALESCE(?, bpm), key_note = COALESCE(?, key_note), duration = COALESCE(?, duration)
-    WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
-  `).run(bpm, key, duration, id, checksum).changes > 0;
+export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null,
+  key: string | null, duration: number | null, facts?: import('./audioFacts').AudioFacts): boolean {
+  return db.transaction(() => {
+    const updated = db.prepare(`
+      UPDATE files SET bpm = COALESCE(bpm, ?), key_note = COALESCE(key_note, ?), duration = COALESCE(duration, ?)
+      WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
+    `).run(bpm, key, duration, id, checksum).changes > 0;
+    if (updated && facts) {
+      db.prepare('INSERT OR REPLACE INTO audio_facts (file_id, checksum, facts) VALUES (?, ?, ?)')
+        .run(id, checksum, JSON.stringify(facts));
+    }
+    return updated;
+  })();
+}
+
+export function getAudioFacts(id: string): import('./audioFacts').AudioFacts | undefined {
+  const row = db.prepare(`
+    SELECT facts FROM audio_facts a JOIN files f ON f.id = a.file_id AND f.checksum = a.checksum
+    WHERE f.id = ? AND f.local_status IS NOT 'missing'
+  `).get(id) as { facts: string } | undefined;
+  return row && JSON.parse(row.facts);
 }
 
 export function getAllFiles(limit = 500, offset = 0) {
@@ -993,9 +1015,9 @@ export function updateFileSyncStatus(id: string, status: string, cloudUrl?: stri
   if (uploaded) {
     db.prepare(`
       UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?,
-        bpm = CASE WHEN checksum = @checksum THEN COALESCE(@bpm, bpm) ELSE @bpm END,
-        key_note = CASE WHEN checksum = @checksum THEN COALESCE(@key, key_note) ELSE @key END,
-        duration = CASE WHEN checksum = @checksum THEN COALESCE(@duration, duration) ELSE @duration END
+        bpm = CASE WHEN checksum = @checksum THEN COALESCE(bpm, @bpm) ELSE @bpm END,
+        key_note = CASE WHEN checksum = @checksum THEN COALESCE(key_note, @key) ELSE @key END,
+        duration = CASE WHEN checksum = @checksum THEN COALESCE(duration, @duration) ELSE @duration END
       WHERE id = @id
     `)
       .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, {
