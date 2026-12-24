@@ -129,6 +129,11 @@ export type PrioritizeResult =
   | { needsConfirmation: false; bumped: number; requeued: number; blockedPermanent: number; skippedMissing: number };
 
 export interface WaviAPI {
+  scout?: {
+    list(query: import('../../electron/sampleScout/audition').ScoutQuery): Promise<import('../../electron/sampleScout/audition').AuditionResults | null>;
+    drag(id: string): Promise<boolean>;
+    splice(role: string): Promise<boolean>;
+  };
   room?: {
     agentContext?(input: { projectId: string; roomId: string; versionId: string } | null): Promise<void>;
     size(mode: 'studio' | 'compact' | 'expanded'): Promise<void>;
