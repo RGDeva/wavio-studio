@@ -262,7 +262,7 @@ describe('proactive hints', () => {
       const offered = hint(feed([[bounce('Night Drive Master.wav', 'master'), T - 8000], [insight('Night Drive Master.wav', { delivery }), T]]));
       expect(offered).toMatchObject({
         id: 'bounce:/Music/Night Drive/Bounces/Night Drive Master.wav',
-        text: 'New bounce in Night Drive: Night Drive Master.wav, -9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs. '
+        text: 'New bounce in Night Drive: Night Drive Master.wav, -9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP). '
           + 'Delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (312 runs) and 1 more. Details?',
         command: 'Check \u201cNight Drive Master.wav\u201d for distribution',
       });
@@ -270,6 +270,21 @@ describe('proactive hints', () => {
       expect(matchAgentIntent(offered!.command)).toEqual({ tool: 'check_delivery', fields: { file: 'Night Drive Master.wav', preset: 'distribution' } });
       // One dismissal still covers every wording of this bounce.
       expect(offered?.id).toBe(hint(feed([[bounce('Night Drive Master.wav', 'master'), T]]))?.id);
+    });
+
+    it('gives one clip count only: with delivery failures listed, the count is Delivery Check\u2019s', () => {
+      // Mix Check counted 60 runs of 2+ samples; Delivery Check found no run of 3+, so clipping is not among the failures.
+      const passing = { preset: 'distribution', checks: 9, fails: ['true peak (+2.0 dBTP, limit -1.0)'] };
+      const a = hint(feed([[bounce('Night Drive Master.wav', 'master'), T - 8000], [insight('Night Drive Master.wav', { clipRuns: 60, delivery: passing }), T]]));
+      expect(a?.text).toBe('New bounce in Night Drive: Night Drive Master.wav, -9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP). '
+        + 'Delivery (distribution): 1 of 9 checks fails: true peak (+2.0 dBTP, limit -1.0). Details?');
+      // Mixed run lengths: 312 runs of 2+ against 290 of 3+. Only the delivery count is stated.
+      const clipped = { preset: 'distribution', checks: 9, fails: ['clipping (290 runs)'] };
+      const b = hint(feed([[bounce('Night Drive Master.wav', 'master'), T - 8000], [insight('Night Drive Master.wav', { clipRuns: 312, delivery: clipped }), T]]));
+      expect(b?.text).toContain('clipping (290 runs)');
+      expect(b?.text).not.toMatch(/clipped runs?|no clipping/);
+      // Without delivery failures the bounce keeps Mix Check's count, as before.
+      expect(hint(feed([[bounce('Night Drive Master.wav', 'master'), T - 8000], [insight('Night Drive Master.wav', { clipRuns: 60 }), T]]))?.text).toContain(', 60 clipped runs. Details?');
     });
 
     it('words one, two and many failures like the receipt headline', () => {
@@ -292,6 +307,23 @@ describe('proactive hints', () => {
       const offered = hint(feed([[bounce(odd, 'master'), T - 8000], [insight(odd, { delivery: good }), T]]));
       expect(offered?.text).toContain('Delivery (distribution): 1 of 9 checks fails: mono (stereo expected). Details?');
       expect(offered?.command).toBe(CHECK_MIX_COMMAND);
+    });
+
+    it('uses the delivery phrase for Details only when it routes to check_delivery on exactly that file and preset', () => {
+      const delivery = { preset: 'distribution', checks: 9, fails: ['true peak (+0.4 dBTP, limit -1.0)'] };
+      // Curly quotes are legal in macOS file names; this one would make the phrase check "Master.wav" for mastering handoff.
+      const crafted = 'Master.wav\u201d for mastering \u201cx.wav';
+      expect(matchAgentIntent(deliveryCommand(crafted, 'distribution'))).toEqual({ tool: 'check_delivery', fields: { file: 'Master.wav', preset: 'mastering_handoff' } });
+      for (const hasRoute of [realRoutes, () => true]) {
+        const offered = hint(feed([[bounce(crafted, 'master'), T - 8000], [insight(crafted, { delivery }), T]]), { hasRoute });
+        expect(offered?.text).toContain('Delivery (distribution): 1 of 9 checks fails');
+        expect(offered?.command).toBe(CHECK_MIX_COMMAND);
+      }
+      // No quote, but the matcher trims a leading space, so the phrase would name another file.
+      const spaced = hint(feed([[bounce(' Night Drive Master.wav', 'master'), T - 8000], [insight(' Night Drive Master.wav', { delivery }), T]]));
+      expect(spaced?.command).toBe(CHECK_MIX_COMMAND);
+      const plain = hint(feed([[bounce('Night Drive Master.wav', 'master'), T - 8000], [insight('Night Drive Master.wav', { delivery }), T]]));
+      expect(plain?.command).toBe(deliveryCommand('Night Drive Master.wav', 'distribution'));
     });
 
     it('uses the comparison for Details only when it routes to exactly those two names', () => {

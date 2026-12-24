@@ -185,15 +185,16 @@ const TRUE_PEAK_CEILING_DBTP = -1;
 /**
  * The measured part of the hint, e.g. "-9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs".
  * One decimal throughout. The ceiling note is decided on the shown value so the text never
- * reads "-1.0 dBTP (over -1 dBTP)".
+ * reads "-1.0 dBTP (over -1 dBTP)". With `clipping: false` the clip count is left out (see the
+ * delivery hint in candidateFor).
  */
-export function formatBounceMeasurement(measurement: BounceMeasurement): string {
+export function formatBounceMeasurement(measurement: BounceMeasurement, options: { clipping?: boolean } = {}): string {
   const peak = one(measurement.truePeakDbtp);
   const signedPeak = Number(peak) > 0 ? `+${peak}` : peak;
   const over = Number(peak) > TRUE_PEAK_CEILING_DBTP ? ` (over ${TRUE_PEAK_CEILING_DBTP} dBTP)` : '';
   const runs = Math.max(0, Math.round(measurement.clipRuns));
   const clipping = runs === 0 ? 'no clipping' : `${runs} clipped ${runs === 1 ? 'run' : 'runs'}`;
-  return `${one(measurement.integratedLufs)} LUFS, true peak ${signedPeak} dBTP${over}, ${clipping}`;
+  return `${one(measurement.integratedLufs)} LUFS, true peak ${signedPeak} dBTP${over}${options.clipping === false ? '' : `, ${clipping}`}`;
 }
 
 /** The comparison part of a bounce insight, or undefined when any part is missing. A path is cut to its file name. */
@@ -419,16 +420,22 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
     const compareRoutes = !!compare && hasRoute(compare)
       && routesExactly(compare, 'compare_mix_versions', { to: insight!.fileName, from: versus!.fileName });
     // Only a master that fails a delivery check carries this; a passing master reads as before.
+    // With it, the clip count is left to Delivery Check: Mix Check counts runs of 2 or more full-scale
+    // samples and Delivery Check runs of 3 or more, so both in one line would give two numbers for
+    // the same thing, or a count next to a list that implies clipping passed. Details opens
+    // check_delivery, whose receipt carries the count it judged by.
     const delivery = insight?.delivery;
-    const deliver = delivery ? deliveryCommand(insight.fileName, delivery.preset) : null;
+    const deliver = delivery && !QUOTE_CHAR.test(insight.fileName) ? deliveryCommand(insight.fileName, delivery.preset) : null;
+    const deliverRoutes = !!deliver && hasRoute(deliver)
+      && routesExactly(deliver, 'check_delivery', { file: insight!.fileName, preset: delivery!.preset });
     const measuredText = insight
-      ? `${lead}, ${formatBounceMeasurement(insight)}.${versus ? ` Versus ${versus.label}: ${versus.summary}.` : ''}`
+      ? `${lead}, ${formatBounceMeasurement(insight, { clipping: !delivery })}.${versus ? ` Versus ${versus.label}: ${versus.summary}.` : ''}`
         + `${delivery ? ` ${formatDeliveryFailures(delivery)}.` : ''} Details?` : `${lead}. Check it?`;
     // With both a delivery failure and a comparison, Details runs check_delivery. The comparison is
     // already stated in full in the hint, while the failures may be cut to two, and a failed
     // delivery requirement is what would get the master sent back by a distributor, so the full
     // check is the more useful click. Each falls back to the next when the composer cannot route it.
-    const command = deliver && hasRoute(deliver) ? deliver : compareRoutes ? compare! : CHECK_MIX_COMMAND;
+    const command = deliverRoutes ? deliver! : compareRoutes ? compare! : CHECK_MIX_COMMAND;
     // Same id either way, so a dismissal or an answer covers the plain and the measured wording alike.
     return { priority: PRIORITY.bounce, at: event.receivedAt, hint: {
       id: `bounce:${event.filePath}`,

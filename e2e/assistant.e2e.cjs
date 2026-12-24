@@ -74,9 +74,15 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     const MASTER_HINT = /Master\.wav, .*Delivery \(distribution\)/;
     await win.waitForFunction(sel => /Master\.wav, .*Delivery \(distribution\)/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 30000 }).catch(() => undefined);
     const masterHint = await win.locator(AGENT).innerText().catch(() => '');
-    if (!MASTER_HINT.test(masterHint.replace(/\s+/g, ' '))) console.log('MASTER-HINT-MISSING: no delivery failure appeared in the master hint');
     console.log('MASTER-HINT', masterHint.replace(/\s+/g, ' ').slice(0, 400));
     await win.locator(AGENT).screenshot({ path: path.join(out, '07-master-hint.png') });
+    // Required, unlike the other hints: this step is the only end-to-end proof that a failing master
+    // is flagged. Keep the log and screenshot, close the app, and fail the run through the catch below.
+    if (!MASTER_HINT.test(masterHint.replace(/\s+/g, ' '))) {
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error('MASTER-HINT-MISSING: no delivery failure appeared in the master hint');
+    }
   }
   // The producer records another vocal take while Studio is open, with the gain too hot. The file
   // grows in chunks the way a DAW writes a recording. Studio waits until its size holds, measures it

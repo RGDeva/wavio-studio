@@ -19,7 +19,7 @@ import { createAgentCommandExecutor } from '../agentCommands';
 import { createInsightLog, recentInsightsReceipt } from '../insights/insightLog';
 import type { MixAnalysis } from './analysis';
 import type { AnalysisResult } from './analysisProtocol';
-import { createBounceInsight, type BounceInsightDeps, type BounceInsightEvent } from './bounceInsight';
+import { createBounceInsight, isPremasterName, type BounceInsightDeps, type BounceInsightEvent } from './bounceInsight';
 import { deliveryFailures } from './delivery';
 import {
   CLEAN_MASTER, HOT_MASTER, LOW_RATE_MASTER, RECORDED_CALLS, masterPath, masterRows, measureMasters,
@@ -91,6 +91,33 @@ describe('bounce insight for a master', () => {
     expect(spy.calls).toBe(0);
   });
 
+  // The classifier calls all of these masters; each would fail distribution with the hot master's audio.
+  const PREMASTERS = ['Song Pre-Master.wav', 'Song pre master.wav', 'Song_premaster.wav', 'Song PreMaster v2.wav', 'Song pre_mastered.aif',
+    'Song Mix for mastering.wav', 'Song (for mastering).wav', 'Song Mastering Mix.wav', 'Song mix to master.wav', 'Song to be mastered.wav',
+    'Song ready for mastering.wav', 'Song unmastered.wav', 'Song not mastered.wav', 'Song before mastering.wav', 'Song-mastering-version.wav'];
+
+  it('never flags a premaster or a mix for mastering, even with the master role and failing audio', async () => {
+    const hot = async (): Promise<AnalysisResult> => analyses[masterPath(HOT_MASTER)];
+    for (const name of PREMASTERS) {
+      expect(isPremasterName(name)).toBe(true);
+      const h = harness({ analyze: hot });
+      await h.insight.handle(bounce(name, 'master'));
+      expect(h.sent).toHaveLength(1);
+      expect(h.sent[0], name).not.toHaveProperty('delivery');
+    }
+    expect(spy.calls).toBe(0);
+  });
+
+  it('still flags a real master by name, including ones that only look close to the premaster words', async () => {
+    const hot = async (): Promise<AnalysisResult> => analyses[masterPath(HOT_MASTER)];
+    for (const name of ['Song Master.wav', 'Song Final Master v3.wav', 'Song_MASTER_24bit.wav', 'Song Remastered.wav', 'Toast Master.wav', 'Song Mastered.wav']) {
+      expect(isPremasterName(name), name).toBe(false);
+      const h = harness({ analyze: hot });
+      await h.insight.handle(bounce(name, 'master'));
+      expect(h.sent[0].delivery, name).toEqual({ preset: 'distribution', checks: 9, fails: HOT_FAILS });
+    }
+  });
+
   it('sends nothing when reset (sign out or account switch) lands while the master is measured', async () => {
     let release: (value: AnalysisResult) => void = () => undefined;
     const h = harness({ analyze: () => new Promise(resolve => { release = resolve; }) });
@@ -130,7 +157,7 @@ describe('hint, Details, insight log and receipt', () => {
     const h = harness();
     await h.insight.handle(bounce(HOT_MASTER, 'master'));
     const offered = offer([[bounce(HOT_MASTER, 'master'), T - 8000], [h.sent[0], T]]);
-    expect(offered?.text).toBe('New bounce in Glass Harbor: Glass Harbor Master.wav, -2.9 LUFS, true peak 0.0 dBTP (over -1 dBTP), 2640 clipped runs. '
+    expect(offered?.text).toBe('New bounce in Glass Harbor: Glass Harbor Master.wav, -2.9 LUFS, true peak 0.0 dBTP (over -1 dBTP). '
       + 'Delivery (distribution): 3 of 9 checks fail: mono (stereo expected), clipping (2640 runs) and 1 more. Details?');
     expect(offered?.reason).toContain('Checked for distribution the way Delivery Check does; failing: mono (stereo expected); clipping (2640 runs); true peak (+0.0 dBTP, limit -1.0).');
     expect(offered?.command).toBe('Check \u201cGlass Harbor Master.wav\u201d for distribution');
@@ -165,7 +192,7 @@ describe('hint, Details, insight log and receipt', () => {
       clipRuns: 2640, measuredAt: '2026-12-24T10:00:00.000Z', versus: { fileName: 'Glass Harbor Mix v3.wav', label: 'Glass Harbor Mix v3.wav', summary: 'about the same loudness, true peak about the same' },
       delivery: { preset: 'distribution', checks: 9, fails: HOT_FAILS.slice(0, 2) } };
     const offered = offer([[bounce(HOT_MASTER, 'master'), T - 8000], [event, T]]);
-    expect(offered?.text).toBe('New bounce in Glass Harbor: Glass Harbor Master.wav, -3.0 LUFS, true peak 0.0 dBTP (over -1 dBTP), 2640 clipped runs. '
+    expect(offered?.text).toBe('New bounce in Glass Harbor: Glass Harbor Master.wav, -3.0 LUFS, true peak 0.0 dBTP (over -1 dBTP). '
       + 'Versus Glass Harbor Mix v3.wav: about the same loudness, true peak about the same. '
       + 'Delivery (distribution): 2 of 9 checks fail: mono (stereo expected) and clipping (2640 runs). Details?');
     expect(offered?.command).toBe(deliveryCommand(HOT_MASTER, 'distribution'));

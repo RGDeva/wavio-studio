@@ -42,6 +42,26 @@ const MAX_REMEMBERED = 500;
 // Earlier bounces kept per project for the comparison; only the newest of a title is ever used.
 const MAX_HISTORY_PER_PROJECT = 20;
 
+/**
+ * A name that says the file is on its way to mastering, not the master itself. The classifier calls
+ * these masters because they contain "master" or "mastering", so the delivery check needs its own
+ * rule. Covers premaster, pre-master, pre master, pre_master, unmastered, for mastering, to master,
+ * to be mastered, ready for mastering, mastering mix. Letters and digits around a word count as part
+ * of it, so an underscore or a dash still separates words, as it does in DAW export names.
+ */
+const PREMASTER_NAME = new RegExp([
+  String.raw`pre[\s_.-]*master(?:ed|ing)?`,
+  String.raw`un[\s_.-]*mastered`,
+  String.raw`not[\s_.-]+mastered`,
+  String.raw`(?:for|to|before)[\s_.-]+(?:be[\s_.-]+)?master(?:ed|ing)?`,
+  String.raw`mastering[\s_.-]+(?:mix|version|bounce|copy|file)`,
+].map(word => String.raw`(?<![a-z0-9])${word}(?![a-z0-9])`).join('|'), 'i');
+
+/** True when the file name marks a premaster or a mix sent for mastering. Exported for tests. */
+export function isPremasterName(fileName: string): boolean {
+  return PREMASTER_NAME.test(fileName.replace(/\.[a-z0-9]+$/i, ''));
+}
+
 /** How this bounce measures against the earlier one: Mix Version Compare's label and short wording. Names only. */
 export interface BounceVersus {
   fileName: string;
@@ -227,8 +247,10 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     });
     if (started !== generation) return;
     // Only what the watcher already called a master: a mix or a premaster is not meant to meet a
-    // delivery spec yet, and saying it fails one would be noise. Same measurement, no second pass.
-    const delivery = candidate.role === 'master' ? deliveryFailures(result) : null;
+    // delivery spec yet, and saying it fails one would be noise. The classifier's master role also
+    // covers names like "Pre-Master" or "Mix for mastering", so those are excluded by name here.
+    // Same measurement, no second pass.
+    const delivery = candidate.role === 'master' && !isPremasterName(candidate.fileName) ? deliveryFailures(result) : null;
     keep(candidate.filePath, checksum, result);
     const runs = (history.get(candidate.projectId) ?? []).filter(entry => path.normalize(entry.filePath) !== path.normalize(candidate.filePath));
     runs.push({ key: normalizeMixTitle(candidate.fileName).key, filePath: candidate.filePath, fileName: candidate.fileName });
