@@ -82,6 +82,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
   const lastMode = useRef(false);
   const portableTarget = useRef<'fl-studio' | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>('resolving');
+  const [attempt, setAttempt] = useState(0);
   const [link, setLink] = useState<ResolvedLink | null>(null);
   const [existing, setExisting] = useState<Record<string, unknown> | null>(null);
   const [destination, setDestination] = useState<string | null>(null);
@@ -94,10 +95,17 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
 
   // Step 1: resolve the share token
   useEffect(() => {
-    api.restore.resolve(token).then((data) => {
+    let active = true;
+    setPhase('resolving');
+    setError(null);
+    setLink(null);
+    setExisting(null);
+    setProgress({});
+    api.restore.resolve(token).then(async (data) => {
+      if (!active) return;
       if (data.error) {
-        const code = String(data.error).includes('expired') ? 'expired_link'
-          : String(data.error).includes('ermission') ? 'permission_denied'
+        const code = data.status === 410 || String(data.error).includes('expired') ? 'expired_link'
+          : data.status === 403 || String(data.error).includes('ermission') ? 'permission_denied'
           : 'network';
         setError({ code, detail: data.error as string });
         setPhase('error');
@@ -107,20 +115,21 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
       setLink(resolved);
 
       // Step 2: check if already restored
-      api.restore.checkExisting(resolved.shareId).then((ex) => {
-        if (ex) {
-          setExisting(ex);
-          setPhase('existing_found');
-        } else {
-          setPhase('confirm');
-        }
-      });
+      const ex = await api.restore.checkExisting(resolved.shareId);
+      if (!active) return;
+      setExisting(ex);
+      setPhase(ex ? 'existing_found' : 'confirm');
+    }).catch(() => {
+      if (!active) return;
+      setError({ code: 'network', detail: 'Could not load the project link.' });
+      setPhase('error');
     });
-  }, [token]);
+    return () => { active = false; };
+  }, [token, attempt]);
 
   // Listen for restore progress events
   useEffect(() => {
-    api.restore.onProgress((data) => {
+    const onProgress = (data: Record<string, unknown>) => {
       const evt = data.evt as string;
       if (evt === 'download_start') setPhase('downloading');
       if (evt === 'download_complete') setProgress(p => ({ ...p, downloadedBytes: data.downloadedBytes as number }));
@@ -128,7 +137,10 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
       if (evt === 'verify_start') setPhase('verifying');
       if (evt === 'verify_progress') setProgress(p => ({ ...p, verified: data.verified as number, total: data.total as number }));
       if (evt === 'restore_complete') setProgress(p => ({ ...p, destDir: data.dawProjectPath as string }));
-    });
+    };
+    api.restore.onProgress(onProgress);
+    return () => api.restore.offProgress?.(onProgress);
+
   }, []);
 
   async function handlePickDestination(portable = false, target?: 'fl-studio') {
@@ -448,7 +460,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
               </div>
               {error.code !== 'expired_link' && error.code !== 'permission_denied' && (
                 <button
-                  onClick={() => { setError(null); setPhase('confirm'); }}
+                  onClick={() => setAttempt(n => n + 1)}
                   className="text-xs text-primary hover:text-primary transition-colors flex items-center gap-1"
                 >
                   <RefreshCw className="w-3 h-3" /> Try again

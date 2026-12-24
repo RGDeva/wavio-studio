@@ -17,11 +17,18 @@ async function run() {
   const out = process.argv[2];
   if (out) fs.mkdirSync(out, { recursive: true });
   let online = false;
+  let restoreAvailable = false;
   const server = http.createServer((req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'Authorization, X-Desktop-Action, Content-Type');
     res.setHeader('Content-Type', 'application/json');
     if (req.method === 'OPTIONS') return res.end();
+    if (req.headers['x-desktop-action'] === 'resolve-project-link') {
+      if (!restoreAvailable) return res.writeHead(503).end(JSON.stringify({ error: 'Unavailable' }));
+      return res.end(JSON.stringify({
+        shareId: 'local-share', project: { name: 'Recovered project' }, files: [],
+      }));
+    }
     if (req.headers['x-desktop-action'] === 'plan') {
       if (!online) return res.writeHead(503).end();
       return res.end(JSON.stringify({
@@ -151,6 +158,16 @@ async function run() {
     await win.reload();
     await button('Sign in with Wavi').waitFor();
     await capture('signed-out');
+    await app.evaluate(({ app }) => {
+      app.emit('second-instance', {}, ['wavi-dev://open-project?share=local-share']);
+    });
+    await button('Try again').waitFor();
+    await capture('restore-outage');
+    restoreAvailable = true;
+    await button('Try again').click();
+    await button('Choose Destination & Restore').waitFor();
+    await capture('restore-retry');
+    await win.getByRole('heading', { name: 'Recovered project' }).waitFor({ timeout: 2000 });
   } finally {
     if (app) await app.close();
     server.close();
