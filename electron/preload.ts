@@ -280,6 +280,7 @@ contextBridge.exposeInMainWorld('waviAPI', {
   },
   agent: {
     selectProject: (projectId: string | null) => ipcRenderer.invoke('agent:selectProject', projectId),
+    sampleSuggestion: (projectId: string) => ipcRenderer.invoke('agent:sampleSuggestion', projectId),
     transcribe: (pcm: Uint8Array) => ipcRenderer.invoke('agent:transcribe', pcm),
   },
 

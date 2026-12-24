@@ -398,6 +398,8 @@ export interface WaviAPI {
   };
   agent: {
     selectProject: (projectId: string | null) => Promise<void>;
+    /** At most one quiet sample suggestion for the project, or null. Never runs a command. */
+    sampleSuggestion: (projectId: string) => Promise<{ text: string; command: string } | null>;
     transcribe: (pcm: Uint8Array) => Promise<{ transcript: string } | { reason: string }>;
   };
   settings: {
@@ -506,7 +508,7 @@ const _stub: WaviAPI = {
   review: { listNotes: () => Promise.resolve({ status: 'unavailable' }) },
   skills: { list: async () => [], create: async () => ({ ok: false, reason: 'Saved skills require Studio.' }) },
   actions: { execute: async () => ({ status: 'unavailable' }) },
-  agent: { selectProject: async () => {}, transcribe: async () => ({ reason: 'Local voice requires Wavi Studio.' }) },
+  agent: { selectProject: async () => {}, sampleSuggestion: async () => null, transcribe: async () => ({ reason: 'Local voice requires Wavi Studio.' }) },
   settings: { get: _noop, set: _noop },
   bridge: { getStatus: () => Promise.resolve(null) },
   association: {

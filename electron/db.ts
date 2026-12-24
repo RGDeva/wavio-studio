@@ -942,6 +942,23 @@ export function getAllFiles(limit = 500, offset = 0) {
   `).all(limit, offset);
 }
 
+/**
+ * The producer's indexed audio across the whole library, for Sample Scout.
+ * Read-only. Capped so a huge library cannot stall the main process; newest first.
+ */
+export function getSampleLibraryFiles(limit = 20_000) {
+  return db.prepare(`
+    SELECT id, file_path, file_name, file_type, bpm, key_note, duration, role, project_id, checksum, local_status
+    FROM files
+    WHERE local_status IS NOT 'missing'
+    ORDER BY modified_at DESC
+    LIMIT ?
+  `).all(limit) as Array<{
+    id: string; file_path: string; file_name: string; file_type: string | null; bpm: number | null; key_note: string | null;
+    duration: number | null; role: string | null; project_id: string | null; checksum: string | null; local_status: string | null;
+  }>;
+}
+
 export function searchFiles(query: string, limit = 100) {
   const like = `%${query}%`;
   return db.prepare(`

@@ -178,6 +178,13 @@ requested project is open. With Live disconnected, the response is:
       "resultStatuses": ["denied","not_found","unavailable","ambiguous","unsupported"]
     },
     {
+      "tool": "find_samples",
+      "argumentSchema": {"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"role":{"type":"string","maxLength":40,"pattern":"\\S"},"limit":{"type":"string","maxLength":2,"pattern":"^[1-9][0-9]?$"}},"required":["projectId"],"additionalProperties":false},
+      "available": true,
+      "permissions": ["read_project","read_project_file","read_sample_library"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified"]
+    },
+    {
       "tool": "run_workflow",
       "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"workflow":{"type":"string","maxLength":40,"pattern":"\\S"},"targetDaw":{"type":"string","maxLength":32,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","workflow"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"runId":{"type":"string","maxLength":64,"pattern":"\\S"},"decision":{"type":"string","maxLength":10,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","runId","decision"],"additionalProperties":false}]},
       "available": true,
@@ -276,6 +283,7 @@ from the observed state. An error or preview is not a receipt.
 | `missing_dependencies` | — | Missing audio references and indexed files are observed on disk. Missing plugins are inferred from installed bundle names (macOS plug-in folders); when the folders could not be read the plugins are reported as unchecked, not missing. FL Studio, Logic and Pro Tools project files are not read, so their plugins are `unavailable` with the reason. |
 | `cross_daw_blockers` | optional `targetDaw` (`ableton`, `fl-studio`, `reaper`, `logic`, `pro-tools`) | Explains why another DAW cannot open the native file, what a stem handoff keeps and loses, and which missing resources to fix first. Never claims format conversion. An unknown `targetDaw` returns `not_found`. |
 | `collaborator_activity` | `author` | Lists that author's published review notes, newest first. Exact or first-name match; more than one matching author returns `ambiguous`. Studio cannot see edits made inside the DAW session and says so. The receipt carries `collaborator` (the verified author) so a client can resolve a follow-up “she” or “they”. |
+| `find_samples` | optional `role` (`kick`, `snare`, `clap`, `hat`, `perc`, `808`, `bass`, `vocal`, `chop`, `pad`, `fx`, `loop`, `one-shot`, combinations such as `vocal chop`, or a family: `drums`, `bass`, `vocals`, `melodic`), optional `limit` (`"1"` to `"99"`, capped at 20; default 8) | Read-only Sample Scout. Ranks audio in Studio's own index (never downloads, generates or searches the internet) against the project's tempo and key from the manifest: same, relative or neighbouring key on the circle of fifths, and tempo within 3% straight, half or double time (loops only). Role comes from the file's role column (observed) or its name (inferred). Every evidence line is `path \| score N \| reason (observed or inferred: source); ...`. Files indexed in the project, matching its checksums or referenced by it, renders (mix, master, bounce) and missing files are left out; a tonal sample in a clashing key or a loop at a clashing tempo is counted, not suggested. When the session tempo or key is unavailable the summary says so and ranks by role only. Without `role`, the summary names parts the session lacks, judged only from the observed track list. `unavailable` when nothing outside the project is indexed; `not_found` when nothing fits or the role is unknown. |
 
 A `find_room_contribution` or `collaborator_activity` receipt may include `collaborator`, the author Studio verified (a published note author or a checksum-verified Room sender). Clients must only bind pronouns to this value, never to a name parsed from a file or track.
 
@@ -302,6 +310,8 @@ Response `{"status":"workflow","run":{runId, workflow, title, projectId, status,
 The authenticated desktop shell has a persistent Agent input. Use **Command+Shift+W** on macOS or **Control+Shift+W** elsewhere to focus it. Select a project or open its detail view for context. For “these two versions,” select both versions and submit again. Recent project, review-note and collaborator references are session-local and are cleared on account changes. “What did she change?” resolves only to the last verified collaborator in the same project; otherwise the composer asks who. Canonical project facts remain in Studio's existing Project Brain store.
 
 The microphone button uses local Whisper only. Configure absolute paths with `WAVI_WHISPER_BINARY` and `WAVI_WHISPER_MODEL`, or use the existing `~/.wavi/whisper.cpp` layout (`build/bin/whisper-cli` and `models/ggml-base.en.bin`). The transcript is editable before sending a typed action. Voice does not fall back to cloud recognition; if the local setup is unavailable, type the command.
+
+When a project is selected the composer may show one quiet Sample Scout line (renderer IPC `agent:sampleSuggestion`, main window only, signed in). It appears only when every track's name shows a missing part (drums, bass, vocals or melodic) and the producer's own library has a sample that fits the session key or tempo. Clicking it fills the input with a `find_samples` request; it never runs on its own, and it can be dismissed for that project.
 
 ## Assumed web endpoint
 

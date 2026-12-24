@@ -1,6 +1,7 @@
 import type { StudioActionResult } from '../../electron/studioActions';
 import type { WorkflowRun } from '../../electron/workflows/workflows';
 import { typedRoomContribution } from '../../electron/studioActions';
+import { parseSampleRole } from '../../electron/sampleScout/sampleScout';
 
 export function playerHandoffReceipt(result: StudioActionResult, position?: unknown) {
   if (result.status !== 'opened_player') return null;
@@ -120,6 +121,40 @@ export function containsSelfCorrection(command: string): boolean {
   return /(?:^|[\s,;])(?:no wait|wait no|actually no|actually,? (?:don['’]?t|never ?mind|cancel)|never ?mind|scratch that|cancel that|forget (?:it|that)|don['’]?t do (?:it|that))(?:$|[\s,.;!?])/i.test(command);
 }
 
+const SAMPLE_FIT = String.raw`(?:fits?|works?|would (?:fit|work)|goes with|go with|matches|match)(?: (?:here|with (?:this|the) (?:session|project|beat|track|song)|in (?:this|the) (?:session|project|beat|track|song)|this (?:session|project|beat|track|song)))?`;
+const SAMPLE_NOUN = /^(?:samples?|sounds?)$/i;
+
+/** Role words before "samples", or null when a word is not a sample role ("plugins that fit" is not a sample search). */
+function sampleRoleField(phrase: string | undefined): { role?: string } | null {
+  const words = (phrase ?? '').trim();
+  if (!words || SAMPLE_NOUN.test(words)) return {};
+  const role = parseSampleRole(words);
+  return role ? { role } : null;
+}
+
+/**
+ * "Find samples that fit this session", "find me a kick that fits", "any vocal chops in key?",
+ * "what samples would work here". Read-only: Sample Scout ranks the producer's own library.
+ */
+export function matchSampleIntent(command: string): AgentIntent | null {
+  let m: RegExpExecArray | null;
+  const intent = (field: { role?: string } | null): AgentIntent | null => field ? { tool: 'find_samples', ...(field.role ? { fields: { role: field.role } } : {}) } : null;
+  if ((m = new RegExp(String.raw`^(?:find|show(?: me)?|get|pull up|suggest|recommend|give me)(?: me)? (?:some |a |an |any |the )?(.+?) (?:that|which) ${SAMPLE_FIT}$`, 'i').exec(command))) {
+    return intent(sampleRoleField(m[1]));
+  }
+  if ((m = /^(?:find|suggest|show(?: me)?|get)(?: me)? (?:some )?(?:(.+?) )?samples? (?:for|in) (?:this|the|my) (?:session|project|beat|track|song)$/i.exec(command))) {
+    return intent(sampleRoleField(m[1]));
+  }
+  if ((m = /^(?:any|got any|do i have any|do i have an?|are there any|is there an?) (.+?) (?:in key|in tempo|on tempo|in time|that (?:fits?|works?|would (?:fit|work))|for (?:this|the) (?:session|project|beat|track|song)|here)(?: (?:and|or) (?:in key|in tempo|on tempo))?$/i.exec(command))) {
+    return intent(sampleRoleField(m[1].replace(/ (?:in my library|from my library)$/i, '')));
+  }
+  if ((m = /^what ((?:.+? )?(?:samples?|sounds?|loops?)) (?:(?:would|will|could|might) (?:work|fit|go)|should i (?:use|try|add))(?: (?:here|in (?:this|the) (?:session|project|beat|track|song)|with (?:this|the) (?:session|project|beat|track|song)|with this))?$/i.exec(command))) {
+    return intent(sampleRoleField(m[1]));
+  }
+  if (/^(?:sample suggestions|suggest (?:some )?samples|scout (?:my )?samples)$/i.test(command)) return { tool: 'find_samples' };
+  return null;
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -164,6 +199,9 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
     return { tool: 'run_workflow', fields: { workflow: 'missing_dependency_inspection' } };
   }
   // ── Project intelligence (read-only) ──
+  // ── Sample Scout: the producer's own indexed library, never a download or generation ──
+  const sampleIntent = matchSampleIntent(command);
+  if (sampleIntent) return sampleIntent;
   if ((m = /^what(?:['’]s| has| have)? changed since (yesterday|today|this morning|last week)$/i.exec(command))) {
     const since = sinceCutoff(m[1], now);
     if (since) return { tool: 'diff_versions', fields: { since } };
