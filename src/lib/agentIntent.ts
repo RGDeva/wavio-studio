@@ -19,7 +19,7 @@ export type AgentIntent = {
   tool: string;
   project?: string;
   fields?: Record<string, string>;
-  context?: 'versionPair' | 'note' | 'collaborator';
+  context?: 'versionPair' | 'note' | 'collaborator' | 'recipe';
   topic?: string;
 };
 
@@ -162,6 +162,24 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   }
   if (/^(?:inspect|check|audit) (?:the |my |this project['’]s )?(?:missing )?dependencies$/i.test(command)) {
     return { tool: 'run_workflow', fields: { workflow: 'missing_dependency_inspection' } };
+  }
+  // ── Plugin chain recipes: export previews first; checking is read-only ──
+  if ((m = /^(?:share|export|save) (?:the |my |this )?(.+?) (?:plugin |fx |effects? )?chain$/i.exec(command))
+      || (m = /^(?:share|export|save) (?:the |my |this )?(?:plugin |fx |effects? )?chain (?:on|from|for|of) (?:the |my )?(.+?)(?: track| channel)?$/i.exec(command))) {
+    const track = m[1].replace(/ (?:track|channel)$/i, '');
+    if (/^(?:this|that|the|my|plugin|fx)$/i.test(track)) return { clarify: 'Which track’s chain? For example “Share the vocal chain”.' };
+    return { tool: 'export_plugin_recipe', fields: { track } };
+  }
+  if ((m = /^(?:can|could) (?:i|we|someone|they) (?:rebuild|recreate|use|load) (this|that|the|my) (?:(.+?) )?(?:plugin |fx )?chain in (.+)$/i.exec(command))
+      || (m = /^check (this|that|the) (?:plugin )?recipe (?:for|in|against) (.+)$/i.exec(command))
+      || (m = /^check (?:the )?(.+?\.wavi-recipe\.json) (?:for|in|against) (.+)$/i.exec(command))) {
+    const recipeFile = /\.wavi-recipe\.json$/i.test(m[1]) ? m[1] : undefined;
+    const track = !recipeFile && m.length === 4 ? m[2] : undefined;
+    const targetDaw = dawIdFromName(m[m.length - 1].replace(/^(?:an?|the) /i, ''));
+    if (!targetDaw) return { clarify: 'Rebuild it in which DAW? Wavi knows Ableton Live, FL Studio, REAPER, Logic Pro and Pro Tools.' };
+    if (recipeFile) return { tool: 'check_plugin_recipe', fields: { path: recipeFile, targetDaw } };
+    if (track) return { tool: 'check_plugin_recipe', fields: { track, targetDaw } };
+    return { tool: 'check_plugin_recipe', context: 'recipe', fields: { targetDaw } };
   }
   // ── Project intelligence (read-only) ──
   if ((m = /^what(?:['’]s| has| have)? changed since (yesterday|today|this morning|last week)$/i.exec(command))) {

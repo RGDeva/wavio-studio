@@ -63,7 +63,8 @@ describe('installed plugin inventory', () => {
       if (folder === '/missing') throw new Error('ENOENT');
       return folder === '/a' ? ['FabFilter Pro-Q 3.vst3', 'readme.txt'] : ['Battery 4.component'];
     });
-    expect(inventory).toEqual({ bundleNames: ['Battery 4', 'FabFilter Pro-Q 3'], unreadableFolders: ['/missing'] });
+    expect(inventory).toEqual({ bundleNames: ['Battery 4', 'FabFilter Pro-Q 3'], unreadableFolders: ['/missing'],
+      bundleFormats: { 'Battery 4': ['au'], 'FabFilter Pro-Q 3': ['vst3'] } });
   });
 
   it('matches by name or vendor+name, and is honest when it cannot tell', () => {

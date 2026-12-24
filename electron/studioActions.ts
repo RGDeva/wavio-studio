@@ -107,6 +107,11 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   list_unresolved_comments: object({ projectId }),
   list_recent_projects: object({}),
   download_activity: object({ projectId, linkId: text(128) }, ['projectId']),
+  export_plugin_recipe: { oneOf: [object({ projectId, track: text(120) }), object({ projectId, approvalToken: text(128) })] },
+  check_plugin_recipe: { oneOf: [
+    object({ projectId, path: text(1024), targetDaw: text(32) }),
+    object({ projectId, track: text(120), targetDaw: text(32) }),
+  ] },
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -118,6 +123,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'project_summary' ? ['read_project_file', 'read_installed_plugin_names', 'read_review_notes']
     : tool === 'cross_daw_blockers' ? ['read_project_file']
     : tool === 'collaborator_activity' ? ['read_review_notes']
+    : tool === 'export_plugin_recipe' ? ['read_project_file', 'write_project_folder']
+    : tool === 'check_plugin_recipe' ? ['read_project_file', 'read_recipe_file', 'read_installed_plugin_names']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
@@ -125,9 +132,10 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     resultStatuses: ['denied', 'not_found', 'unavailable', 'ambiguous',
       ...(tool === 'play_section' ? ['opened_player']
         : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
-      ...(tool === 'open_in_ableton' ? ['failed', 'unsupported'] : []),
+      ...(tool === 'open_in_ableton' || tool === 'export_plugin_recipe' ? ['failed', 'unsupported'] : []),
+      ...(tool === 'check_plugin_recipe' ? ['unsupported'] : []),
       ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
-      ...(['prepare_fl_studio_package', 'create_private_link'].includes(tool) ? ['preview', 'expired'] : [])] };
+      ...(['prepare_fl_studio_package', 'create_private_link', 'export_plugin_recipe'].includes(tool) ? ['preview', 'expired'] : [])] };
 }
 
 /** Start a workflow, or answer the decision its last state offered (start, approve with the step's token, skip, retry, cancel). */

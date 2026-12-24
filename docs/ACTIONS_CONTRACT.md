@@ -178,6 +178,20 @@ requested project is open. With Live disconnected, the response is:
       "resultStatuses": ["denied","not_found","unavailable","ambiguous","unsupported"]
     },
     {
+      "tool": "export_plugin_recipe",
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"track":{"type":"string","maxLength":120,"pattern":"\\S"}},"required":["projectId","track"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","approvalToken"],"additionalProperties":false}]},
+      "available": true,
+      "permissions": ["read_project","read_project_file","write_project_folder"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified","failed","unsupported","preview","expired"]
+    },
+    {
+      "tool": "check_plugin_recipe",
+      "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"path":{"type":"string","maxLength":1024,"pattern":"\\S"},"targetDaw":{"type":"string","maxLength":32,"pattern":"\\S"}},"required":["projectId","path","targetDaw"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"track":{"type":"string","maxLength":120,"pattern":"\\S"},"targetDaw":{"type":"string","maxLength":32,"pattern":"\\S"}},"required":["projectId","track","targetDaw"],"additionalProperties":false}]},
+      "available": true,
+      "permissions": ["read_project","read_project_file","read_recipe_file","read_installed_plugin_names"],
+      "resultStatuses": ["denied","not_found","unavailable","ambiguous","verified","unsupported"]
+    },
+    {
       "tool": "run_workflow",
       "argumentSchema": {"oneOf":[{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"workflow":{"type":"string","maxLength":40,"pattern":"\\S"},"targetDaw":{"type":"string","maxLength":32,"pattern":"\\S"},"author":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","workflow"],"additionalProperties":false},{"type":"object","properties":{"projectId":{"type":"string","maxLength":128,"pattern":"\\S"},"runId":{"type":"string","maxLength":64,"pattern":"\\S"},"decision":{"type":"string","maxLength":10,"pattern":"\\S"},"approvalToken":{"type":"string","maxLength":128,"pattern":"\\S"}},"required":["projectId","runId","decision"],"additionalProperties":false}]},
       "available": true,
@@ -276,6 +290,8 @@ from the observed state. An error or preview is not a receipt.
 | `missing_dependencies` | — | Missing audio references and indexed files are observed on disk. Missing plugins are inferred from installed bundle names (macOS plug-in folders); when the folders could not be read the plugins are reported as unchecked, not missing. FL Studio, Logic and Pro Tools project files are not read, so their plugins are `unavailable` with the reason. |
 | `cross_daw_blockers` | optional `targetDaw` (`ableton`, `fl-studio`, `reaper`, `logic`, `pro-tools`) | Explains why another DAW cannot open the native file, what a stem handoff keeps and loses, and which missing resources to fix first. Never claims format conversion. An unknown `targetDaw` returns `not_found`. |
 | `collaborator_activity` | `author` | Lists that author's published review notes, newest first. Exact or first-name match; more than one matching author returns `ambiguous`. Studio cannot see edits made inside the DAW session and says so. The receipt carries `collaborator` (the verified author) so a client can resolve a follow-up “she” or “they”. |
+| `export_plugin_recipe` | Preview: `track` (track name, a spoken word such as `vocal`, or `#N` for a position). Confirm: only `approvalToken`. | Previews a `wavi.plugin-recipe/1` file for one track's chain (Ableton Live and REAPER projects only) without writing. After explicit approval (same project and session, single-use, two-minute expiry) Studio rebuilds the recipe, refuses with `denied` if the chain changed since the preview, writes `<track>.wavi-recipe.json` into the project folder without overwriting, reads it back and compares SHA-256 before returning a receipt with `filePath`. The file never contains plugin binaries, saved plugin state, license data or file paths. See `docs/PLUGIN_RECIPES.md`. |
+| `check_plugin_recipe` | `targetDaw` and either `path` (a `.wavi-recipe.json` inside the project folder, or `inbox/<name>` in the Studio inbox) or `track` | Read-only. Resolves each slot against the plug-in bundles installed on this computer: `installed`, `installed_other_format`, `missing`, `daw_native_not_portable` or `unknown` (not scanned). Missing and built-in slots get stock substitutes for the target DAW from a small curated category map, labeled "Substitute, not identical; settings will not transfer." No category means no substitute. Paths are confined to the project folder or inbox (no `..`, symlinks cannot escape), capped at 256 KiB and strictly schema-validated; a newer recipe version returns `unsupported`. |
 
 A `find_room_contribution` or `collaborator_activity` receipt may include `collaborator`, the author Studio verified (a published note author or a checksum-verified Room sender). Clients must only bind pronouns to this value, never to a name parsed from a file or track.
 

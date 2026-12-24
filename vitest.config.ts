@@ -16,6 +16,7 @@ export default defineConfig({
       'electron/security.test.ts',
       'electron/bridgeSecurity.test.ts',
       'electron/agentCommands.test.ts',
+      'electron/pluginRecipes/recipe.test.ts',
       'src/lib/agentIntent.test.ts',
       'electron/reviewNotes.test.ts',
       'electron/remoteReceiver.test.ts',
