@@ -11,7 +11,9 @@
  * against it, worded by Mix Version Compare (mixVersions.ts) so the hint and "Details?" agree.
  * The earlier bounce is the most recent one of the same project and title measured this run,
  * or else the one compare_mix_versions would pick as the version before this one. A measurement
- * already in hand is reused; an earlier file is measured at most once per run, in the background.
+ * already in hand is reused only while the file still has the content it was measured from: the
+ * watcher sends no event when a tracked bounce is overwritten in place, so the checksum is read
+ * again before reuse and a changed file is measured again, in the background.
  *
  * A bounce the watcher already classified as a master is also run through Delivery Check's own
  * checks (delivery.ts runDeliveryChecks, the preset check_delivery uses when none is named), on
@@ -134,9 +136,10 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
   // Content already measured (checksum) or versions already reported, so each gets one insight.
   const seen = new Set<string>();
   let generation = 0;
-  // Verified measurements by path, null when the file could not be measured, so no file is
-  // measured twice for a comparison. Cleared on reset with everything else.
-  const measured = new Map<string, MixAnalysis | null>();
+  // Measurements by path with the checksum of the content they came from, analysis null when that
+  // content could not be measured, so unchanged content is not measured twice for a comparison.
+  // Cleared on reset with everything else.
+  const measured = new Map<string, { checksum: string; analysis: MixAnalysis | null }>();
   // Bounces measured this run, oldest first, per project, with the title compare_mix_versions groups by.
   const history = new Map<string, Array<{ key: string; filePath: string; fileName: string }>>();
   // Background passes run one at a time. The shared analysis pool queues them behind
@@ -149,9 +152,9 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     if (seen.size > MAX_REMEMBERED) seen.delete(seen.values().next().value as string);
   };
 
-  const keep = (filePath: string, analysis: MixAnalysis | null) => {
+  const keep = (filePath: string, checksum: string, analysis: MixAnalysis | null) => {
     measured.delete(filePath);
-    measured.set(filePath, analysis);
+    measured.set(filePath, { checksum, analysis });
     if (measured.size > MAX_REMEMBERED) measured.delete(measured.keys().next().value as string);
   };
 
@@ -177,13 +180,19 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
   async function versusFor(candidate: Candidate, analysis: MixAnalysis, started: number): Promise<BounceVersus | undefined> {
     const earlier = earlierBounce(candidate);
     if (!earlier) return undefined;
-    if (!measured.has(earlier.filePath)) {
+    // The numbers must describe the earlier file as it is on disk now, so the content is checked
+    // before a measurement in hand is trusted. Unreadable now means nothing honest to compare with.
+    const checksum = await deps.checksum(earlier.filePath);
+    if (!checksum || started !== generation) return undefined;
+    let cached = measured.get(earlier.filePath);
+    if (cached?.checksum !== checksum) {
       const result = await deps.analyze(earlier.filePath, { maxDurationSeconds: MAX_INSIGHT_SECONDS, priority: 'background' });
       if (started !== generation) return undefined;
-      keep(earlier.filePath, result.status === 'verified' ? result : null);
+      cached = { checksum, analysis: result.status === 'verified' ? result : null };
+      keep(earlier.filePath, checksum, cached.analysis);
       if (result.status !== 'verified') log(`[bounce-insight] earlier bounce not measured: ${earlier.fileName}: ${result.reason}`);
     }
-    const before = measured.get(earlier.filePath);
+    const before = cached.analysis;
     if (!before) return undefined;
     const summary = versusSummary(versionDeltas(analysis, before));
     if (!summary) return undefined;
@@ -220,7 +229,7 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     // Only what the watcher already called a master: a mix or a premaster is not meant to meet a
     // delivery spec yet, and saying it fails one would be noise. Same measurement, no second pass.
     const delivery = candidate.role === 'master' ? deliveryFailures(result) : null;
-    keep(candidate.filePath, result);
+    keep(candidate.filePath, checksum, result);
     const runs = (history.get(candidate.projectId) ?? []).filter(entry => path.normalize(entry.filePath) !== path.normalize(candidate.filePath));
     runs.push({ key: normalizeMixTitle(candidate.fileName).key, filePath: candidate.filePath, fileName: candidate.fileName });
     history.set(candidate.projectId, runs.slice(-MAX_HISTORY_PER_PROJECT));
@@ -243,6 +252,9 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
     handle(event) {
       const candidate = insightCandidate(event);
       if (!candidate || pending.has(candidate.filePath)) return Promise.resolve();
+      // A new bounce of a path that failed to measure earns that path another try, even if the
+      // content came back the same: the failure may have been a busy pool or a locked file.
+      if (measured.get(candidate.filePath)?.analysis === null) measured.delete(candidate.filePath);
       pending.add(candidate.filePath);
       const started = generation;
       const run = chain.then(() => measure(candidate, started)).catch(error => {
