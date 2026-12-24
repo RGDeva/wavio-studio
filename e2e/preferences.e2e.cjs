@@ -213,6 +213,28 @@ async function run() {
     await button('Reject').click();
     await win.getByText('Group rejected').waitFor();
     assert.equal(await pendingCount(), 0);
+    await button('All projects').click();
+    const drop = paths => win.getByTitle('Sync now', { exact: true }).evaluate((target, paths) => {
+      const dataTransfer = new DataTransfer();
+      for (const filePath of paths) {
+        const file = new File([], filePath.split('/').pop());
+        Object.defineProperty(file, 'path', { value: filePath });
+        dataTransfer.items.add(file);
+      }
+      for (const type of ['dragover', 'drop']) {
+        target.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+      }
+    }, paths);
+    const audio = path.join(home, 'Drop.wav');
+    const session = path.join(project, 'Glass Harbor.als');
+    await drop([session]);
+    await win.getByText(/Imported 0 of 1.*watched folder/).waitFor({ timeout: 2500 });
+    await drop([path.join(home, 'missing.wav')]);
+    await win.getByText('Imported 0 of 1.', { exact: true }).waitFor();
+    fs.writeFileSync(audio, sineWav(310, 1));
+    await drop([audio, session]);
+    await win.getByText(/Imported 1 of 2.*watched folder/).waitFor();
+    await capture('mixed-drop');
     await button('Settings').click();
     await button('Preferences').click();
     await button('Sign out').click();
