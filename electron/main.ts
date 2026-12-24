@@ -1279,8 +1279,8 @@ function queueImportedAnalysis(filePath: string, id: string, checksum: string, r
   if (pendingImportedAnalysis.get(id) === checksum) return;
   pendingImportedAnalysis.set(id, checksum);
   const fileName = path.basename(filePath);
-  void analyzeImportedAudio(filePath, checksum).then(({ bpm, key_note: key, duration }) => {
-    if ((bpm || key || duration) && updateImportedAudioMetadata(id, checksum, bpm, key, duration)) {
+  void analyzeImportedAudio(filePath, checksum).then(({ bpm, key_note: key, duration, facts }) => {
+    if ((bpm || key || duration || facts) && updateImportedAudioMetadata(id, checksum, bpm, key, duration, facts)) {
       const parts: string[] = [];
       if (bpm) parts.push(`${bpm} BPM`);
       if (key) parts.push(key);

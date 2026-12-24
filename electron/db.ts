@@ -41,6 +41,12 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   // app restart happened to patch them in (ALTER now succeeds once the table
   // exists). Moved here so a fresh DB is fully migrated on its very first launch.
   db.exec(`
+    CREATE TABLE IF NOT EXISTS audio_facts (
+      file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      checksum TEXT NOT NULL,
+      facts TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
       project_name TEXT NOT NULL,
@@ -527,6 +533,27 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
     );
   }
 
+  // Both project and standalone upserts can replace a path. Retire only
+  // columns still equal to this revision's automatic values, not later edits.
+  instance.exec(`
+    CREATE TABLE IF NOT EXISTS inferred_audio_fields (
+      file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      checksum TEXT NOT NULL, inferred_bpm REAL, inferred_key TEXT, inferred_duration REAL
+    );
+    DROP TRIGGER IF EXISTS expire_audio_facts;
+    CREATE TRIGGER expire_audio_facts AFTER UPDATE OF checksum ON files
+    WHEN OLD.checksum IS NOT NEW.checksum
+    BEGIN
+      UPDATE files SET
+        bpm = CASE WHEN bpm = a.inferred_bpm THEN NULL ELSE bpm END,
+        key_note = CASE WHEN key_note = a.inferred_key THEN NULL ELSE key_note END,
+        duration = CASE WHEN duration = a.inferred_duration THEN NULL ELSE duration END
+      FROM inferred_audio_fields AS a
+      WHERE files.id = NEW.id AND a.file_id = NEW.id AND a.checksum = OLD.checksum;
+      DELETE FROM inferred_audio_fields WHERE file_id = NEW.id AND checksum = OLD.checksum;
+      DELETE FROM audio_facts WHERE file_id = NEW.id AND checksum = OLD.checksum;
+    END;
+  `);
   db = instance;
   return instance;
 }
@@ -926,11 +953,39 @@ export function getFileByPath(filePath: string): {
   return db.prepare('SELECT id, checksum, bpm, key_note, duration, role FROM files WHERE file_path = ?').get(filePath) as ReturnType<typeof getFileByPath>;
 }
 
-export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null, key: string | null, duration: number | null): boolean {
-  return db.prepare(`
-    UPDATE files SET bpm = COALESCE(?, bpm), key_note = COALESCE(?, key_note), duration = COALESCE(?, duration)
-    WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
-  `).run(bpm, key, duration, id, checksum).changes > 0;
+export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null,
+  key: string | null, duration: number | null, facts?: import('./audioFacts').AudioFacts): boolean {
+  return db.transaction(() => {
+    // Sync can fill columns before a worker supplies its full evidence bundle.
+    // Record just what this operation actually fills, never pre-existing values.
+    db.prepare(`
+      INSERT INTO inferred_audio_fields (file_id, checksum, inferred_bpm, inferred_key, inferred_duration)
+      SELECT id, checksum, CASE WHEN bpm IS NULL THEN ? END,
+        CASE WHEN key_note IS NULL THEN ? END, CASE WHEN duration IS NULL THEN ? END
+      FROM files WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
+      ON CONFLICT(file_id) DO UPDATE SET
+        inferred_bpm = COALESCE(excluded.inferred_bpm, inferred_bpm),
+        inferred_key = COALESCE(excluded.inferred_key, inferred_key),
+        inferred_duration = COALESCE(excluded.inferred_duration, inferred_duration)
+    `).run(bpm, key, duration, id, checksum);
+    const updated = db.prepare(`
+      UPDATE files SET bpm = COALESCE(bpm, ?), key_note = COALESCE(key_note, ?), duration = COALESCE(duration, ?)
+      WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
+    `).run(bpm, key, duration, id, checksum).changes > 0;
+    if (updated && facts) {
+      db.prepare('INSERT OR REPLACE INTO audio_facts (file_id, checksum, facts) VALUES (?, ?, ?)')
+        .run(id, checksum, JSON.stringify(facts));
+    }
+    return updated;
+  })();
+}
+
+export function getAudioFacts(id: string): import('./audioFacts').AudioFacts | undefined {
+  const row = db.prepare(`
+    SELECT facts FROM audio_facts a JOIN files f ON f.id = a.file_id AND f.checksum = a.checksum
+    WHERE f.id = ? AND f.local_status IS NOT 'missing'
+  `).get(id) as { facts: string } | undefined;
+  return row && JSON.parse(row.facts);
 }
 
 export function getAllFiles(limit = 500, offset = 0) {
@@ -991,16 +1046,14 @@ export function updateFileSyncStatus(id: string, status: string, cloudUrl?: stri
   checksum: string; size: number; modifiedAt: string; bpm: number | null; keyNote: string | null; duration: number | null;
 }) {
   if (uploaded) {
-    db.prepare(`
-      UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?,
-        bpm = CASE WHEN checksum = @checksum THEN COALESCE(@bpm, bpm) ELSE @bpm END,
-        key_note = CASE WHEN checksum = @checksum THEN COALESCE(@key, key_note) ELSE @key END,
-        duration = CASE WHEN checksum = @checksum THEN COALESCE(@duration, duration) ELSE @duration END
-      WHERE id = @id
-    `)
-      .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, {
-        checksum: uploaded.checksum, bpm: uploaded.bpm, key: uploaded.keyNote, duration: uploaded.duration, id,
-      });
+    db.transaction(() => {
+      // Retire old inferred fields before filling gaps from the uploaded revision.
+      db.prepare(`
+        UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?
+        WHERE id = ?
+      `).run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, id);
+      updateImportedAudioMetadata(id, uploaded.checksum, uploaded.bpm, uploaded.keyNote, uploaded.duration);
+    })();
   } else {
     db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
       .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);
