@@ -17,7 +17,7 @@ function sineWav(hz, seconds = 1, drive = 0.37) {
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
-  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140'];
+  'Check Lead Vox.wavi-recipe.json for REAPER', 'Check the latest mix', 'Is this mix ready for Spotify?', 'Compare my mix to Pad Warm Loop 140', 'Which vocal takes clipped?', 'Review the vocal takes'];
 (async () => {
   const appDir = process.argv[2], out = process.argv[3];
   const home = path.join(out, 'home');
@@ -27,6 +27,11 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
   fs.writeFileSync(path.join(project, 'Glass Harbor.als'),
     zlib.gzipSync(fs.readFileSync(path.join(appDir, 'electron/projectManifest/fixtures/glass-harbor-mini.als.xml'))));
   for (const name of ['Kick 128 Am.wav', 'Vocal Chop C maj 120.wav', 'Pad A minor.wav']) fs.writeFileSync(path.join(project, 'Samples', name), sineWav(220));
+  // A tracking session: four vocal takes with problems Take Review should flag.
+  fs.mkdirSync(path.join(project, 'Recordings'), { recursive: true });
+  for (const [name, seconds, drive] of [['Lead Vox take 1.wav', 4, 0.4], ['Lead Vox take 2.wav', 4, 1.2], ['Lead Vox take 3.wav', 4, 0.05], ['Lead Vox take 4.wav', 1, 0.4]]) {
+    fs.writeFileSync(path.join(project, 'Recordings', name), sineWav(330, seconds, drive));
+  }
   // A separate sample library outside the project, which Sample Scout searches.
   const library = path.join(home, 'Music', 'Sample Library');
   fs.mkdirSync(library, { recursive: true });
