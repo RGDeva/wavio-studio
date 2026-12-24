@@ -13,12 +13,12 @@ Branch `feature/delivery-check` (based on `feature/handoff-integration`). Uncomm
   - `distribution` (common distributor guidance, 9 checks): WAV or AIFF; 44.1 kHz or higher;
     16-bit or more (16-bit and 32-bit float warn, 24-bit preferred); stereo; no clipping (runs of
     3 or more full-scale samples); true peak at or below -1.0 dBTP; leading silence 2 s or less
-    (below -60 dBFS); no truncated tail (last 50 ms peaking above -20 dBFS fails); DC offset
+    (below -60 dBFS); no truncated tail (last 50 ms peaking above -20 dBFS warns, since a hard stop looks the same); DC offset
     (warn at 0.001, fail at 0.01).
   - `mastering_handoff` (9 checks): WAV or AIFF; 44.1 kHz or higher; 24-bit or 32-bit float
     preferred; sample peak ideally -3 to -6 dBFS, warn above -1 dBFS; limiting signs as a
     measurement (warn when PLR is below 8 dB and integrated is above -11 LUFS); no clipping;
-    leading silence (warn over 2 s); truncated tail (fail) or trailing silence over 10 s (warn);
+    leading silence (warn over 2 s); possibly truncated tail (warn) or trailing silence over 10 s (warn);
     dither always `unknown`.
   - `label`: alias for distribution. The receipt says so.
 - Each check is pass, warn, fail or unknown with the measured value and threshold. Anything not
