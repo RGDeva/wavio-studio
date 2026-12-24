@@ -41,12 +41,13 @@ function readOrCreateToken(path: string): string | null {
   }
 }
 
-export function createAbletonNoteSeek(port = PORT, timeoutMs = 1_200, tokenPath = TOKEN_PATH) {
+export function createDawRequest(port: number, tokenPath: string, protocol: string, timeoutMs = 1_200) {
   async function request(
     command: Record<string, unknown>, current = () => true, maxWaitMs = timeoutMs,
   ): Promise<Record<string, unknown> | null> {
     const token = readOrCreateToken(tokenPath);
     if (!token) return null;
+    const nonce = command.command === 'control' ? randomBytes(16).toString('hex') : undefined;
     return new Promise(resolve => {
       const socket = createConnection({ host: HOST, port });
       const timer = setTimeout(() => finish(null), maxWaitMs);
@@ -64,7 +65,7 @@ export function createAbletonNoteSeek(port = PORT, timeoutMs = 1_200, tokenPath 
       socket.on('close', () => finish(null));
       socket.on('data', chunk => {
         response += chunk;
-        if (Buffer.byteLength(response) > 4096) return finish(null);
+        if (Buffer.byteLength(response) > (command.command === 'control' ? 16384 : 4096)) return finish(null);
         const newline = response.indexOf('\n');
         if (newline === -1) return;
         try {
@@ -74,14 +75,14 @@ export function createAbletonNoteSeek(port = PORT, timeoutMs = 1_200, tokenPath 
           if (challenge === undefined) {
             if (typeof frame?.challenge !== 'string' || !HEX_32.test(frame.challenge) || !current()) return finish(null);
             challenge = frame.challenge;
-            const payload = JSON.stringify({ protocol: PROTOCOL, ...command });
+            const payload = JSON.stringify({ protocol, ...command, nonce });
             socket.write(JSON.stringify({ payload, mac: sign('request', payload).toString('hex') }) + '\n');
             return;
           }
           if (typeof frame?.payload !== 'string' || typeof frame.mac !== 'string' || !HEX_32.test(frame.mac) ||
               !timingSafeEqual(sign('response', frame.payload), Buffer.from(frame.mac, 'hex'))) return finish(null);
           const parsed = JSON.parse(frame.payload);
-          finish(parsed?.protocol === PROTOCOL && parsed.ok === true ? parsed : null);
+          finish(parsed?.protocol === protocol && parsed.ok === true && (!nonce || parsed.nonce === nonce) ? parsed : null);
         } catch {
           finish(null);
         }
@@ -89,6 +90,11 @@ export function createAbletonNoteSeek(port = PORT, timeoutMs = 1_200, tokenPath 
     });
   }
 
+  return request;
+}
+
+export function createAbletonNoteSeek(port = PORT, timeoutMs = 1_200, tokenPath = TOKEN_PATH) {
+  const request = createDawRequest(port, tokenPath, PROTOCOL, timeoutMs);
   return {
     async isConnected() {
       return (await request({ command: 'ping' })) !== null;

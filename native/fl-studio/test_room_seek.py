@@ -49,6 +49,12 @@ class RoomSeekTest(unittest.TestCase):
         self.assertTrue(self.replies[-1].startswith(reply_prefix))
         return self.replies[-1][len(reply_prefix):-1].decode()
 
+    def test_inspection_is_read_only_and_pinned(self):
+        self.assertEqual(self.command('inspect', 0), '0:96:120.000')
+        self.assertFalse(self.playing)
+        self.title = 'Another project'
+        self.assertEqual(self.command('inspect', 0), 'rejected')
+
     def test_seek_and_independent_readback(self):
         self.assertEqual(self.command('arm'), 'ready')
         self.assertEqual(self.tick, 96)
