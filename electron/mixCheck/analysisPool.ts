@@ -3,11 +3,15 @@
  * answering IPC and window events while a long render is measured.
  *
  * analyzeMixFileOffThread has the same signature and result types as
- * analyzeMixFile in ./analysis and is a drop-in replacement for it. It adds two
- * optional fields: `signal` to cancel and `timeoutMs` to override the timeout.
+ * analyzeMixFile in ./analysis and is a drop-in replacement for it. It adds three
+ * optional fields: `signal` to cancel, `timeoutMs` to override the timeout and
+ * `priority` to mark a job the producer is not waiting on.
  *
  * Behaviour:
- *   - One worker by default (configurable to 2); extra jobs wait in a FIFO queue.
+ *   - One worker by default (configurable to 2); extra jobs wait in a queue.
+ *     User jobs (the default) go ahead of queued background jobs and are FIFO
+ *     among themselves; background jobs are FIFO behind them. A running job is
+ *     never pre-empted, so a producer waits at most for the one job in flight.
  *   - Each job has a timeout scaled by file size. A job that times out or is
  *     cancelled while running terminates its worker, because the DSP is
  *     synchronous and cannot be interrupted any other way. The next job starts
@@ -31,7 +35,15 @@ export interface OffThreadAnalysisOptions extends MixAnalysisOptions {
   signal?: AbortSignal;
   /** Overrides the size-scaled timeout for this job. */
   timeoutMs?: number;
+  /**
+   * 'user' (default) for a check the producer asked for and is waiting on;
+   * 'background' for work nobody is waiting on, such as Bounce Insight. Stays in
+   * the parent: sanitizeAnalysisOptions never passes it to the worker.
+   */
+  priority?: AnalysisPriority;
 }
+
+export type AnalysisPriority = 'user' | 'background';
 
 export interface AnalysisPoolOptions {
   /** Workers running at once: 1 (default) or 2. */
@@ -50,6 +62,8 @@ export interface AnalysisPoolStats {
   mode: 'worker' | 'inline';
   running: number;
   queued: number;
+  /** How many of the queued jobs are background jobs. */
+  queuedBackground: number;
   workersStarted: number;
   workersTerminated: number;
 }
@@ -97,6 +111,7 @@ type Job = {
   options: MixAnalysisOptions;
   timeoutMs?: number;
   signal?: AbortSignal;
+  priority: AnalysisPriority;
   resolve: (result: AnalysisResult) => void;
   done: boolean;
   slot: Slot | null;
@@ -244,6 +259,21 @@ export function createAnalysisPool(config: AnalysisPoolOptions = {}): AnalysisPo
     runInline(job);
   }
 
+  /**
+   * A user job queues behind other user jobs but ahead of every queued background
+   * job. Background jobs keep arrival order among themselves and run whenever no
+   * user job is waiting, so they are delayed by user work, never dropped.
+   */
+  function enqueue(job: Job) {
+    if (job.priority === 'background') {
+      queue.push(job);
+      return;
+    }
+    const firstBackground = queue.findIndex(queued => queued.priority === 'background');
+    if (firstBackground < 0) queue.push(job);
+    else queue.splice(firstBackground, 0, job);
+  }
+
   function pump() {
     if (closed) return;
     for (const slot of slots) {
@@ -260,7 +290,7 @@ export function createAnalysisPool(config: AnalysisPoolOptions = {}): AnalysisPo
         return Promise.resolve(unavailable('Mix Check needs an absolute file path.'));
       }
       if (closed) return Promise.resolve(unavailable('Mix Check is shutting down.'));
-      const { signal, timeoutMs } = options;
+      const { signal, timeoutMs, priority } = options;
       if (signal?.aborted) return Promise.resolve(unavailable(CANCELLED));
       return new Promise<AnalysisResult>(resolve => {
         const job: Job = {
@@ -269,6 +299,8 @@ export function createAnalysisPool(config: AnalysisPoolOptions = {}): AnalysisPo
           options: sanitizeAnalysisOptions(options),
           timeoutMs: typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : undefined,
           signal,
+          // Anything but an explicit 'background' is a user job, so an old caller keeps its place.
+          priority: priority === 'background' ? 'background' : 'user',
           resolve,
           done: false,
           slot: null,
@@ -282,7 +314,7 @@ export function createAnalysisPool(config: AnalysisPoolOptions = {}): AnalysisPo
           };
           signal.addEventListener('abort', job.onAbort, { once: true });
         }
-        queue.push(job);
+        enqueue(job);
         pump();
       });
     },
@@ -291,6 +323,7 @@ export function createAnalysisPool(config: AnalysisPoolOptions = {}): AnalysisPo
         mode: inline ? 'inline' : 'worker',
         running: slots.filter(slot => slot.job).length,
         queued: queue.length,
+        queuedBackground: queue.filter(job => job.priority === 'background').length,
         workersStarted,
         workersTerminated,
       };
