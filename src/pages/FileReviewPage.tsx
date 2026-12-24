@@ -272,7 +272,7 @@ export function FileReviewPage({ visible, onPendingCountChange }: FileReviewPage
           </button>
         </div>
 
-        <BounceReview />
+        {visible !== false && <BounceReview />}
 
         {/* Toast */}
         {toast && (

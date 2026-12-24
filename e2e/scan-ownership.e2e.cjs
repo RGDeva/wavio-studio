@@ -56,6 +56,16 @@ async function run() {
       fs.writeFileSync(path.join(folder, i <= 2 ? 'Bounces' : 'Samples', 'Mix v' + i + '.wav'), sineWav(i * 110));
     }
     await launch('a');
+    await app.evaluate(({ ipcMain }) => {
+      global.refreshCounts = {};
+      for (const channel of ['bounces:getPending', 'activity:getAll']) {
+        const read = ipcMain._invokeHandlers.get(channel);
+        ipcMain._invokeHandlers.set(channel, (...args) => {
+          global.refreshCounts[channel] = (global.refreshCounts[channel] ?? 0) + 1;
+          return read(...args);
+        });
+      }
+    });
     const start = Date.now();
     await win.evaluate(p => window.waviAPI.folders.addPath(p, { force: true }), folder);
     await win.getByRole('button', { name: /^Glass Harbor Ableton/ }).waitFor();
@@ -66,6 +76,11 @@ async function run() {
     await capture('project');
     console.log('watcher settled ms', Date.now() - start);
     console.log('repeat', await scan());
+    // Hidden Activity and File Review should not refetch per watcher event.
+    const reads = await app.evaluate(() => global.refreshCounts);
+    console.log('background reads', reads);
+    assert.ok((reads['bounces:getPending'] ?? 0) <= 2);
+    assert.ok((reads['activity:getAll'] ?? 0) <= 4);
     await win.reload();
     await button('Projects').click();
     await button('Sync queue').click();

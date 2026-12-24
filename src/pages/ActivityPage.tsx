@@ -1,3 +1,4 @@
+import { useIndexRefresh } from '../lib/useIndexRefresh';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Activity, RefreshCw, FolderOpen, UploadCloud, CheckCircle2, AlertCircle, Info, Music2, Sparkles, Tag } from 'lucide-react';
 import { api } from '../lib/api';
@@ -47,18 +48,13 @@ export function ActivityPage({ visible }: { visible?: boolean }) {
     } catch { /* unmounted or IPC error */ }
   }, []);
 
+  useIndexRefresh(refresh, visible);
   useEffect(() => {
+    if (visible === false) return;
     refresh();
     const interval = setInterval(refresh, 10000);
-    const handler = () => setTimeout(refresh, 600); // slight delay for DB write
-    api.on('watcher:event', handler);
-    api.on('sync:progress', handler);
-    return () => {
-      clearInterval(interval);
-      api.off('watcher:event', handler);
-      api.off('sync:progress', handler);
-    };
-  }, [refresh]);
+    return () => clearInterval(interval);
+  }, [refresh, visible]);
 
   return (
     <div className="h-full overflow-y-auto">
