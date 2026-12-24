@@ -1370,8 +1370,13 @@ export function resolveBounceCandidate(id: string, status: 'confirmed' | 'ignore
 }
 
 export function hasBounceRevision(projectId: string, filePath: string, checksum: string): boolean {
-  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND file_path = ? AND checksum = ?').get(projectId, filePath, checksum);
-  return !!row;
+  return getBounceRevisionId(projectId, filePath, checksum) !== null;
+}
+
+/** The id of the version already recorded for this exact bounce content, or null. */
+export function getBounceRevisionId(projectId: string, filePath: string, checksum: string): string | null {
+  const row = db.prepare('SELECT id FROM versions WHERE project_id = ? AND file_path = ? AND checksum = ?').get(projectId, filePath, checksum) as { id?: unknown } | undefined;
+  return typeof row?.id === 'string' ? row.id : null;
 }
 
 // ── Phase 1: File classifier columns ─────────────────────────────────────────

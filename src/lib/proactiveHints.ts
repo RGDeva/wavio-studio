@@ -15,14 +15,19 @@ export type HintEvent = {
   filePath?: string;
   projectId?: string;
   role?: string;
-  // Present only if the sender knows which version landed. Today's version_created
-  // events do not carry it, see versionKey.
+  // Present only if the sender knows which version landed. version_created carries it
+  // whenever main has a real id in scope; when it does not, see versionKey.
   versionId?: string;
   // Evidence of plugins or files that went missing in this save. The watcher does
   // not attach it yet; without it the missing-plugins hint is never offered.
   missingDependencies?: unknown;
+  // Only on 'bounce_insight': what Studio measured on this computer after the render settled.
+  insight?: BounceMeasurement & { fileName: string; measuredAt?: string };
   receivedAt: number;
 };
+
+/** The headline numbers the main process measured for one render. Never estimated. */
+export type BounceMeasurement = { integratedLufs: number; truePeakDbtp: number; clipRuns: number };
 
 export type ProactiveHint = {
   id: string;
@@ -35,6 +40,7 @@ export type ProactiveHint = {
 
 export type HintQuiet = { busy: boolean; approvalPending: boolean; choicePending: boolean; inputHasText: boolean };
 
+export const BOUNCE_INSIGHT_TYPE = 'bounce_insight';
 export const CHECK_MIX_COMMAND = 'Check the latest mix';
 export const MISSING_PLUGINS_COMMAND = 'Which plugins am I missing?';
 export const COMPARE_VERSIONS_COMMAND = 'Compare this version with the previous one';
@@ -69,6 +75,32 @@ function versionKey(event: HintEvent): string {
   return `version:${event.projectId}:${event.versionId ?? 'unidentified'}`;
 }
 
+const one = (value: number) => (Math.round(value * 10) / 10).toFixed(1).replace(/^-0\.0$/, '0.0');
+// Streaming platforms recommend a true peak ceiling of -1 dBTP; lossy encoding can clip above it.
+const TRUE_PEAK_CEILING_DBTP = -1;
+
+/**
+ * The measured part of the hint, e.g. "-9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs".
+ * One decimal throughout. The ceiling note is decided on the shown value so the text never
+ * reads "-1.0 dBTP (over -1 dBTP)".
+ */
+export function formatBounceMeasurement(measurement: BounceMeasurement): string {
+  const peak = one(measurement.truePeakDbtp);
+  const signedPeak = Number(peak) > 0 ? `+${peak}` : peak;
+  const over = Number(peak) > TRUE_PEAK_CEILING_DBTP ? ` (over ${TRUE_PEAK_CEILING_DBTP} dBTP)` : '';
+  const runs = Math.max(0, Math.round(measurement.clipRuns));
+  const clipping = runs === 0 ? 'no clipping' : `${runs} clipped ${runs === 1 ? 'run' : 'runs'}`;
+  return `${one(measurement.integratedLufs)} LUFS, true peak ${signedPeak} dBTP${over}, ${clipping}`;
+}
+
+function parseInsight(raw: Record<string, unknown>): HintEvent['insight'] {
+  const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+  const { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt } = raw;
+  if (!finite(integratedLufs) || !finite(truePeakDbtp) || !finite(clipRuns) || clipRuns < 0) return undefined;
+  if (typeof name !== 'string' || !name) return undefined;
+  return { integratedLufs, truePeakDbtp, clipRuns, fileName: name, measuredAt: typeof measuredAt === 'string' ? measuredAt : undefined };
+}
+
 /** Turns raw IPC payloads into stamped events, dropping anything malformed. Keeps the history short. */
 export function recordEvent(events: HintEvent[], payload: unknown, now: number): HintEvent[] {
   if (!payload || typeof payload !== 'object') return events;
@@ -84,12 +116,22 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
     missingDependencies: raw.missingDependencies,
     receivedAt: now,
   };
+  if (event.type === BOUNCE_INSIGHT_TYPE) {
+    // An insight without real numbers or a project to match is useless; drop it instead of guessing.
+    event.insight = parseInsight(raw);
+    if (!event.insight || !event.projectId) return events;
+  }
   return [...events, event].filter(row => now - row.receivedAt <= EXPIRE_MS).slice(-MAX_EVENTS);
 }
 
-/** The newest burst: walk back from the latest event while the gaps stay short. */
+/**
+ * The newest burst: walk back from the latest event while the gaps stay short.
+ * Insights are annotations on an earlier event, not news of their own: one landing
+ * 10 s after the bounce must neither start a new burst (hiding the bounce hint) nor
+ * restart the settle wait.
+ */
 function latestBurst(events: HintEvent[]): HintEvent[] {
-  const sorted = [...events].sort((a, b) => a.receivedAt - b.receivedAt);
+  const sorted = events.filter(event => event.type !== BOUNCE_INSIGHT_TYPE).sort((a, b) => a.receivedAt - b.receivedAt);
   const burst: HintEvent[] = [];
   for (let i = sorted.length - 1; i >= 0; i--) {
     if (burst.length && burst[0].receivedAt - sorted[i].receivedAt > BURST_GAP_MS) break;
@@ -100,17 +142,35 @@ function latestBurst(events: HintEvent[]): HintEvent[] {
 
 type Candidate = { priority: number; at: number; hint: ProactiveHint };
 
-function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (command: string) => boolean): Candidate | null {
+/**
+ * The newest measurement for this bounce event: same project, and the same version or file.
+ * It must have arrived after the bounce event, so a measurement of an earlier render that
+ * wrote the same path never labels a newer one.
+ */
+function insightFor(event: HintEvent, insights: HintEvent[]): HintEvent['insight'] {
+  const file = event.filePath ? fileName(event.filePath) : null;
+  const match = insights.filter(row => row.receivedAt >= event.receivedAt && row.projectId === event.projectId && (
+    (!!row.versionId && row.versionId === event.versionId) ||
+    (row.filePath ? row.filePath === event.filePath : row.insight?.fileName === file)
+  )).sort((a, b) => b.receivedAt - a.receivedAt)[0];
+  return match?.insight;
+}
+
+function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (command: string) => boolean, insights: HintEvent[]): Candidate | null {
   const known = event.projectId && names.has(event.projectId) ? event.projectId : null;
   const name = known ? names.get(known)! : null;
   if (event.type === 'bounce_detected' && event.filePath && CHECKABLE_ROLES.has(event.role ?? '')) {
     const file = fileName(event.filePath);
+    const lead = name ? `New bounce in ${name}: ${file}` : `New bounce: ${file}`;
+    const reason = `Studio saw ${file} land in an export folder${name ? ` for ${name}` : ''}.`;
+    const insight = insightFor(event, insights);
+    // Same id either way, so a dismissal or an answer covers the plain and the measured wording alike.
     return { priority: 3, at: event.receivedAt, hint: {
       id: `bounce:${event.filePath}`,
       projectId: known,
-      text: name ? `New bounce in ${name}: ${file}. Check it?` : `New bounce: ${file}. Check it?`,
+      text: insight ? `${lead}, ${formatBounceMeasurement(insight)}. Details?` : `${lead}. Check it?`,
       command: CHECK_MIX_COMMAND,
-      reason: `Studio saw ${file} land in an export folder${name ? ` for ${name}` : ''}.`,
+      reason: insight ? `${reason} Measured on this computer after the render finished.` : reason,
     } };
   }
   // A version hint needs a real project to compare in, so an unknown project gets none.
@@ -157,9 +217,10 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
   const last = burst[burst.length - 1].receivedAt;
   if (now - last < SETTLE_MS) return null;
   const names = new Map(options.projects.map(row => [row.id, row.project_name]));
+  const insights = events.filter(event => event.type === BOUNCE_INSIGHT_TYPE && event.insight);
   const candidates = burst
     .filter(event => now - event.receivedAt <= EXPIRE_MS)
-    .map(event => candidateFor(event, names, options.hasRoute))
+    .map(event => candidateFor(event, names, options.hasRoute, insights))
     .filter((row): row is Candidate => !!row && !options.dismissed.has(row.hint.id))
     .sort((a, b) => b.priority - a.priority || b.at - a.at);
   return candidates[0]?.hint ?? null;
@@ -167,7 +228,7 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
 
 /** When the derived hint can next change on its own (settling ends or a hint expires), so the composer can re-check. */
 export function nextReviewAt(events: HintEvent[], now: number): number | null {
-  const times = events.flatMap(event => [event.receivedAt + SETTLE_MS, event.receivedAt + EXPIRE_MS + 1]).filter(at => at > now);
+  const times = events.filter(event => event.type !== BOUNCE_INSIGHT_TYPE).flatMap(event => [event.receivedAt + SETTLE_MS, event.receivedAt + EXPIRE_MS + 1]).filter(at => at > now);
   return times.length ? Math.min(...times) : null;
 }
 

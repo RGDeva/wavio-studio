@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { matchAgentIntent } from './agentIntent';
 import {
   CHECK_MIX_COMMAND, COMPARE_VERSIONS_COMMAND, EXPIRE_MS, MISSING_PLUGINS_COMMAND, SETTLE_MS,
-  deriveHint, fileName, nextReviewAt, pickSuggestion, recordEvent, type HintEvent, type HintQuiet,
+  deriveHint, fileName, formatBounceMeasurement, nextReviewAt, pickSuggestion, recordEvent, type HintEvent, type HintQuiet,
 } from './proactiveHints';
 
 const calm: HintQuiet = { busy: false, approvalPending: false, choicePending: false, inputHasText: false };
@@ -136,5 +136,87 @@ describe('proactive hints', () => {
     expect(pickSuggestion(null, sample, 'p2', calm)).toBeNull();
     expect(pickSuggestion(null, sample, 'p1', { ...calm, inputHasText: true })).toBeNull();
     expect(pickSuggestion(null, sample, 'p1', { ...calm, approvalPending: true })).toBeNull();
+  });
+
+  describe('bounce insight', () => {
+    const insight = (file: string, overrides: Record<string, unknown> = {}) => ({
+      type: 'bounce_insight', projectId: 'p1', filePath: `/Music/Night Drive/Bounces/${file}`, fileName: file,
+      integratedLufs: -9.84, truePeakDbtp: 0.38, clipRuns: 312, measuredAt: '2026-12-24T10:00:00.000Z', ...overrides,
+    });
+
+    it('upgrades the waiting bounce hint to the measured wording, keeping its id and command', () => {
+      const events = feed([[bounce('Night Drive v3.wav'), T - 8000], [insight('Night Drive v3.wav'), T]]);
+      const offered = hint(events);
+      expect(offered).toMatchObject({
+        id: 'bounce:/Music/Night Drive/Bounces/Night Drive v3.wav',
+        command: CHECK_MIX_COMMAND,
+        text: 'New bounce in Night Drive: Night Drive v3.wav, -9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs. Details?',
+      });
+      expect(offered?.reason).toContain('Measured on this computer');
+      const clean = feed([[bounce('Night Drive v3.wav'), T - 8000], [insight('Night Drive v3.wav', { integratedLufs: -14.2, truePeakDbtp: -1.1, clipRuns: 0 }), T]]);
+      expect(hint(clean)?.text).toBe('New bounce in Night Drive: Night Drive v3.wav, -14.2 LUFS, true peak -1.1 dBTP, no clipping. Details?');
+    });
+
+    it('does not start a burst or restart the settle wait, so a late insight never hides the hint', () => {
+      // 8 s after the bounce is well past BURST_GAP_MS; the insight must still attach to it.
+      const events = feed([[bounce('Night Drive v3.wav'), T - 8000], [insight('Night Drive v3.wav'), T]]);
+      expect(hint(events, { now: T })?.text).toContain('-9.8 LUFS');
+      expect(nextReviewAt(events, T)).toBe(T - 8000 + EXPIRE_MS + 1);
+      // An insight with no bounce to attach to says nothing on its own.
+      expect(hint(feed([[insight('Night Drive v3.wav'), T]]))).toBeNull();
+    });
+
+    it('does nothing once the hint was answered or dismissed', () => {
+      const plain = feed([[bounce('Night Drive v3.wav'), T]]);
+      const dismissed = new Set([hint(plain)!.id]);
+      const late = recordEvent(plain, insight('Night Drive v3.wav'), T + 20_000);
+      expect(hint(late, { dismissed, now: T + 20_000 })).toBeNull();
+    });
+
+    it('keeps the plain hint while the measurement is pending, and expires with it', () => {
+      const events = feed([[bounce('Night Drive v3.wav'), T]]);
+      expect(hint(events)?.text).toBe('New bounce in Night Drive: Night Drive v3.wav. Check it?');
+      const measured = recordEvent(events, insight('Night Drive v3.wav'), T + 5000);
+      expect(hint(measured, { now: T + EXPIRE_MS + 1 })).toBeNull();
+    });
+
+    it('never labels a different file, project or an earlier render of the same path', () => {
+      const other = feed([[bounce('Night Drive v3.wav'), T - 5000], [insight('Night Drive v2.wav'), T]]);
+      expect(hint(other)?.text).toBe('New bounce in Night Drive: Night Drive v3.wav. Check it?');
+      const otherProject = feed([[bounce('Night Drive v3.wav'), T - 5000], [insight('Night Drive v3.wav', { projectId: 'p2' }), T]]);
+      expect(hint(otherProject)?.text).toContain('Check it?');
+      const stale = feed([[insight('Night Drive v3.wav'), T - 5000], [bounce('Night Drive v3.wav'), T]]);
+      expect(hint(stale)?.text).toContain('Check it?');
+      // Without a path the file name has to match.
+      const byName = feed([[bounce('Night Drive v3.wav'), T - 5000], [insight('Night Drive v3.wav', { filePath: undefined }), T]]);
+      expect(hint(byName)?.text).toContain('Details?');
+    });
+
+    it('drops insights without real numbers or a project', () => {
+      expect(recordEvent([], insight('a.wav', { integratedLufs: null }), T)).toEqual([]);
+      expect(recordEvent([], insight('a.wav', { truePeakDbtp: 'loud' }), T)).toEqual([]);
+      expect(recordEvent([], insight('a.wav', { clipRuns: -1 }), T)).toEqual([]);
+      expect(recordEvent([], insight('a.wav', { integratedLufs: Number.NaN }), T)).toEqual([]);
+      expect(recordEvent([], insight('a.wav', { projectId: undefined }), T)).toEqual([]);
+      expect(recordEvent([], insight('a.wav', { fileName: '' }), T)).toEqual([]);
+      expect(recordEvent([], insight('a.wav'), T)[0].insight).toMatchObject({ integratedLufs: -9.84, clipRuns: 312, fileName: 'a.wav' });
+    });
+
+    it('names the file only when the project is unknown', () => {
+      const events = feed([[bounce('Mystery.wav', 'mix', 'nope'), T - 3000], [insight('Mystery.wav', { projectId: 'nope' }), T]]);
+      expect(hint(events)?.text).toBe('New bounce: Mystery.wav, -9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs. Details?');
+    });
+
+    it('formats the measurement with one decimal, plural handling and the -1 dBTP note', () => {
+      const f = (integratedLufs: number, truePeakDbtp: number, clipRuns: number) => formatBounceMeasurement({ integratedLufs, truePeakDbtp, clipRuns });
+      expect(f(-14.2, -1.1, 0)).toBe('-14.2 LUFS, true peak -1.1 dBTP, no clipping');
+      expect(f(-9.84, 0.38, 312)).toBe('-9.8 LUFS, true peak +0.4 dBTP (over -1 dBTP), 312 clipped runs');
+      expect(f(-8, -0.5, 1)).toBe('-8.0 LUFS, true peak -0.5 dBTP (over -1 dBTP), 1 clipped run');
+      // Decided on the shown value: -0.96 shows as -1.0, which is not over -1.
+      expect(f(-12, -0.96, 2)).toBe('-12.0 LUFS, true peak -1.0 dBTP, 2 clipped runs');
+      expect(f(-12, -0.94, 0)).toBe('-12.0 LUFS, true peak -0.9 dBTP (over -1 dBTP), no clipping');
+      expect(f(-12, -0.04, 0)).toBe('-12.0 LUFS, true peak 0.0 dBTP (over -1 dBTP), no clipping');
+      expect(f(-0.04, -20, 0)).toBe('0.0 LUFS, true peak -20.0 dBTP, no clipping');
+    });
   });
 });
