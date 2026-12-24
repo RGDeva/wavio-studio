@@ -538,6 +538,59 @@ describe('session report intents', () => {
   });
 });
 
+describe('mix hand-off workflow intents', () => {
+  const handoff = (reader?: string) => ({ tool: 'run_workflow', fields: reader ? { workflow: 'mix_handoff', reader } : { workflow: 'mix_handoff' } });
+  it.each([
+    ['Get this ready for my mix engineer', 'mix engineer'],
+    ['Get this ready for my mix engineer.', 'mix engineer'],
+    ['get the project ready to send to the mixer', 'mixer'],
+    ['Prep the mix hand-off', undefined],
+    ['Prepare the mix handoff for my mixing engineer', 'mixing engineer'],
+    ['Prep the handoff for the mixer', 'mixer'],
+    ['Prep this for my mix engineer', 'mix engineer'],
+    ['Hand this off to my mix engineer', 'mix engineer'],
+    ['Get the stems ready to send', undefined],
+    ['Get my stems ready for the mix engineer', 'mix engineer'],
+    ['please get the stems ready to send', undefined],
+  ])('routes %s', (utterance, reader) => {
+    expect(matchAgentIntent(utterance)).toEqual(handoff(reader));
+  });
+
+  it('keeps questions on check_stems and the other hand-offs and notes on their own routes', () => {
+    // A question asks to check; an imperative "get ... ready" asks for the workflow.
+    expect(matchAgentIntent('Are my stems ready to send?')).toEqual({ tool: 'check_stems' });
+    expect(matchAgentIntent('Are the stems ready for the mix engineer?')).toEqual({ tool: 'check_stems' });
+    expect(matchAgentIntent('Check the stems for the mix engineer')).toEqual({ tool: 'check_stems' });
+    expect(matchAgentIntent('Prepare a handoff for FL Studio')).toMatchObject({ fields: { workflow: 'collaborator_handoff' } });
+    expect(matchAgentIntent('Prepare a handoff for my engineer')).toMatchObject({ fields: { workflow: 'collaborator_handoff' } });
+    expect(matchAgentIntent('Summarize today’s session for my mix engineer')).toMatchObject({ tool: 'preview_session_report' });
+    expect(matchAgentIntent('Give me a hand-off note for my mix engineer')).toEqual({ tool: 'preview_session_report' });
+    expect(matchAgentIntent('Make a session report')).toEqual({ tool: 'preview_session_report' });
+    expect(matchAgentIntent('Get this ready for release')).toMatchObject({ fields: { workflow: 'release_preparation' } });
+    expect(matchAgentIntent('Is the bounce ready to send to mastering?')).toMatchObject({ tool: 'check_delivery' });
+    expect(matchAgentIntent('Check the latest mix')).toMatchObject({ tool: 'check_mix' });
+    expect(matchAgentIntent('Compare this mix to the last version')).toMatchObject({ tool: 'compare_mix_versions' });
+    expect(matchAgentIntent('Review the vocal takes')).toMatchObject({ tool: 'review_takes' });
+    expect(matchAgentIntent('get my session ready')).toEqual({ tool: 'run_workflow', fields: { workflow: 'session_preparation' } });
+  });
+
+  it('presents one line per step, then the single approval and the note it would write', () => {
+    const step = (id: string, status: string, extra = {}) => ({ id, title: id, tool: 'check_stems' as const, effect: 'read_only' as const, approval: 'none' as const, required: false, status: status as never, ...extra });
+    const view = presentWorkflow({ runId: 'r', workflow: 'mix_handoff', title: 'Prepare the mix hand-off', projectId: 'p', status: 'awaiting_approval', recovery: ['approve', 'skip', 'cancel'],
+      steps: [step('Check the stems', 'failed', { reason: 'No stems found. Export them into a Stems folder.' }), step('Check the latest mix', 'verified', { summary: 'Peaks at -0.3 dBTP. Wavi does not judge taste.' }),
+        step('Compare the last two mix versions', 'skipped', { reason: 'Only one version is indexed.' }),
+        { ...step('Save a session note', 'awaiting_approval'), effect: 'local_mutation' as const, approval: 'required' as const, approvalSummary: 'Write session notes? Nothing is uploaded or shared.', approvalToken: 't', approvalDocument: '# Session notes: X\n' }] });
+    expect(view.lines).toEqual([
+      'Check the stems: Failed. No stems found.',
+      'Check the latest mix: Done. Peaks at -0.3 dBTP.',
+      'Compare the last two mix versions: Skipped. Only one version is indexed.',
+      'Approve “Save a session note”? Write session notes? Nothing is uploaded or shared.',
+    ]);
+    expect(view.approvalDocument).toBe('# Session notes: X\n');
+    expect(view.decisions.filter(entry => entry.decision === 'approve')).toHaveLength(1);
+  });
+});
+
 describe('Stem Pack Check intents', () => {
   it.each([
     'Are my stems ready to send?',

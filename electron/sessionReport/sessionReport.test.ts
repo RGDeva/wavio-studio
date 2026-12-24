@@ -11,6 +11,7 @@ import { wav } from '../mixCheck/__tests__/wavFixture';
 import { missingDependencies } from '../projectIntelligence/intelligence';
 import type { ProjectManifest } from '../projectManifest/manifest';
 import { reviewTakes } from '../takeReview/takeReview';
+import { createWorkflowRunner, type WorkflowResult, type WorkflowRun } from '../workflows/workflows';
 import { NOTES_FOLDER, planReportTarget, reportFileName, writeReportFile } from './reportFile';
 import {
   buildSessionReport, facts, MAX_LISTED_VERSIONS, MAX_REPORT_LINES, plain, renderReport, resolveWindow,
@@ -65,6 +66,7 @@ const manifest = {
   daw: { status: 'observed', value: { id: 'ableton', displayName: 'Ableton Live' }, source: 'Studio index' },
   tempoBpm: { status: 'observed', value: 92, source: 'Live Set' },
   key: { status: 'unavailable', reason: 'Not stored.' },
+  tracks: { status: 'unavailable', reason: 'Not read.' },
   plugins: { status: 'observed', source: 'Live Set', value: [
     { name: 'Serum', format: 'vst3', tracks: ['Bass'], installation: { state: 'missing' } },
     { name: 'Pro-Q 3', format: 'vst3', tracks: ['Lead Vox'], installation: { state: 'installed' } },
@@ -380,5 +382,98 @@ describe('preview_session_report and write_session_report', () => {
     const written = await writeReportFile(folder, { fileName: reportFileName(new Date(NOW)), content, sha256: sha(content) });
     if ('status' in written) throw new Error(written.reason);
     expect(written.sha256).toBe(sha(readFileSync(written.filePath)));
+  });
+});
+
+// ── The mix hand-off workflow, end to end through the real executor ─────
+
+describe('mix_handoff workflow', () => {
+  const asRun = (result: WorkflowResult): WorkflowRun => {
+    if (result.status !== 'workflow') throw new Error(JSON.stringify(result));
+    return result.run;
+  };
+  function handoff(folder: string) {
+    const { command } = executor(folder);
+    let id = 0;
+    const run = createWorkflowRunner({ execute: command, session: () => 'session-a', now: () => NOW, newId: () => `run-${++id}` });
+    return { command, run: (args: Record<string, unknown>, remote = false) => run({ projectId: 'glass', ...args }, remote ? { remote: true } : {}) };
+  }
+
+  it('runs the checks at once, reports the ones that fail, and asks for one approval holding the exact note', async () => {
+    const folder = projectFolder('Handoff Preview');
+    const { run } = handoff(folder);
+    const paused = asRun(await run({ workflow: 'mix_handoff', reader: 'mix engineer' }));
+    expect(paused.steps.map(step => [step.tool, step.status])).toEqual([
+      // No Stems folder is indexed, and this executor has no version compare: both are reported, neither stops the run.
+      ['check_stems', expect.stringMatching(/^(?:failed|unavailable)$/)],
+      ['check_mix', 'verified'],
+      ['compare_mix_versions', 'unavailable'],
+      ['preview_session_report', 'awaiting_approval'],
+    ]);
+    expect(paused.steps[0].reason).toBeTruthy();
+    expect(paused.status).toBe('awaiting_approval');
+    expect(paused.recovery).toEqual(['approve', 'skip', 'cancel']);
+    expect(paused.steps.filter(step => step.approval === 'required')).toHaveLength(1);
+    const note = paused.steps[3];
+    expect(note.confirmTool).toBe('write_session_report');
+    expect(note.approvalDocument).toContain('# Session notes: Glass Harbor');
+    expect(note.approvalDocument).toContain('- For: mix engineer');
+    expect(note.approvalSummary).toContain('Nothing is uploaded or shared.');
+    expect(existsSync(join(realpathSync(folder), NOTES_FOLDER))).toBe(false);
+  });
+
+  it('writes exactly the previewed bytes on approval and refuses the token a second time', async () => {
+    const folder = projectFolder('Handoff Approve');
+    const { run, command } = handoff(folder);
+    const paused = asRun(await run({ workflow: 'mix_handoff' }));
+    const note = paused.steps[3];
+    expect(note.approvalDocument).not.toContain('- For:');
+    const done = asRun(await run({ runId: paused.runId, decision: 'approve', approvalToken: note.approvalToken }));
+    expect(done.status).toBe('completed');
+    const written = done.steps[3];
+    expect(written.status).toBe('verified');
+    expect(written.approvalToken).toBeUndefined();
+    const file = join(realpathSync(folder), NOTES_FOLDER, reportFileName(new Date(NOW)));
+    const onDisk = readFileSync(file);
+    expect(onDisk.toString('utf8')).toBe(note.approvalDocument);
+    expect(written.evidence).toContain(`sha256:${sha(onDisk)}`);
+    expect(written.summary).toContain('Nothing was uploaded or shared.');
+    // Reuse: the run is over, and the token itself was consumed by the write.
+    expect(await run({ runId: paused.runId, decision: 'approve', approvalToken: note.approvalToken })).toMatchObject({ status: expect.stringMatching(/^(?:denied|not_found)$/) });
+    expect(await command('write_session_report', { projectId: 'glass', approvalToken: note.approvalToken })).toMatchObject({ status: 'expired' });
+    expect(readdirSync(join(realpathSync(folder), NOTES_FOLDER))).toEqual([reportFileName(new Date(NOW))]);
+  });
+
+  it('refuses an approval with another run’s token, and a second hand-off never overwrites the first note', async () => {
+    const folder = projectFolder('Handoff Twice');
+    const { run } = handoff(folder);
+    const first = asRun(await run({ workflow: 'mix_handoff' }));
+    const second = asRun(await run({ workflow: 'mix_handoff', reader: 'mixer' }));
+    expect(await run({ runId: second.runId, decision: 'approve', approvalToken: first.steps[3].approvalToken })).toMatchObject({ status: 'denied' });
+    asRun(await run({ runId: first.runId, decision: 'approve', approvalToken: first.steps[3].approvalToken }));
+    const done = asRun(await run({ runId: second.runId, decision: 'approve', approvalToken: second.steps[3].approvalToken }));
+    expect(done.steps[3].summary).toContain('already existed, so Studio used a new name');
+    const notes = join(realpathSync(folder), NOTES_FOLDER);
+    const name = reportFileName(new Date(NOW));
+    expect(readdirSync(notes).sort()).toEqual([name, name.replace(/\.md$/, ' (2).md')].sort());
+    expect(readFileSync(join(notes, name), 'utf8')).toBe(first.steps[3].approvalDocument);
+    expect(readFileSync(join(notes, name.replace(/\.md$/, ' (2).md')), 'utf8')).toBe(second.steps[3].approvalDocument);
+  });
+
+  it('from a phone returns the receipts and the note text with no approval token, and writes nothing', async () => {
+    const folder = projectFolder('Handoff Remote');
+    const { run } = handoff(folder);
+    const remote = asRun(await run({ workflow: 'mix_handoff', reader: 'mix engineer' }, true));
+    expect(remote.status).toBe('completed');
+    expect(remote.steps.every(step => step.effect === 'read_only' && step.approval === 'none' && !step.approvalToken && !step.confirmTool)).toBe(true);
+    const note = remote.steps[3];
+    expect(note.status).toBe('verified');
+    expect(note.summary).toContain('Nothing was written');
+    expect(note.evidence).toContain('# Session notes: Glass Harbor');
+    expect(note.evidence).toContain('- For: mix engineer');
+    expect(JSON.stringify(remote)).not.toMatch(/approvalToken/);
+    // A phone run takes no decision, from the phone or from anywhere else.
+    expect(await run({ runId: remote.runId, decision: 'retry' })).toMatchObject({ status: 'not_found' });
+    expect(existsSync(join(realpathSync(folder), NOTES_FOLDER))).toBe(false);
   });
 });

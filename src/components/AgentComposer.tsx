@@ -181,7 +181,8 @@ export function AgentComposer() {
         const view = presentWorkflow(result.run);
         setReceipts(rows => rows.map(row => row.id === id ? {
           ...row, stages: [...row.stages, view.stage], message: view.headline, workflow: result.run,
-          evidence: result.run.steps.flatMap(step => step.evidence ?? []), approval: undefined,
+          // One line per step, then the exact note an open approval would write.
+          evidence: [...view.lines, ...(view.approvalDocument ? view.approvalDocument.split('\n').filter(line => line.trim()) : [])], approval: undefined,
         } : row));
         if (typeof projectId === 'string') recentProject.current = projectId;
         return;

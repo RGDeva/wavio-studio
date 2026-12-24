@@ -29,7 +29,7 @@ import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
-import { StudioRemoteReceiver } from './remoteReceiver';
+import { REMOTE_READ_ONLY_TOOLS, StudioRemoteReceiver } from './remoteReceiver';
 import { RemotePoller } from './remotePoller';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
@@ -2394,7 +2394,13 @@ const agentCommand = createAgentCommandExecutor({
 let executeStudioAction: ReturnType<typeof createStudioActionExecutor>;
 const runWorkflow = createWorkflowRunner({
   session: agentSession,
-  execute: async (tool, args) => {
+  execute: async (tool, args, context) => {
+    // A phone's run calls the executor's remote form directly, as a single remote command would,
+    // so a preview step returns its text with no approval token. Only remote read-only tools get here.
+    if (context.remote) {
+      return REMOTE_READ_ONLY_TOOLS.has(tool) ? agentCommand(tool, args, { remote: true })
+        : { status: 'denied', reason: 'Studio Remote does not offer this step.' };
+    }
     const result = await executeStudioAction({ version: 1, tool, arguments: args });
     return 'receipt' in result || 'approval' in result || 'reason' in result ? result as AgentCommandResult
       : result.status === 'seek_verified'
