@@ -68,9 +68,13 @@ Payload:
   `list_recent_projects`, `project_summary`, `missing_dependencies`, `cross_daw_blockers`,
   `collaborator_activity`, `list_unresolved_comments`, `link_listener_analytics`, `download_activity`,
   `find_samples`, `check_plugin_recipe`, `check_mix`, `compare_mix_to_reference`, `review_takes`,
-  `compare_mix_versions`, `check_delivery`, `check_stems`, `preview_session_report` (the list is `REMOTE_READ_ONLY_TOOLS` in
+  `compare_mix_versions`, `check_delivery`, `check_stems`, `preview_session_report`, `recent_insights` (the list is `REMOTE_READ_ONLY_TOOLS` in
   `electron/remoteReceiver.ts`). `preview_session_report` answers the phone with a `verified`
   receipt whose evidence is the report's lines; no approval token is made for a phone.
+  `recent_insights` ("What did Wavi notice?") answers from Studio's in-memory log of the bounce,
+  stem and missing-on-save findings it already sent this run (file names, counts, measured numbers,
+  times); it measures nothing, the log is cleared on sign out or account switch, and the receipt says
+  the log covers only this run of Studio.
 - Refused with `requires_desktop` (never executed): `create_private_link`,
   `prepare_fl_studio_package`, `open_in_ableton`, `find_room_contribution`, `play_section`, `run_workflow`,
   `export_plugin_recipe`, `write_session_report`.

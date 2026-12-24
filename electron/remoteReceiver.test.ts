@@ -527,6 +527,22 @@ describe('remote allowlist covers the newer read-only tools', () => {
     expect(agentCommand).not.toHaveBeenCalled();
   });
 
+  it('lets the phone ask what Wavi noticed, a read of Studio\'s own in-memory log', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('recent_insights')).toBe(true);
+    const os = await import('os');
+    const home = os.homedir();
+    const result = { status: 'verified', receipt: { tool: 'recent_insights', projectId: 'local',
+      summary: 'Since 11:42 AM Wavi noticed 1 thing in Glass Harbor: new bounce Mix v3.wav (-9.8 LUFS, true peak -1.2 dBTP, no clipping).',
+      evidence: [`11:42 AM | new bounce | ${home}/Music/Mix v3.wav | -9.8 LUFS`] } };
+    const agentCommand = vi.fn().mockResolvedValue(result);
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'recent_insights', projectId, fields: { limit: '5' } }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).toHaveBeenCalledWith('recent_insights', { projectId: 'local', limit: '5' }, { remote: true });
+    expect(acks[1]).toMatchObject({ status: 'completed', receipt: { status: 'verified', receipt: { tool: 'recent_insights' } } });
+    expect(JSON.stringify(acks[1])).not.toContain(home);
+  });
+
   it('never forwards an approval token to or from the phone, even if a report preview carried one', async () => {
     const agentCommand = vi.fn().mockResolvedValue({ status: 'preview', approval: { token: 'secret-token', summary: 'Write session notes?' } });
     const leaked = remote({ action: 'agent_command', payload: { tool: 'preview_session_report', projectId }, agentCommand });
