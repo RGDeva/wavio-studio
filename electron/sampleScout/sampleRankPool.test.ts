@@ -180,8 +180,9 @@ describe('sample rank pool', () => {
     const hanging = testPool();
     const controller = new AbortController();
     const pending = hanging.rank('hang', manifest, { signal: controller.signal });
-    await vi.waitFor(() => expect(hanging.stats().workersStarted).toBe(1));
-    await new Promise(resolve => setTimeout(resolve, 50));
+    // Wait for the worker to report ready, so the job is really running in it. On a slow
+    // machine a fixed delay could cancel during startup, when there is no worker to stop.
+    await vi.waitFor(() => expect(hanging.stats().workersReady).toBe(1), { timeout: 5000 });
     controller.abort();
     expect(await pending).toEqual({ status: 'unavailable', reason: RANK_CANCELLED });
     expect(hanging.stats()).toMatchObject({ running: 0, workersTerminated: 1 });

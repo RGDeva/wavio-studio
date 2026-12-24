@@ -47,6 +47,8 @@ export interface SampleRankPoolStats {
   queued: number;
   workersStarted: number;
   workersTerminated: number;
+  /** Workers that reported ready; a job is only posted to a ready worker. */
+  workersReady: number;
 }
 
 export interface SampleRankPool {
@@ -118,6 +120,7 @@ export function createSampleRankPool(config: SampleRankPoolOptions): SampleRankP
   let nextId = 1;
   let workersStarted = 0;
   let workersTerminated = 0;
+  let workersReady = 0;
 
   function stopWorker() {
     const running = worker;
@@ -173,6 +176,7 @@ export function createSampleRankPool(config: SampleRankPoolOptions): SampleRankP
         if (!started) {
           if (message?.type !== 'ready' || failed) return;
           started = true;
+          workersReady++;
           clearTimeout(startup);
           worker = created;
           created.unref();
@@ -287,7 +291,7 @@ export function createSampleRankPool(config: SampleRankPoolOptions): SampleRankP
       });
     },
     stats() {
-      return { mode: inline ? 'inline' : 'worker', running: current ? 1 : 0, queued: queue.length, workersStarted, workersTerminated };
+      return { mode: inline ? 'inline' : 'worker', running: current ? 1 : 0, queued: queue.length, workersStarted, workersTerminated, workersReady };
     },
     async close() {
       closed = true;
