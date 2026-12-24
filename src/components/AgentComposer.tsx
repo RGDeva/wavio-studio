@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
-import { BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
+import { BOUNCE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
 import { AgentSuggestionLine } from './AgentSuggestionLine';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 import type { HandoffItem } from '../../electron/phoneHandoff';
@@ -55,6 +55,9 @@ export function AgentComposer() {
   const lastCollaborator = useRef<{ projectId: string; name: string } | null>(null);
   // The recipe file the last verified export wrote, so “check this recipe for REAPER” has a real target.
   const lastRecipe = useRef<{ projectId: string; path: string } | null>(null);
+  // The published version a filled note hint points at. Sending exactly that command plays this
+  // version at that moment; an edited command plays the latest published version as usual.
+  const pinnedSection = useRef<{ projectId: string; command: string; position: string; versionId: string } | null>(null);
   const recentProject = useRef('');
   const answeredChoices = useRef(new Set<number>());
   const target = project || active;
@@ -80,9 +83,9 @@ export function AgentComposer() {
     // One listener does both jobs: the preload's off() cannot remove a wrapped listener,
     // so adding a second one here would leak another handler on every remount.
     const watcherEvent = (payload: unknown) => {
-      // Bounce, stem, take and sample insights only report findings; they cannot change which projects exist.
+      // Bounce, stem, take, sample and note insights only report findings; they cannot change which projects exist.
       const type = (payload as { type?: unknown } | null)?.type;
-      if (type !== BOUNCE_INSIGHT_TYPE && type !== STEM_INSIGHT_TYPE && type !== TAKE_INSIGHT_TYPE && type !== SAMPLE_INSIGHT_TYPE) void refresh();
+      if (type !== BOUNCE_INSIGHT_TYPE && type !== STEM_INSIGHT_TYPE && type !== TAKE_INSIGHT_TYPE && type !== SAMPLE_INSIGHT_TYPE && type !== NOTE_INSIGHT_TYPE) void refresh();
       if (!mounted) return;
       const now = Date.now();
       setHintEvents(rows => recordEvent(rows, payload, now));
@@ -103,6 +106,7 @@ export function AgentComposer() {
       lastNote.current = null;
       lastCollaborator.current = null;
       lastRecipe.current = null;
+      pinnedSection.current = null;
       recentProject.current = '';
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
@@ -328,6 +332,10 @@ export function AgentComposer() {
         fields.commentId = note.commentId;
       }
     }
+    const pin = pinnedSection.current;
+    if (intent.tool === 'play_section' && pin && pin.projectId === projectId && pin.command === text && fields.position === pin.position) {
+      fields.versionId = pin.versionId;
+    }
     if (intent.context === 'note') {
       if (!note || note.projectId !== projectId || (intent.topic && !note.text.toLowerCase().includes(intent.topic.toLowerCase()))) {
         update(id, 'Needs detail', 'Which section? Open a review note in this project first, or name its author.');
@@ -458,6 +466,8 @@ export function AgentComposer() {
             // Point the picker at the project the event came from so the filled command targets it.
             // An unknown project leaves the picker alone rather than guessing.
             if (line.hint.projectId && line.hint.projectId !== shownProject) { setProject(line.hint.projectId); setActive(''); }
+            pinnedSection.current = line.hint.section && line.hint.projectId
+              ? { projectId: line.hint.projectId, command: line.hint.command, ...line.hint.section } : null;
             setInput(line.hint.command); inputRef.current?.focus();
           }}
           onDismiss={() => { const id = line.hint.id; setDismissedHints(current => new Set(current).add(id)); }} />}

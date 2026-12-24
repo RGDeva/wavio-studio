@@ -2,7 +2,7 @@
  * Insight log: the proactive findings Studio already measured this run, kept so a producer
  * away from the computer can ask "What did Wavi notice?" from the phone.
  *
- * Bounce Insight, Stem Insight, Take Insight, Missing on save and Sample Insight only send their events to the renderer,
+ * Bounce Insight, Stem Insight, Take Insight, Missing on save, Sample Insight and Note Insight only send their events to the renderer,
  * where a hint fades after a few minutes. This keeps a short copy of each event as it is
  * sent, newest first and per project. It stores only what the event carried (file names,
  * counts, measured numbers, the time it was measured), never re-measures and never fills a
@@ -13,6 +13,7 @@
  * account never reads another's findings.
  */
 import path from 'node:path';
+import { NOTES_SHOWN, NOTE_TEXT_MAX as NOTE_TEXT_LIMIT, noteClock, shortText } from '../collabNotes/noteInsight';
 
 /** Enough for a long afternoon away without growing forever. */
 export const MAX_INSIGHTS = 50;
@@ -28,6 +29,9 @@ export type InsightEntry =
   | Base & { kind: 'missing_on_save'; fileName: string; missing: string[] }
   // Take names as Take Review gives them (no path, no extension) and Take Review's own problem labels.
   | Base & { kind: 'takes'; source: string; takes: Array<{ name: string; problems: string[] }> }
+  // Note Insight: the author's display name, the published version number, the first note times
+  // with their text already cut by noteInsight, and how many notes the hint covered. No ids or emails.
+  | Base & { kind: 'notes'; author: string; versionNumber: number; notes: Array<{ seconds: number; text: string }>; count: number }
   | Base & {
     kind: 'samples';
     // The session facts Sample Scout ranked against, with the project manifest's provenance.
@@ -127,6 +131,20 @@ function takeEntry(raw: Record<string, unknown>, projectId: string): InsightEntr
   return { kind: 'takes', projectId, measuredAt, source: source.trim(), takes };
 }
 
+/** Note Insight's payload, or null when anything is missing. Text is cut again so a long one can never be kept. */
+function noteEntry(raw: Record<string, unknown>, projectId: string): InsightEntry | null {
+  const { author, versionNumber, count: total, measuredAt } = raw;
+  if (!name(author) || !count(versionNumber) || versionNumber < 1 || !count(total) || total < 1 || !validTime(measuredAt)) return null;
+  if (!Array.isArray(raw.notes) || !raw.notes.length || raw.notes.length > Math.min(total, NOTES_SHOWN)) return null;
+  const notes: Array<{ seconds: number; text: string }> = [];
+  for (const item of raw.notes) {
+    const row = record(item);
+    if (!row || !finite(row.seconds) || row.seconds < 0 || !name(row.text)) return null;
+    notes.push({ seconds: row.seconds, text: shortText(row.text) });
+  }
+  return { kind: 'notes', projectId, measuredAt, author: author.replace(/\s+/gu, ' ').trim(), versionNumber, notes, count: total };
+}
+
 /** The log entry for one watcher event, or null when it is not an insight or is malformed. */
 export function insightFromEvent(event: unknown): InsightEntry | null {
   if (!event || typeof event !== 'object') return null;
@@ -149,6 +167,7 @@ export function insightFromEvent(event: unknown): InsightEntry | null {
   }
   if (raw.type === 'sample_insight') return sampleEntry(raw, projectId);
   if (raw.type === 'take_insight') return takeEntry(raw, projectId);
+  if (raw.type === 'note_insight') return noteEntry(raw, projectId);
   // Only Missing on save's follow-up carries the list; a plain save event is not a finding.
   if (raw.type === 'project_changed' && 'missingDependencies' in raw) {
     const missing = names(raw.missingDependencies);
@@ -243,12 +262,21 @@ export function takeProblems(takes: Array<{ name: string; problems: string[] }>)
   }).filter(Boolean).join('; ');
 }
 
+/** "1:12 “vocal too loud in the chorus”, 2:40 “…” and 1 more", the composer hint's wording. */
+export function noteMoments(notes: Array<{ seconds: number; text: string }>, count: number): string {
+  const named = notes.map(note => `${noteClock(note.seconds)} \u201c${note.text}\u201d`).join(', ');
+  return count > notes.length ? `${named} and ${count - notes.length} more` : named;
+}
+
+const noteCount = (count: number) => (count === 1 ? 'a note' : `${count} notes`);
+
 function headline(entry: InsightEntry): string {
   if (entry.kind === 'bounce') {
     return `new bounce ${entry.fileName} (${bounceNumbers(entry)}${entry.versus ? `; ${versusText(entry)}` : ''}${entry.delivery ? `; ${deliveryText(entry.delivery, false)}` : ''})`;
   }
   if (entry.kind === 'stems') return `new stems in ${entry.folder} (${stemCounts(entry)})`;
   if (entry.kind === 'takes') return `new ${entry.source} ${entry.takes.length === 1 ? 'take' : 'takes'} to check (${takeProblems(entry.takes)})`;
+  if (entry.kind === 'notes') return `${entry.author} left ${noteCount(entry.count)} on published v${entry.versionNumber} (${noteMoments(entry.notes, entry.count)})`;
   if (entry.kind === 'samples') {
     return `${entry.samples.length} samples from your library fit (${sessionFacts(entry)}): ${entry.samples.map(sample => sample.fileName).join(', ')}`;
   }
@@ -266,6 +294,9 @@ function detail(entry: InsightEntry): string {
       ...(entry.warnings.length ? [`warnings: ${entry.warnings.join('; ')}`] : [])].join(' | ');
   }
   if (entry.kind === 'takes') return `new takes | ${entry.source} | ${takeProblems(entry.takes)} | measured as Take Review measures; Wavi measures level, clipping and noise, not performance`;
+  if (entry.kind === 'notes') {
+    return `review notes | ${entry.author} | published v${entry.versionNumber} | ${noteMoments(entry.notes, entry.count)} | new since Studio's previous read of the published review notes; text cut at ${NOTE_TEXT_LIMIT} characters`;
+  }
   if (entry.kind === 'samples') {
     const fits = entry.samples.map(sample => `${sample.fileName}: ${sample.matches.map(match => `${match.text} (${match.provenance}: ${match.source})`).join(', ')}`);
     return `samples that fit | ${sessionFacts(entry)} | ${fits.join('; ')} | ranked from your indexed library, nothing downloaded, generated or moved`;

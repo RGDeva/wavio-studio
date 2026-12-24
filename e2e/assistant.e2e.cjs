@@ -2,7 +2,7 @@
 // Ableton project from a disposable HOME, then types each command into the Agent composer and
 // saves the composer text and a screenshot per command. See e2e/README.md.
 const path = require('path'), fs = require('fs');
-const { AGENT, sineWav, buildFixture, launchApp, addFolders, dropBounces, writeLiveSet } = require('./lib.cjs');
+const { MOCK_PORT, AGENT, sineWav, buildFixture, launchApp, addFolders, dropBounces, writeLiveSet } = require('./lib.cjs');
 const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing?', 'What\'s stopping this from opening in FL Studio?',
   'Prepare this session.', 'What did Maya and Jordan change?', 'Create a private link, actually never mind.', 'Find the latest version.',
   'What samples would work here?', 'Find me a kick that fits.', 'Can I rebuild the vocal chain in FL Studio?', 'Share the vocal chain.', 'approve:',
@@ -102,6 +102,43 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     if (!/Clipped: Lead Vox take 5/.test(takeHint)) console.log('TAKE-HINT-MISSING: no take hint appeared for the clipped take');
     console.log('TAKE-HINT', takeHint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator(AGENT).screenshot({ path: path.join(out, '06-take-hint.png') });
+  }
+  // A collaborator leaves a timestamped note on the published Glass Harbor v3 while Studio is open.
+  // Studio already checks published review notes every 20 seconds; its first answer for a project is a
+  // baseline, so the run waits for that read before adding the note, then waits for the note hint.
+  if (!process.env.E2E_SKIP_NOTES) {
+    const notes = async body => {
+      const res = await fetch(`http://127.0.0.1:${MOCK_PORT}/__e2e/notes`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wv_e2e_local_only' }, body: JSON.stringify(body) });
+      return { status: res.status, data: await res.json().catch(() => ({})) };
+    };
+    let baseline = false;
+    for (let waited = 0; waited < 90_000 && !baseline; waited += 2000) {
+      const status = await notes({ action: 'status', projectName: 'Glass Harbor' });
+      baseline = status.status === 200 && status.data.reads > 0;
+      if (!baseline) await win.waitForTimeout(2000);
+    }
+    if (!baseline) console.log('NOTE-BASELINE-MISSING: Studio never read the published review notes for Glass Harbor');
+    else console.log('NOTE-ADDED', JSON.stringify((await notes({ action: 'add', projectName: 'Glass Harbor', versionNumber: 3, author: 'Maya',
+      text: 'vocal too loud in the chorus', timestampSeconds: 72 })).status));
+    const NOTE_HINT = /Maya left a note on .*\(published v3\): 1:12 .vocal too loud in the chorus.\. Play 1:12\?/;
+    // Earlier hints may still be up (a clipped take ranks above notes), so dismiss until it shows.
+    for (let tries = 0; baseline && tries < 8; tries++) {
+      const shown = await win.waitForFunction(sel => /Maya left a note on/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 8000 }).then(() => true, () => false);
+      if (shown) break;
+      await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
+    }
+    const noteHint = (await win.locator(AGENT).innerText().catch(() => '')).replace(/\s+/g, ' ');
+    console.log('NOTE-HINT', noteHint.slice(0, 400));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '08-note-hint.png') });
+    // Required, like the master hint: the only end-to-end proof that a collaborator's note reaches the composer.
+    if (!NOTE_HINT.test(noteHint)) {
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error('NOTE-HINT-MISSING: no hint appeared for the collaborator note on Glass Harbor v3');
+    }
+    // Dismissed so it does not outrank the missing-items hint the save step below waits for.
+    await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).first().click({ timeout: 2000 }).catch(() => undefined);
   }
   const commands = (process.env.E2E_COMMANDS || DEFAULT_COMMANDS.join('||')).split('||').filter(Boolean);
   const transcript = [];

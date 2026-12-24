@@ -6,6 +6,13 @@ export interface ReviewNote {
   text: string;
   timestampSeconds: number;
   createdAt?: string;
+  /**
+   * Optional and only kept when the server sends a boolean: whether the note was marked resolved,
+   * and whether the signed-in account wrote it. Note Insight (collabNotes/noteInsight.ts) uses them
+   * to stay quiet about resolved notes and the producer's own notes. Absent means unknown.
+   */
+  resolved?: boolean;
+  authorIsViewer?: boolean;
 }
 
 export interface ReviewVersion {
@@ -57,7 +64,10 @@ function parseVersions(payload: unknown): SourceVersion[] | null {
           !Number.isFinite(note.timestampSeconds) || note.timestampSeconds < 0) return null;
       commentIds.add(note.commentId);
       notes.push({ commentId: note.commentId, author: note.author, text: note.text, timestampSeconds: note.timestampSeconds,
-        ...(isDate(note.createdAt) ? { createdAt: note.createdAt } : {}) });
+        ...(isDate(note.createdAt) ? { createdAt: note.createdAt } : {}),
+        // A value that is not a boolean is not evidence either way, so it is dropped rather than refusing the payload.
+        ...(typeof note.resolved === 'boolean' ? { resolved: note.resolved } : {}),
+        ...(typeof note.authorIsViewer === 'boolean' ? { authorIsViewer: note.authorIsViewer } : {}) });
     }
     versionIds.add(version.versionId);
     versions.push({ versionId: version.versionId, versionNumber: version.versionNumber, playerUrl: version.playerUrl, notes,

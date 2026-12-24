@@ -323,6 +323,17 @@ describe('navigate_to_comment', () => {
     });
   });
 
+  it('keeps the optional resolved and author-is-viewer flags only when they are booleans, without refusing the payload', async () => {
+    const { service } = setup(async () => Response.json({ versions: [{ ...v1, notes: [
+      { ...note, commentId: 'flagged', resolved: true, authorIsViewer: false },
+      { ...note, commentId: 'odd', resolved: 'yes', authorIsViewer: 1 },
+    ] }] }));
+    expect(await service.listNotes(projectId)).toEqual({ status: 'ok', versions: [{ versionId: v1.versionId, versionNumber: 1, notes: [
+      { ...note, commentId: 'flagged', resolved: true, authorIsViewer: false },
+      { ...note, commentId: 'odd' },
+    ] }] });
+  });
+
   it.each([
     ['published before the Set save', '2026-12-01', undefined, '2026-12-02', true],
     ['published after the Set save', '2026-12-03', undefined, '2026-12-02', false],
