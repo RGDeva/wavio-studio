@@ -26,6 +26,7 @@ import type { MixFileRow } from './mixCheck/mixCheck';
 import { createBounceInsight } from './mixCheck/bounceInsight';
 import { createStemInsight } from './mixCheck/stemInsight';
 import { createMissingOnSave } from './projectIntelligence/missingOnSave';
+import { createInsightLog } from './insights/insightLog';
 import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
@@ -228,6 +229,9 @@ let store: Store;
 let mainWindow: BrowserWindow | null = null;
 let watcherManager: WatcherManager | null = null;
 
+// What the three background passes below sent this run, so "What did Wavi notice?" can answer
+// from the phone after the composer hint has faded. In memory only; cleared with their reset().
+const insightLog = createInsightLog();
 // Bounce Insight: after a new render settles, measure it in the background and
 // send its headline numbers on the existing watcher channel. Nothing is sent when
 // the file cannot be measured; the composer then keeps its plain "New bounce" hint.
@@ -248,6 +252,8 @@ const bounceInsight = createBounceInsight({
   versionIdFor: (projectId, filePath, checksum) => getBounceRevisionId(projectId, filePath, checksum),
   analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
   send: event => {
+    // Logged even with the window closed: Studio measured it either way.
+    insightLog.record(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -268,6 +274,8 @@ const stemInsight = createStemInsight({
   projectFiles: projectId => getFilesByProject(projectId) as MixFileRow[],
   analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
   send: event => {
+    // Logged even with the window closed: Studio measured it either way.
+    insightLog.record(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -293,6 +301,8 @@ const missingOnSave = createMissingOnSave({
     return agentManifest(projectId);
   },
   send: event => {
+    // Logged even with the window closed: Studio measured it either way.
+    insightLog.record(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -1592,6 +1602,7 @@ function clearDesktopSession() {
   bounceInsight.reset();     // a measurement started for the old session is not sent
   stemInsight.reset();      // …nor a stem check
   missingOnSave.reset();     // …nor a missing-items list read for it
+  insightLog.reset();        // …and what they found stays with the old session
   mainWindow?.webContents.send('auth:account', { accountId: null });
 }
 
@@ -2338,6 +2349,7 @@ const agentManifest: NonNullable<Parameters<typeof createAgentCommandExecutor>[0
 };
 const agentCommand = createAgentCommandExecutor({
     session: agentSession,
+    insights: projectId => insightLog.snapshot(projectId),
     project: id => {
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;
@@ -2521,7 +2533,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); missingOnSave.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); missingOnSave.reset(); insightLog.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }

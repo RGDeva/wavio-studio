@@ -17,6 +17,7 @@ import { checkStems } from './mixCheck/stemPack';
 import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
 import { buildSessionReport } from './sessionReport/sessionReport';
 import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessionReport/reportFile';
+import { MAX_PER_PROJECT, recentInsightsReceipt, type InsightSnapshot } from './insights/insightLog';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -46,7 +47,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'compare_mix_versions'
   | 'check_delivery'
   | 'check_stems'
-  | 'preview_session_report' | 'write_session_report';
+  | 'preview_session_report' | 'write_session_report'
+  | 'recent_insights';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -135,10 +137,14 @@ interface CommandDependencies {
   takeReview?: TakeReviewDeps;
   /** Mix Version Compare (mixCheck/mixVersions): measures two indexed renders of one mix. Read-only. */
   mixVersions?: MixVersionsDeps;
+  /** What Bounce Insight, Stem Insight and Missing on save sent this run (insights/insightLog). Read-only, in memory. */
+  insights?: (projectId: string) => InsightSnapshot;
   now?: () => number;
 }
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
+/** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -187,6 +193,12 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     if (!project) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
     const receipt = (summary: string, evidence: string[]): AgentCommandResult =>
       ({ status: 'verified', receipt: { tool, projectId, summary, evidence } });
+    if (tool === 'recent_insights') {
+      if (!deps.insights) return { status: 'unavailable', reason: 'Studio’s insight log is unavailable.' };
+      const limit = typeof args.limit === 'string' ? Math.min(Number(args.limit), MAX_PER_PROJECT) : MAX_PER_PROJECT;
+      const result = recentInsightsReceipt(project.name, deps.insights(projectId), limit, now());
+      return receipt(result.summary, result.evidence);
+    }
     if (INTELLIGENCE_TOOLS.has(tool)) {
       const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>
         result.status === 'verified'
@@ -474,7 +486,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
   /** `context.remote`: the request came from a paired phone, which never receives an approval token. */
   return async (tool: AgentCommand, args: Record<string, unknown>, context: { remote?: boolean } = {}): Promise<AgentCommandResult> => {
     const result = await execute(tool, args, context);
-    if (result.status === 'verified' && result.receipt.projectId && !INTELLIGENCE_TOOLS.has(tool)) {
+    if (result.status === 'verified' && result.receipt.projectId && !NOT_ACTIONS.has(tool)) {
       const actions = recentActionsByProject.get(result.receipt.projectId) ?? [];
       actions.unshift({ tool, summary: result.receipt.summary, at: new Date(now()).toISOString() });
       recentActionsByProject.set(result.receipt.projectId, actions.slice(0, RECENT_ACTION_LIMIT));

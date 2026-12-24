@@ -622,3 +622,28 @@ describe('Stem Pack Check intents', () => {
     expect(matchAgentIntent('Make a session report')).toMatchObject({ tool: 'preview_session_report' });
   });
 });
+
+describe('recent insights intent', () => {
+  it.each([
+    'What did Wavi notice?',
+    'what did you notice',
+    'What has Wavi noticed?',
+    'What’s new?',
+    "What's new in this project?",
+    'Anything new in this project?',
+    'Is there anything new?',
+    'What happened while I was away?',
+    'What did I miss while I was out?',
+  ])('routes %s to recent_insights', utterance => {
+    expect(matchAgentIntent(utterance)).toEqual({ tool: 'recent_insights' });
+  });
+
+  it('names a project when one is said, and leaves nearby phrases on their own routes', () => {
+    expect(matchAgentIntent('What did Wavi notice in Glass Harbor?')).toEqual({ tool: 'recent_insights', project: 'Glass Harbor' });
+    expect(matchAgentIntent('What did Wavi notice in this project?')).toEqual({ tool: 'recent_insights' });
+    expect(matchAgentIntent('What’s new in the latest mix?')).toMatchObject({ tool: 'compare_mix_versions' });
+    expect(matchAgentIntent('What changed since yesterday?', false, new Date(2026, 11, 17))).toMatchObject({ tool: 'diff_versions' });
+    expect(matchAgentIntent('What did Maya change?')).toMatchObject({ tool: 'collaborator_activity' });
+    expect(matchAgentIntent('Summarize this project')).toEqual({ tool: 'project_summary' });
+  });
+});

@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import { createInsightLog, insightFromEvent, recentInsightsReceipt, LOG_SCOPE } from './insightLog';
+import { createAgentCommandExecutor } from '../agentCommands';
+
+// Local times, so the expected clock text does not depend on the machine's time zone.
+const at = (hour: number, minute: number, day = 24) => new Date(2026, 11, day, hour, minute).toISOString();
+const NOW = new Date(2026, 11, 24, 15, 0).getTime();
+
+const bounce = (projectId: string, fileName: string, measuredAt = at(11, 42)) => ({
+  type: 'bounce_insight', projectId, versionId: 'v3', filePath: `/Users/sam/Music/Glass Harbor/Bounces/${fileName}`, fileName,
+  integratedLufs: -2.94, truePeakDbtp: 0.02, clipRuns: 8800, measuredAt,
+});
+const stems = (projectId: string, measuredAt = at(12, 5)) => ({
+  type: 'stem_insight', projectId, folder: 'Stems 2', folderPath: '/Users/sam/Music/Glass Harbor/Stems 2', key: 'abc123',
+  headline: 'None of the 8 checks fail. 1 warning: start (all stems start late).', files: 8, checks: 8,
+  fails: [], warnings: ['start (all stems start late)'], unknown: 0, measuredAt,
+});
+const missing = (projectId: string, timestamp = at(12, 30)) => ({
+  type: 'project_changed', projectId, filePath: '/Users/sam/Music/Glass Harbor/Glass Harbor.als',
+  missingDependencies: ['Serum', 'Vox Chop.wav'], timestamp,
+});
+
+describe('insight log', () => {
+  it('keeps only well-formed insight events and never a full path', () => {
+    expect(insightFromEvent(bounce('p1', 'Mix v3.wav'))).toEqual({ kind: 'bounce', projectId: 'p1', measuredAt: at(11, 42),
+      fileName: 'Mix v3.wav', integratedLufs: -2.94, truePeakDbtp: 0.02, clipRuns: 8800 });
+    expect(insightFromEvent(missing('p1'))).toEqual({ kind: 'missing_on_save', projectId: 'p1', measuredAt: at(12, 30),
+      fileName: 'Glass Harbor.als', missing: ['Serum', 'Vox Chop.wav'] });
+    expect(JSON.stringify(insightFromEvent(stems('p1')))).not.toContain('/Users/sam');
+    // A plain save, a plain bounce and half-filled insights are not findings.
+    expect(insightFromEvent({ type: 'project_changed', projectId: 'p1', filePath: '/x.als' })).toBeNull();
+    expect(insightFromEvent({ type: 'bounce_detected', projectId: 'p1', filePath: '/x.wav' })).toBeNull();
+    expect(insightFromEvent({ ...bounce('p1', 'a.wav'), integratedLufs: null })).toBeNull();
+    expect(insightFromEvent({ ...bounce('p1', 'a.wav'), projectId: '' })).toBeNull();
+    expect(insightFromEvent({ ...stems('p1'), fails: ['a'], warnings: ['b'], unknown: 7 })).toBeNull();
+    expect(insightFromEvent({ ...missing('p1'), missingDependencies: [] })).toBeNull();
+  });
+
+  it('lists a project newest first and filters by project', () => {
+    const log = createInsightLog({ now: () => NOW });
+    expect(log.record(bounce('p1', 'Mix v2.wav', at(11, 0)))).toBe(true);
+    log.record(bounce('p2', 'Other.wav'));
+    log.record(stems('p1'));
+    expect(log.record({ type: 'version_created', projectId: 'p1' })).toBe(false);
+    const { entries } = log.snapshot('p1');
+    expect(entries.map(entry => entry.kind)).toEqual(['stems', 'bounce']);
+    expect(log.snapshot('p2').entries).toHaveLength(1);
+    expect(log.snapshot('p3').entries).toEqual([]);
+  });
+
+  it('is bounded per project and in total, dropping the oldest', () => {
+    const log = createInsightLog({ now: () => NOW });
+    for (let i = 0; i < 12; i++) log.record(bounce('busy', `Mix ${i}.wav`));
+    const busy = log.snapshot('busy').entries;
+    expect(busy).toHaveLength(10);
+    expect(busy[0]).toMatchObject({ fileName: 'Mix 11.wav' });
+    expect(busy[9]).toMatchObject({ fileName: 'Mix 2.wav' });
+    for (let p = 0; p < 6; p++) for (let i = 0; i < 10; i++) log.record(bounce(`p${p}`, `Mix ${i}.wav`));
+    // 60 newer insights: the busy project's are the oldest and fall out first.
+    expect(log.snapshot('busy').entries).toEqual([]);
+    expect(log.snapshot('p0').entries).toHaveLength(0);
+    expect(log.snapshot('p5').entries).toHaveLength(10);
+    expect([0, 1, 2, 3, 4, 5].reduce((sum, p) => sum + log.snapshot(`p${p}`).entries.length, 0)).toBe(50);
+  });
+
+  it('forgets everything on reset and remembers when', () => {
+    let now = NOW;
+    const log = createInsightLog({ now: () => now });
+    log.record(bounce('p1', 'Mix v3.wav'));
+    expect(log.snapshot('p1')).toMatchObject({ cleared: false, since: NOW });
+    now = new Date(2026, 11, 24, 16, 5).getTime();
+    log.reset();
+    expect(log.snapshot('p1')).toEqual({ entries: [], since: now, cleared: true });
+  });
+});
+
+describe('recent_insights receipt', () => {
+  it('names each insight with only what its event carried, one evidence line each with its time', () => {
+    const log = createInsightLog({ now: () => NOW });
+    log.record(bounce('p1', 'Glass Harbor Mix v3.wav'));
+    log.record(stems('p1'));
+    log.record(missing('p1'));
+    const { summary, evidence } = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(summary).toBe('Since 11:42 AM Wavi noticed 3 things in Glass Harbor: saved Glass Harbor.als with 2 missing items; '
+      + 'new stems in Stems 2 (none of 8 checks fail, 1 warning); '
+      + 'new bounce Glass Harbor Mix v3.wav (-2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs). ' + LOG_SCOPE);
+    expect(evidence).toEqual([
+      '12:30 PM | saved with missing items | Glass Harbor.als | Serum, Vox Chop.wav | a plugin counts as missing when no installed plugin matches its name',
+      '12:05 PM | new stems | Stems 2 | 8 files | none of 8 checks fail, 1 warning | warnings: start (all stems start late)',
+      '11:42 AM | new bounce | Glass Harbor Mix v3.wav | -2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs',
+    ]);
+    // Nothing the events did not carry: no version id, no folder path, no headline rewording.
+    expect(JSON.stringify({ summary, evidence })).not.toMatch(/\/Users|v3"|abc123/);
+  });
+
+  it('says plainly when nothing was noticed, and that the log covers only this run', () => {
+    const log = createInsightLog({ now: () => NOW });
+    expect(recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW)).toEqual({
+      summary: 'Wavi has not noticed anything new in Glass Harbor since Studio started. The log covers only this run of Studio.', evidence: [] });
+    log.reset();
+    expect(recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW).summary)
+      .toBe('Wavi has not noticed anything new in Glass Harbor since the sign out or account switch at 3:00 PM. The log covers only this run of Studio.');
+  });
+
+  it('honours the limit, says how many were left out and dates insights from another day', () => {
+    const log = createInsightLog({ now: () => NOW });
+    log.record({ ...bounce('p1', 'Old.wav', at(23, 10, 23)), clipRuns: 0, truePeakDbtp: -1.04 });
+    log.record(bounce('p1', 'New.wav'));
+    const one = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 1, NOW);
+    expect(one.summary).toBe('Since 11:42 AM Wavi noticed 1 thing in Glass Harbor: new bounce New.wav (-2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs). '
+      + 'Showing the newest 1 of 2. ' + LOG_SCOPE);
+    const both = recentInsightsReceipt('Glass Harbor', log.snapshot('p1'), 10, NOW);
+    expect(both.summary).toMatch(/^Since Dec 23, 2026, 11:10 PM Wavi noticed 2 things/);
+    expect(both.evidence[1]).toBe('Dec 23, 2026, 11:10 PM | new bounce | Old.wav | -2.9 LUFS, true peak -1.0 dBTP, no clipping');
+  });
+
+  it('runs through the agent executor as a read of the log, never as a recorded action', async () => {
+    const log = createInsightLog({ now: () => NOW });
+    log.record(bounce('p1', 'Glass Harbor Mix v3.wav'));
+    const execute = createAgentCommandExecutor({
+      session: () => 'session', now: () => NOW,
+      project: id => (id === 'p1' ? { name: 'Glass Harbor', source: '/Users/sam/Music/Glass Harbor/Glass Harbor.als' } : null),
+      versions: () => [], files: () => [], package: async () => null,
+      insights: projectId => log.snapshot(projectId),
+    });
+    const result = await execute('recent_insights', { projectId: 'p1', limit: '3' });
+    expect(result).toMatchObject({ status: 'verified', receipt: { tool: 'recent_insights', projectId: 'p1',
+      summary: expect.stringMatching(/^Since 11:42 AM Wavi noticed 1 thing in Glass Harbor: new bounce Glass Harbor Mix v3\.wav/),
+      evidence: ['11:42 AM | new bounce | Glass Harbor Mix v3.wav | -2.9 LUFS, true peak 0.0 dBTP, 8800 clipped runs'] } });
+    expect(await execute('recent_insights', { projectId: 'nope' })).toMatchObject({ status: 'not_found' });
+    const noLog = createAgentCommandExecutor({ session: () => 'session', project: () => ({ name: 'G', source: '/g.als' }),
+      versions: () => [], files: () => [], package: async () => null });
+    expect(await noLog('recent_insights', { projectId: 'p1' })).toMatchObject({ status: 'unavailable' });
+    const signedOut = createAgentCommandExecutor({ session: () => null, project: () => ({ name: 'G', source: '/g.als' }),
+      versions: () => [], files: () => [], package: async () => null, insights: projectId => log.snapshot(projectId) });
+    expect(await signedOut('recent_insights', { projectId: 'p1' })).toMatchObject({ status: 'denied' });
+  });
+});
