@@ -27,7 +27,7 @@ import { NATIVE_SQLITE_PATH, nativeSqliteAvailable } from './test-helpers/native
 import { addBounceCandidate, associateUnclaimedFilesInDirectory, getBounceCandidateById, getBounceCandidateByPath, getFileById, getFilesByProject, getPendingBounceCandidates, getProjectById, getProjectShareExclusions, getSyncQueue, getVersionsByProject, initDatabaseForTesting, markFileMissing, recordSyncedBounce, resolveBounceCandidate, setProjectShareExclusion, updateFileSyncStatus, updateProjectAsset, updateSyncItem, upsertFile, upsertProject, upsertStandaloneFile } from './db';
 import { findPreviewCandidate, selectPublishFiles } from './adapters/common';
 import { WatcherManager } from './watcher';
-import { getFileByPath, updateImportedAudioMetadata } from './db';
+import { enqueueSyncItemIdempotent, repairStalledQueue, getFileByPath, updateImportedAudioMetadata } from './db';
 import { needsAudioMetadata } from './audioMetadata';
 
 vi.mock('better-sqlite3', async () => {
@@ -774,3 +774,25 @@ it('indexes nested exports from a watched folder, follows a move, and keeps proj
     rmSync(root, { recursive: true, force: true });
   }
 }, 35000);
+
+it.each(['early', 'late', 'restart', 'uploading'])('rescan and watcher share one waiting dependency job (%s)', mode => {
+  const db = initDatabaseForTesting(':memory:');
+  const item = { id: 'project-job', project_id: 'song', file_id: 'mix', type: 'dependency_upload', created_at: new Date().toISOString() };
+  const imported = { ...item, id: 'scan-job', project_id: '__standalone__' };
+  if (mode !== 'late') enqueueSyncItemIdempotent(imported);
+  const dates = { created_at: item.created_at, modified_at: item.created_at };
+  upsertProject({ id: item.project_id, project_name: 'Song', file_path: '/Song.als', daw_type: 'ableton', file_size: 1, ...dates });
+  upsertFile({ id: item.file_id, project_id: item.project_id, file_path: '/Mix.wav', file_name: 'Mix.wav', file_type: 'wav', file_size: 1, checksum: 'test', ...dates });
+  if (mode === 'uploading') db.prepare("UPDATE sync_queue SET status = 'uploading' WHERE id = ?").run(imported.id);
+  if (mode === 'restart') {
+    db.prepare('INSERT INTO sync_queue (id, project_id, file_id, type, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(item.id, item.project_id, item.file_id, item.type, item.created_at);
+    expect(repairStalledQueue().deduped).toBe(1);
+  } else {
+    enqueueSyncItemIdempotent(item);
+    if (mode === 'late') expect(enqueueSyncItemIdempotent(imported)).toEqual({ inserted: false, existingId: item.id });
+  }
+  expect(db.prepare("SELECT id FROM sync_queue WHERE status = 'pending'").all()).toEqual([{ id: item.id }]);
+  if (mode === 'uploading') expect(db.prepare("SELECT id FROM sync_queue WHERE status = 'uploading'").get()).toEqual({ id: imported.id });
+  db.close();
+});

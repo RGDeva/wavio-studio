@@ -431,6 +431,7 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_files_modified ON files(modified_at DESC)'); } catch {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_files_sync ON files(sync_status)'); } catch {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_sync_queue_status ON sync_queue(status)'); } catch {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_sync_queue_file ON sync_queue(file_id, type, project_id, status)'); } catch {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC)'); } catch {}
 
   // ── Startup maintenance ───────────────────────────────────────────────────────
@@ -1008,6 +1009,23 @@ export function updateFileSyncStatus(id: string, status: string, cloudUrl?: stri
 
 // ── Sync Queue ────────────────────────────────────────────────────────────────
 
+// A rescan can enqueue a standalone upload while the watcher is stabilizing
+// the same WAV. Only discard waiting work once the owning project has a job.
+function removeSupersededImports(fileId?: string) {
+  return db.prepare(`
+    DELETE FROM sync_queue
+    WHERE type = 'dependency_upload' AND project_id = '__standalone__'
+      AND status IN ('pending', 'retrying')
+      ${fileId ? 'AND file_id = ?' : ''}
+      AND EXISTS (
+        SELECT 1 FROM files f JOIN sync_queue owned
+          ON owned.file_id = f.id AND owned.project_id = f.project_id
+        WHERE f.id = sync_queue.file_id AND f.project_id <> '__standalone__'
+          AND owned.type = 'dependency_upload' AND owned.status IN ('pending', 'retrying', 'uploading')
+      )
+  `).run(...(fileId ? [fileId] : [])).changes;
+}
+
 export function enqueueSyncItemIdempotent(item: {
   id: string;
   project_id: string;
@@ -1017,6 +1035,13 @@ export function enqueueSyncItemIdempotent(item: {
   priority?: number;
   created_at: string;
 }): { inserted: boolean; id?: string; existingId?: string } {
+  if (item.type === 'dependency_upload' && item.project_id === '__standalone__' && item.file_id) {
+    const owned = db.prepare(`
+      SELECT q.id FROM files f JOIN sync_queue q ON q.file_id = f.id AND q.project_id = f.project_id
+      WHERE f.id = ? AND q.type = 'dependency_upload' AND q.status IN ('pending', 'retrying', 'uploading')
+    `).get(item.file_id) as { id: string } | undefined;
+    if (owned) return { inserted: false, existingId: owned.id };
+  }
   const existing = db.prepare(`
     SELECT id FROM sync_queue
     WHERE type = ? AND project_id = ? AND COALESCE(file_id, '') = COALESCE(?, '')
@@ -1024,15 +1049,16 @@ export function enqueueSyncItemIdempotent(item: {
     LIMIT 1
   `).get(item.type, item.project_id, item.file_id ?? null) as { id: string } | undefined;
 
-  if (existing) {
-    return { inserted: false, existingId: existing.id };
+  if (!existing) {
+    db.prepare(`
+      INSERT OR IGNORE INTO sync_queue (id, project_id, file_id, file_name, type, priority, created_at)
+      VALUES (@id, @project_id, @file_id, @file_name, @type, @priority, @created_at)
+    `).run({ priority: 5, file_id: null, file_name: null, ...item });
   }
-
-  db.prepare(`
-    INSERT OR IGNORE INTO sync_queue (id, project_id, file_id, file_name, type, priority, created_at)
-    VALUES (@id, @project_id, @file_id, @file_name, @type, @priority, @created_at)
-  `).run({ priority: 5, file_id: null, file_name: null, ...item });
-
+  if (item.type === 'dependency_upload' && item.project_id !== '__standalone__' && item.file_id) {
+    removeSupersededImports(item.file_id);
+  }
+  if (existing) return { inserted: false, existingId: existing.id };
   return { inserted: true, id: item.id };
 }
 
@@ -1108,6 +1134,7 @@ export function repairStalledQueue(): { recovered: number; deduped: number } {
     deduped += ids.length;
   }
 
+  deduped += removeSupersededImports();
   if (recovered > 0 || deduped > 0) {
     db.prepare(`
       INSERT INTO activity_log (id, type, message, created_at)
