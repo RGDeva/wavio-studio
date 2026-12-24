@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { analyzeMixBuffer, analyzeMixFile, type MixAnalysis } from './analysis';
+import { ACTIVITY_MARGIN_DB, analyzeMixBuffer, analyzeMixFile, levelStats, type MixAnalysis } from './analysis';
 import { aiff, sine, wav } from './__tests__/wavFixture';
 
 async function measure(buffer: Buffer, chunkFrames?: number): Promise<MixAnalysis> {
@@ -193,6 +193,43 @@ describe('formats', () => {
       expect(await analyzeMixFile(join(folder, 'gone.wav'))).toMatchObject({ status: 'unavailable' });
       expect(await analyzeMixFile(folder)).toMatchObject({ status: 'unavailable' });
     });
+  });
+});
+
+describe('level statistics (Take Review)', () => {
+  it('takes the noise floor from the quietest 10% of blocks and counts blocks well above it as active', () => {
+    // 20 blocks: 2 at -80 dBFS (the quietest 10%), 6 at -75 (within the margin), 12 at -20.
+    const power = (db: number) => Math.pow(10, db / 10);
+    const blocks = [...Array(2).fill(power(-80)), ...Array(6).fill(power(-75)), ...Array(12).fill(power(-20))];
+    const stats = levelStats(blocks, blocks.reduce((a, b) => a + b, 0), blocks.length);
+    expect(stats.noiseFloorDbfs).toBeCloseTo(-80, 6);
+    expect(stats.activeFraction).toBeCloseTo(12 / 20, 6);
+    expect(ACTIVITY_MARGIN_DB).toBe(12);
+    expect(levelStats([0, 0, power(-30)], power(-30), 3)).toMatchObject({ noiseFloorDbfs: null, activeFraction: 1 / 3 });
+    expect(levelStats([], 0, 0)).toEqual({ rmsDbfs: null, noiseFloorDbfs: null, activeFraction: 0, longestClipRun: 0, clipRunsOf3: 0 });
+  });
+
+  it('measures RMS, noise floor and activity on decoded audio, without changing the existing outputs', async () => {
+    let seed = 7;
+    const noise = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296 * 2 - 1; };
+    // One second on, one second off, over a -46 dBFS RMS noise bed (uniform noise of amplitude 0.01).
+    const signal = (_c: number, f: number) => 0.01 * noise() + (Math.floor(f / 48_000) % 2 === 0 ? 0.5 * Math.sin(2 * Math.PI * 440 * f / 48_000) : 0);
+    const result = await measure(wav({ channels: 1, seconds: 4, signal }));
+    expect(result.levels?.noiseFloorDbfs).toBeCloseTo(ampDb(0.01 / Math.sqrt(3)), 0);
+    expect(result.levels?.activeFraction).toBeCloseTo(0.5, 1);
+    expect(result.levels?.rmsDbfs).toBeCloseTo(10 * Math.log10((0.125 + 0.0001 / 3) / 2), 0);
+    expect(result.clipping).toEqual({ clippedSamples: 0, clipRuns: 0 });
+    expect(result.levels).toMatchObject({ longestClipRun: 0, clipRunsOf3: 0 });
+  });
+
+  it('counts full-scale runs of three or more and the longest run, next to the existing two-sample count', async () => {
+    const samples = new Array(48_000).fill(0);
+    samples.splice(1000, 2, 1, 1); // a run of 2: counted by clipping, not by clipRunsOf3
+    samples.splice(2000, 5, 1, 1, 1, 1, 1); // a run of 5
+    samples.splice(3000, 3, -1, -1, -1); // a run of 3 on the bottom rail
+    const result = await measure(wav({ channels: 1, seconds: 1, signal: (_c, f) => samples[f] }));
+    expect(result.clipping).toEqual({ clippedSamples: 10, clipRuns: 3 });
+    expect(result.levels).toMatchObject({ clipRunsOf3: 2, longestClipRun: 5 });
   });
 });
 

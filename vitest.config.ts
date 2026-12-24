@@ -92,6 +92,7 @@ export default defineConfig({
       'electron/sampleScout/sampleScout.test.ts',
       'electron/mixCheck/analysis.test.ts',
       'electron/mixCheck/mixCheck.test.ts',
+      'electron/takeReview/takeReview.test.ts',
       'electron/crossDaw.test.ts',
       'src/lib/returnAffordance.test.ts',
       'electron/brain/retrieval.test.ts',

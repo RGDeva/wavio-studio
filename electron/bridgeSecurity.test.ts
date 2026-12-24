@@ -352,6 +352,7 @@ describe('GET /v1/capabilities', () => {
       check_plugin_recipe: [{ projectId, path: 'Lead Vox.wavi-recipe.json', targetDaw: 'reaper' }, { projectId, track: 'vocal', targetDaw: 'fl-studio' }],
       check_mix: [{ projectId }, { projectId, target: 'spotify' }, { projectId, file: 'Night Drive Master.wav', target: 'apple music' }],
       compare_mix_to_reference: [{ projectId, reference: 'Midnight City' }, { projectId, reference: 'Midnight City', file: 'Night Drive Master.wav' }],
+      review_takes: [{ projectId }, { projectId, source: 'vocal' }, { projectId, since: 'last session' }, { projectId, source: 'Lead Vox', since: '2026-12-24T00:00:00Z' }],
       run_workflow: [{ projectId, workflow: 'session_preparation' }, { projectId, workflow: 'collaborator_handoff', targetDaw: 'fl-studio', author: 'Maya' },
         { projectId, runId: 'run-1', decision: 'start' }, { projectId, runId: 'run-1', decision: 'approve', approvalToken: 'approval-1' }],
     };
@@ -374,7 +375,7 @@ describe('GET /v1/capabilities', () => {
     expect(handlers.playSection).toHaveBeenCalledTimes(2);
     expect(handlers.playLatestMix).toHaveBeenCalledOnce();
     expect(handlers.runSavedSkill).toHaveBeenCalledTimes(5);
-    expect(handlers.agentCommand).toHaveBeenCalledTimes(36);
+    expect(handlers.agentCommand).toHaveBeenCalledTimes(40);
     expect(handlers.runWorkflow).toHaveBeenCalledTimes(4);
   });
 });

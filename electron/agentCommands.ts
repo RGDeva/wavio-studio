@@ -10,6 +10,7 @@ import {
   type LibraryFile,
 } from './sampleScout/sampleScout';
 import { checkMix, compareMixToReference, type MixCheckDeps } from './mixCheck/mixCheck';
+import { reviewTakes, type TakeReviewDeps } from './takeReview/takeReview';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -34,7 +35,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'project_summary' | 'missing_dependencies' | 'cross_daw_blockers' | 'collaborator_activity'
   | 'find_samples'
   | 'export_plugin_recipe' | 'check_plugin_recipe'
-  | 'check_mix' | 'compare_mix_to_reference';
+  | 'check_mix' | 'compare_mix_to_reference'
+  | 'review_takes';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -115,6 +117,8 @@ interface CommandDependencies {
   recipes?: Pick<RecipeService, 'plan' | 'write' | 'check'>;
   /** Mix Check (mixCheck/): measures indexed renders only. Read-only. */
   mixCheck?: MixCheckDeps;
+  /** Take Review (takeReview/): measures indexed takes of one project. Read-only. */
+  takeReview?: TakeReviewDeps;
   now?: () => number;
 }
 
@@ -307,6 +311,15 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       return 'status' in result ? result
         : { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: result.filePath } };
+    }
+    if (tool === 'review_takes') {
+      if (!deps.takeReview) return { status: 'unavailable', reason: 'Take Review is unavailable.' };
+      const result = await reviewTakes({ now, ...deps.takeReview }, { id: projectId, name: project.name }, {
+        source: typeof args.source === 'string' ? args.source : undefined,
+        since: typeof args.since === 'string' ? args.since : undefined,
+      });
+      if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      return 'status' in result ? result : receipt(result.summary, result.evidence);
     }
     if (tool === 'export_plugin_recipe') {
       if (!deps.recipes) return { status: 'unavailable', reason: 'Plugin chain recipes are unavailable.' };

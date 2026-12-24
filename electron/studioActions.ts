@@ -115,6 +115,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   ] },
   check_mix: object({ projectId, file: text(1024), target: text(40) }, ['projectId']),
   compare_mix_to_reference: object({ projectId, reference: text(1024), file: text(1024) }, ['projectId', 'reference']),
+  review_takes: object({ projectId, source: text(80), since: text(40) }, ['projectId']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -131,6 +132,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'check_plugin_recipe' ? ['read_project_file', 'read_recipe_file', 'read_installed_plugin_names']
     : tool === 'check_mix' ? ['read_indexed_audio']
     : tool === 'compare_mix_to_reference' ? ['read_indexed_audio', 'read_sample_library']
+    : tool === 'review_takes' ? ['read_indexed_audio']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
@@ -139,7 +141,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
       ...(tool === 'play_section' ? ['opened_player']
         : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
       ...(tool === 'open_in_ableton' || tool === 'export_plugin_recipe' ? ['failed', 'unsupported'] : []),
-      ...(['check_plugin_recipe', 'check_mix', 'compare_mix_to_reference'].includes(tool) ? ['unsupported'] : []),
+      ...(['check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes'].includes(tool) ? ['unsupported'] : []),
       ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
       ...(['prepare_fl_studio_package', 'create_private_link', 'export_plugin_recipe'].includes(tool) ? ['preview', 'expired'] : [])] };
 }
