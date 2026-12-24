@@ -392,6 +392,19 @@ describe('interactive find on the sample rank pool', () => {
     expect(await hanging.find(request('ok'))).toEqual({ status: 'scouted', summary: 'worker ok', evidence: [] });
   });
 
+  it('keeps the one-time stall log for a real stall when the worker first answered unavailable', async () => {
+    const log = vi.fn();
+    const inlineFind = vi.fn(() => inlineAnswer);
+    const answering = testPool({ log, inlineFind, interactiveTimeoutMs: 1_000 });
+    // The worker answered: it could not read for this request. Studio retries inline, quietly.
+    expect(await answering.find(request('unreadable'))).toEqual(inlineAnswer);
+    expect(log).not.toHaveBeenCalled();
+    // A later real stall is still logged.
+    expect(await answering.find(request('hang'))).toEqual(inlineAnswer);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls[0][0]).toContain('did not answer');
+  });
+
   it('counts the interactive timeout from the request, so a wedged background job cannot hold it', async () => {
     const inlineFind = vi.fn(() => inlineAnswer);
     const blocked = testPool({ inlineFind, interactiveTimeoutMs: 100, timeoutMs: 10_000 });

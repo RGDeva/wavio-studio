@@ -187,11 +187,14 @@ export function createSampleRankPool(config: SampleRankPoolOptions): SampleRankP
    * The worker did not give this job an answer. A background job sends nothing. A find job is a
    * producer waiting on a reply, so it runs inline, once logged; the result is the same.
    */
-  function noAnswer(job: Job, reason: string, terminate = false) {
+  function noAnswer(job: Job, reason: string, terminate = false, stalled = true) {
     if (job.done) return;
     if (job.kind === 'rank') { settle(job, unavailable(reason), terminate); return; }
     if (terminate && current === job) stopWorker();
-    if (!fellBack) {
+    // Only a real stall (timeout, crash, unreadable reply) uses the one-time log. A worker that
+    // answered "unavailable" for this request did answer; logging it as a stall would hide a
+    // later real stall, which is logged only once per run.
+    if (stalled && !fellBack) {
       fellBack = true;
       log(`[sample-scout] find_samples ran on the main thread because the ranking worker did not answer (${reason}). Later requests still try the worker first.`);
     }
@@ -235,6 +238,9 @@ export function createSampleRankPool(config: SampleRankPoolOptions): SampleRankP
           worker = created;
           created.unref();
           resolve(created);
+          // The job that started this worker may have been cancelled or timed out while it
+          // started. With nothing to run, arm the idle stop so the worker does not stay alive.
+          if (!current && !queue.length) scheduleIdleStop();
           return;
         }
         const job = current;
@@ -242,7 +248,7 @@ export function createSampleRankPool(config: SampleRankPoolOptions): SampleRankP
         if (!job.accepts(message.result)) { noAnswer(job, 'The ranking worker returned a result Studio could not read.'); return; }
         // A find the worker could not answer (its read failed) gets one more chance on Studio's own connection.
         const result = message.result as Outcome;
-        if (job.kind === 'find' && result.status === 'unavailable') noAnswer(job, result.reason);
+        if (job.kind === 'find' && result.status === 'unavailable') noAnswer(job, result.reason, false, false);
         else settle(job, result);
       });
       created.on('error', (error: Error) => {

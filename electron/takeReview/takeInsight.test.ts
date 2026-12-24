@@ -239,25 +239,68 @@ describe('take insight', () => {
     expect(h.sent).toEqual([]);
   });
 
-  it('leaves takes already in a folder added mid-session to review_takes, and flags takes recorded into it after', async () => {
+  it('leaves takes the watcher found by scanning an added folder to review_takes, and flags takes recorded into it after', async () => {
     const h = harness();
-    // Recorded before the folder was added, but after Studio started: the first event for the
-    // folder comes from the add's scan, a few seconds later.
+    // Recorded after Studio started but before the folder was added: the watcher reports it from
+    // its one-time scan of the folder's existing files.
     const takePath = h.pathOf('Recordings/Lead Vox take 1.wav');
     writeFileSync(takePath, take(1.2));
     utimesSync(takePath, Date.now() / 1000, Date.now() / 1000);
     h.index('Recordings/Lead Vox take 1.wav');
     await vi.advanceTimersByTimeAsync(5000);
-    h.insight.handle({ type: 'dependency_found', filePath: takePath, projectId: 'p1', timestamp: 'x' });
+    h.insight.handle({ type: 'dependency_found', filePath: takePath, projectId: 'p1', timestamp: 'x', fromScan: true });
     await h.settle();
     expect(h.analyze).not.toHaveBeenCalled();
     expect(h.sent).toEqual([]);
-    // A take recorded into that folder afterwards is new.
+    // A take recorded into that folder afterwards is new, and take 1 stays out of its hint.
     h.land('Recordings/Lead Vox take 2.wav', take(1.2));
     await h.settle();
     expect(h.sent).toHaveLength(1);
     expect(JSON.stringify(h.sent[0])).toContain('Lead Vox take 2');
     expect(JSON.stringify(h.sent[0])).not.toContain('Lead Vox take 1');
+  });
+
+  it('flags the first take in a folder the DAW creates mid-session, though the watcher reports it seconds after the write', async () => {
+    const h = harness();
+    await vi.advanceTimersByTimeAsync(30_000);
+    // Ableton creates Samples/Recorded on the first record. The watcher waits for the write to
+    // finish (about 3 s) and its own stability check (1.5 s), so the event comes about 5 s after
+    // the file's last modification.
+    const takePath = h.pathOf('Samples/Recorded/Lead Vox take 1.wav');
+    mkdirSync(join(takePath, '..'), { recursive: true });
+    writeFileSync(takePath, take(1.2));
+    utimesSync(takePath, Date.now() / 1000, Date.now() / 1000);
+    h.index('Samples/Recorded/Lead Vox take 1.wav');
+    await vi.advanceTimersByTimeAsync(5000);
+    h.insight.handle({ type: 'dependency_found', filePath: takePath, projectId: 'p1', timestamp: 'x' });
+    await h.settle();
+    expect(h.sent).toHaveLength(1);
+    expect(JSON.stringify(h.sent[0])).toContain('Lead Vox take 1');
+  });
+
+  it('keeps a live take when a project save rescans its folder right after', async () => {
+    const h = harness();
+    await vi.advanceTimersByTimeAsync(30_000);
+    h.land('Recordings/Lead Vox take 6.wav', take(1.2));
+    // Saving the set rescans the folder; the take is reported again, now as found by a scan.
+    h.insight.handle({ type: 'dependency_found', filePath: h.pathOf('Recordings/Lead Vox take 6.wav'), projectId: 'p1', timestamp: 'x', fromScan: true });
+    await h.settle();
+    expect(h.sent).toHaveLength(1);
+    expect(JSON.stringify(h.sent[0])).toContain('Lead Vox take 6');
+  });
+
+  it('treats a take recorded over a scanned file as new', async () => {
+    const h = harness();
+    const takePath = h.pathOf('Recordings/Lead Vox take 1.wav');
+    writeFileSync(takePath, take(0.4));
+    h.index('Recordings/Lead Vox take 1.wav');
+    h.insight.handle({ type: 'dependency_found', filePath: takePath, projectId: 'p1', timestamp: 'x', fromScan: true });
+    await h.settle();
+    expect(h.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    h.land('Recordings/Lead Vox take 1.wav', take(1.2));
+    await h.settle();
+    expect(h.sent).toHaveLength(1);
   });
 
   it('only looks at audio inside a known project', () => {
