@@ -201,6 +201,23 @@ describe('change detection', () => {
   });
 });
 
+describe('observer', () => {
+  it('hands each settled manifest to the observer, even when nothing is missing or the list repeats, and survives its errors', async () => {
+    const clean = liveSetManifest({
+      inventory: { bundleNames: [...INSTALLED.bundleNames, 'Soothe2'], unreadableFolders: [] },
+      present: ['Samples/Recorded/Lead Vox 0001.wav', 'Samples/Imported/Harmony_Maya_v2.wav'],
+    });
+    const h = harness({ manifests: [clean, liveSetManifest(), liveSetManifest(), { status: 'not_found', reason: 'gone' }] });
+    const seen: string[] = [];
+    h.deps.observe = (projectId, manifest) => { seen.push(`${projectId}:${manifest.projectName}`); throw new Error('observer broke'); };
+    const check = createMissingOnSave(h.deps);
+    for (let i = 0; i < 4; i++) await check.handle(save());
+    // A failed read is not a manifest, so the observer sees three, and its throw never stops the hint.
+    expect(seen).toEqual(['p1:Glass Harbor', 'p1:Glass Harbor', 'p1:Glass Harbor']);
+    expect(h.sent).toHaveLength(1);
+  });
+});
+
 describe('unreadable', () => {
   it('sends nothing for a format Wavi cannot read or a manifest failure, and does not reset the last list', async () => {
     const h = harness({ manifests: [liveSetManifest(), unreadableManifest(true), { status: 'not_found', reason: 'Project not found in this Studio library.' }, liveSetManifest()] });

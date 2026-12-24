@@ -22,6 +22,16 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     const hint = await win.locator(AGENT).innerText().catch(() => '');
     console.log('HINT', hint.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator(AGENT).screenshot({ path: path.join(out, '03-bounce-hint.png') });
+    // The measured bounce also makes Studio rank the producer's own library against the 92 BPM set in
+    // the background. Two library loops are tagged 92 BPM, so a sample hint waits below the bounce hint;
+    // dismissing the bounce hint shows it. Nothing is downloaded or moved.
+    if (!process.env.E2E_SKIP_SAMPLES) {
+      await win.locator(`${AGENT} button[aria-label="Dismiss hint"]`).click().catch(() => undefined);
+      await win.waitForFunction(sel => /samples in your library fit/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 20000 }).catch(() => undefined);
+      const sampleHint = await win.locator(AGENT).innerText().catch(() => '');
+      console.log('SAMPLE-HINT', sampleHint.replace(/\s+/g, ' ').slice(0, 300));
+      await win.locator(AGENT).screenshot({ path: path.join(out, '03b-sample-hint.png') });
+    }
   }
   // The producer exports stems into a new folder, one file at a time as a DAW writes them.
   // Studio waits until the folder is quiet, runs Stem Check in the background and offers the result.
