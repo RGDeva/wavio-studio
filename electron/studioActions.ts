@@ -119,7 +119,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   compare_mix_versions: object({ projectId, from: text(200), to: text(200) }, ['projectId']),
   check_delivery: object({ projectId, file: text(1024), preset: text(40) }, ['projectId']),
   check_stems: object({ projectId, folder: text(1024) }, ['projectId']),
-  preview_session_report: object({ projectId, since: text(40) }, ['projectId']),
+  preview_session_report: object({ projectId, since: text(40), reader: text(40) }, ['projectId']),
   write_session_report: object({ projectId, approvalToken: text(128) }),
 };
 
@@ -160,7 +160,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
 
 /** Start a workflow, or answer the decision its last state offered (start, approve with the step's token, skip, retry, cancel). */
 const workflowSchema: ArgumentSchema = { oneOf: [
-  object({ projectId, workflow: text(40), targetDaw: text(32), author: text(128) }, ['projectId', 'workflow']),
+  object({ projectId, workflow: text(40), targetDaw: text(32), author: text(128), reader: text(40) }, ['projectId', 'workflow']),
   object({ projectId, runId: text(64), decision: text(10), approvalToken: text(128) }, ['projectId', 'runId', 'decision']),
 ] };
 

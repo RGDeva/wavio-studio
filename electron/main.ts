@@ -24,12 +24,13 @@ import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/r
 import { createRecipeService } from './pluginRecipes/recipeService';
 import type { MixFileRow } from './mixCheck/mixCheck';
 import { createBounceInsight } from './mixCheck/bounceInsight';
+import { createStemInsight } from './mixCheck/stemInsight';
 import { createMissingOnSave } from './projectIntelligence/missingOnSave';
 import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
-import { StudioRemoteReceiver } from './remoteReceiver';
+import { REMOTE_READ_ONLY_TOOLS, StudioRemoteReceiver } from './remoteReceiver';
 import { RemotePoller } from './remotePoller';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
@@ -245,6 +246,26 @@ const bounceInsight = createBounceInsight({
   // fileChecksum answers a random UUID on a read error, so an unreadable file never dedupes as another.
   checksum: filePath => fileChecksum(filePath).catch(() => null),
   versionIdFor: (projectId, filePath, checksum) => getBounceRevisionId(projectId, filePath, checksum),
+  analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
+  send: event => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
+  },
+  log: message => mainLog(message),
+});
+// Stem Insight: once a stem export folder has been quiet for a few seconds, run Stem Check
+// on it in the background and send the counts on the watcher channel. Same pool and same
+// background priority as Bounce Insight, one folder at a time, so a producer's own check
+// never waits behind more than the one measurement already running.
+const stemInsight = createStemInsight({
+  now: () => Date.now(),
+  setTimer: (run, ms) => setTimeout(run, ms),
+  clearTimer: timer => clearTimeout(timer as ReturnType<typeof setTimeout>),
+  project: projectId => {
+    const row = getProjectById(projectId) as { project_name?: string; file_path?: string } | undefined;
+    return row?.project_name ? { name: row.project_name, root: row.file_path ? path.dirname(row.file_path) : undefined } : null;
+  },
+  projectFiles: projectId => getFilesByProject(projectId) as MixFileRow[],
   analyze: (filePath, options) => analyzeMixFileOffThread(filePath, options),
   send: event => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
@@ -643,6 +664,8 @@ app.whenReady().then(async () => {
     try { brainRefresher.markDirty((event as any)?.projectId ?? null); } catch { /* non-fatal */ }
     // Background measurement of a new render; never blocks or breaks the notification below.
     void bounceInsight.handle(event);
+    // Stem exports settle as a folder, then get one background Stem Check; same rule.
+    stemInsight.handle(event);
     // Background read of a saved project for missing plugins and files; same rule.
     void missingOnSave.handle(event);
 
@@ -1567,6 +1590,7 @@ function clearDesktopSession() {
   multiplayerRefs.clear();   // …as does every pmember_/pcontrib_ handle
   contributionOps.clear();   // …and every retained contribution operation key
   bounceInsight.reset();     // a measurement started for the old session is not sent
+  stemInsight.reset();      // …nor a stem check
   missingOnSave.reset();     // …nor a missing-items list read for it
   mainWindow?.webContents.send('auth:account', { accountId: null });
 }
@@ -2394,7 +2418,13 @@ const agentCommand = createAgentCommandExecutor({
 let executeStudioAction: ReturnType<typeof createStudioActionExecutor>;
 const runWorkflow = createWorkflowRunner({
   session: agentSession,
-  execute: async (tool, args) => {
+  execute: async (tool, args, context) => {
+    // A phone's run calls the executor's remote form directly, as a single remote command would,
+    // so a preview step returns its text with no approval token. Only remote read-only tools get here.
+    if (context.remote) {
+      return REMOTE_READ_ONLY_TOOLS.has(tool) ? agentCommand(tool, args, { remote: true })
+        : { status: 'denied', reason: 'Studio Remote does not offer this step.' };
+    }
     const result = await executeStudioAction({ version: 1, tool, arguments: args });
     return 'receipt' in result || 'approval' in result || 'reason' in result ? result as AgentCommandResult
       : result.status === 'seek_verified'
@@ -2491,7 +2521,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); missingOnSave.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); missingOnSave.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }
