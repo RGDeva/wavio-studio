@@ -80,7 +80,7 @@ const pool = (options: Partial<SampleRankPoolOptions> = {}) => {
 
 beforeAll(() => {
   mkdirSync(build, { recursive: true });
-  for (const name of ['sampleRankWorker', 'sampleRankProtocol', 'insightRanking', 'libraryQuery', 'sampleScout']) {
+  for (const name of ['sampleRankWorker', 'sampleRankProtocol', 'insightRanking', 'findSamplesRanking', 'libraryQuery', 'sampleScout']) {
     const source = readFileSync(join(__dirname, `${name}.ts`), 'utf8');
     const { outputText } = ts.transpileModule(source, {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
@@ -178,9 +178,11 @@ describe('sample rank pool', () => {
 
   it('cancelling a running job terminates its worker and resolves as cancelled', async () => {
     const hanging = testPool();
+    // Warm the worker first: under a loaded test run, an abort during startup has no running worker to terminate.
+    await hanging.rank(projectId, manifest);
     const controller = new AbortController();
     const pending = hanging.rank('hang', manifest, { signal: controller.signal });
-    await vi.waitFor(() => expect(hanging.stats().workersStarted).toBe(1));
+    await vi.waitFor(() => expect(hanging.stats().running).toBe(1));
     await new Promise(resolve => setTimeout(resolve, 50));
     controller.abort();
     expect(await pending).toEqual({ status: 'unavailable', reason: RANK_CANCELLED });

@@ -96,6 +96,7 @@ export default defineConfig({
       'electron/sampleScout/sampleScout.test.ts',
       'electron/sampleScout/sampleInsight.test.ts',
       'electron/sampleScout/sampleRankPool.test.ts',
+      'electron/sampleScout/findSamplesPool.test.ts',
       'electron/mixCheck/analysis.test.ts',
       'electron/mixCheck/mixCheck.test.ts',
       'electron/mixCheck/analysisPool.test.ts',

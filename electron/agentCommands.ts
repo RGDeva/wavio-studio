@@ -6,10 +6,9 @@ import type { ReviewVersion } from './reviewNotes';
 import {
   baselineBefore, collaboratorActivity, crossDawBlockers, missingDependencies, projectSummary, type RecentAction,
 } from './projectIntelligence/intelligence';
-import {
-  candidateEvidence, DEFAULT_SAMPLE_LIMIT, isLibrarySample, parseSampleRole, scoutSamples, scoutSummary, sessionContextFromManifest,
-  type LibraryFile,
-} from './sampleScout/sampleScout';
+import { DEFAULT_SAMPLE_LIMIT, isLibrarySample, parseSampleRole, type LibraryFile } from './sampleScout/sampleScout';
+import { findSamplesInLibrary, type FindSamplesRequest } from './sampleScout/findSamplesRanking';
+import type { FindOutcome } from './sampleScout/sampleRankProtocol';
 import { checkMix, compareMixToReference, type MixCheckDeps } from './mixCheck/mixCheck';
 import { compareMixVersions, type MixVersionsDeps } from './mixCheck/mixVersions';
 import { checkDelivery } from './mixCheck/delivery';
@@ -129,6 +128,13 @@ interface CommandDependencies {
   reviewVersions?: (projectId: string) => Promise<ReviewVersion[] | Failure>;
   /** Studio's indexed audio files across the whole library (read-only; never fetched from anywhere). */
   sampleLibrary?: () => LibraryFile[];
+  /**
+   * The same find_samples ranking off the main thread (sampleScout/sampleRankPool): the worker
+   * reads the library itself and returns the summary and evidence lines. When set, it is used
+   * instead of reading sampleLibrary here. It falls back inline on its own; it resolves
+   * unavailable only when Studio is shutting down.
+   */
+  findSamples?: (request: FindSamplesRequest) => Promise<FindOutcome>;
   /** Plugin chain recipes (pluginRecipes/). Export writes only through an approval token. */
   recipes?: Pick<RecipeService, 'plan' | 'write' | 'check'>;
   /** Mix Check (mixCheck/): measures indexed renders only. Read-only. */
@@ -226,25 +232,31 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       }));
     }
     if (tool === 'find_samples') {
-      if (!deps.sampleLibrary) return { status: 'unavailable', reason: 'The local sample index is unavailable.' };
+      const { findSamples, sampleLibrary } = deps;
+      if (!findSamples && !sampleLibrary) return { status: 'unavailable', reason: 'The local sample index is unavailable.' };
       const requested = typeof args.role === 'string' ? parseSampleRole(args.role) : undefined;
       if (requested === null) {
         return { status: 'not_found', reason: `Wavi does not know the sample role “${args.role}”. Try kick, snare, clap, hat, perc, 808, bass, vocal, chop, pad, fx, loop or one-shot.` };
       }
-      const library = deps.sampleLibrary();
-      const projectFiles = library.filter(file => file.project_id === projectId);
-      if (!library.some(file => file.project_id !== projectId && isLibrarySample(file))) {
-        return { status: 'unavailable', reason: 'Studio has not indexed any audio outside this project yet. Add a sample folder to Studio’s watched folders first.' };
-      }
+      const noLibrary: AgentCommandResult = { status: 'unavailable', reason: 'Studio has not indexed any audio outside this project yet. Add a sample folder to Studio’s watched folders first.' };
+      // Inline: read here and refuse an empty library before parsing the project, as before. Through
+      // the worker, the library is read there, so the same refusal comes back after the manifest read.
+      const library = findSamples ? null : sampleLibrary!();
+      if (library && !library.some(file => file.project_id !== projectId && isLibrarySample(file))) return noLibrary;
       // Without a readable project, tempo and key are unavailable and the ranking says so; it still runs on roles.
       const manifest = deps.manifest ? await deps.manifest(projectId) : { status: 'unavailable' as const, reason: 'Project inspection is unavailable.' };
+      if (library && deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
+      const request: FindSamplesRequest = {
+        projectId, projectName: project.name, manifest: 'schema' in manifest ? manifest : { reason: manifest.reason },
+        role: requested, limit: typeof args.limit === 'string' ? Number(args.limit) : DEFAULT_SAMPLE_LIMIT,
+      };
+      const outcome = library ? findSamplesInLibrary(request, library) : await findSamples!(request);
+      // Same order of refusals as inline: an empty library is reported before a session change.
+      if (outcome.status === 'no_library') return noLibrary;
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
-      const context = sessionContextFromManifest('schema' in manifest ? manifest : { reason: manifest.reason }, projectId, projectFiles, requested);
-      const limit = typeof args.limit === 'string' ? Number(args.limit) : DEFAULT_SAMPLE_LIMIT;
-      const result = scoutSamples(context, library, limit);
-      const summary = scoutSummary(project.name, context, result);
-      if (!result.candidates.length) return { status: 'not_found', reason: summary };
-      return receipt(summary, result.candidates.map(candidateEvidence));
+      if (outcome.status === 'unavailable') return outcome;
+      if (!outcome.evidence.length) return { status: 'not_found', reason: outcome.summary };
+      return receipt(outcome.summary, outcome.evidence);
     }
     if (tool === 'find_room_contribution') {
       if (!deps.roomContribution) return { status: 'unsupported', reason: 'Room contributions are unavailable.' };

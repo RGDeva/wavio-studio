@@ -30,6 +30,7 @@ import { createInsightLog } from './insights/insightLog';
 import { createSampleInsight } from './sampleScout/sampleInsight';
 import { createSampleRankPool, studioWorkerData } from './sampleScout/sampleRankPool';
 import { rankInsightSamples } from './sampleScout/insightRanking';
+import { findSamplesInLibrary } from './sampleScout/findSamplesRanking';
 import { SAMPLE_LIBRARY_LIMIT } from './sampleScout/libraryQuery';
 import { createPhoneHandoff } from './phoneHandoff';
 import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
@@ -333,9 +334,12 @@ const missingOnSave = createMissingOnSave({
 // moved. One run at a time, after a settle wait, at most once per project per ten minutes.
 // The library read and ranking (about 115 ms at 20,000 rows) run on a worker thread with its own
 // read-only connection; if that worker cannot start, the same ranking runs here as before.
+// Interactive find_samples uses the same worker, ahead of any queued background ranking, and
+// runs here instead when the worker cannot start or does not answer in time.
 const sampleRankPool = createSampleRankPool({
   workerData: () => studioWorkerData(getDb()?.name, SAMPLE_LIBRARY_LIMIT),
   inline: (projectId, manifest) => ({ status: 'ranked', ...rankInsightSamples(manifest, projectId, getSampleLibraryFiles()) }),
+  inlineFind: request => findSamplesInLibrary(request, getSampleLibraryFiles()),
   log: message => mainLog(message),
 });
 const sampleInsight = createSampleInsight({
@@ -2428,8 +2432,10 @@ const agentCommand = createAgentCommandExecutor({
     versions: id => getVersionsByProject(id, 'confirmed-project') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     versionHistory: id => getVersionsByProject(id, 'history') as ReturnType<Parameters<typeof createAgentCommandExecutor>[0]['versions']>,
     reviewVersions: projectId => reviewNotes.publishedNotes(projectId),
-    // Sample Scout reads only Studio's own index: no network, no downloads.
+    // Sample Scout reads only Studio's own index: no network, no downloads. The read and ranking
+    // run on the sample rank worker (about 110 ms of main-thread stall at 20,000 rows otherwise).
     sampleLibrary: () => getSampleLibraryFiles(),
+    findSamples: request => sampleRankPool.find(request),
     // Mix Check measures indexed renders and references only; it never reads a caller-typed path.
     mixCheck: {
       projectFiles: id => getFilesByProject(id) as MixFileRow[],
