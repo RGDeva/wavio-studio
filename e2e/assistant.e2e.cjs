@@ -64,7 +64,8 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     // Written outside the watched folders, dated before the v2 mix and then moved in, so the commands
     // below still pick Mix v3 as the latest render and compare v3 with v2, as in earlier recorded runs.
     const staged = path.join(out, 'Glass Harbor Master.wav');
-    fs.writeFileSync(staged, sineWav(440, 10, 1.15));
+    // Its own audio: a byte-identical copy of Mix v3 is, correctly, the same render already measured.
+    fs.writeFileSync(staged, sineWav(523, 10, 1.2));
     fs.mkdirSync(path.join(project, 'Bounces'), { recursive: true });
     const v2 = path.join(project, 'Bounces', 'Glass Harbor Mix v2.wav');
     const earlier = new Date((fs.existsSync(v2) ? fs.statSync(v2).mtimeMs : Date.now()) - 60_000);
