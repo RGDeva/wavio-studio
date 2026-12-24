@@ -102,3 +102,9 @@ No new route, timer, websocket or paid service.
 5. Click it: the input reads "Play from m:ss in <project>". Send: the Wavi player opens on vN at m:ss.
 6. On the phone, "What did Wavi notice?" lists the note line.
 7. Sign out and back in: the same note does not hint again (baseline).
+
+## Real-app checks (bae0944)
+- Phone e2e: ALL PASSED. 0 of 26 receipts leak a path.
+- Desktop e2e: 28 commands (23 verified, 2 need detail, 3 approvals). The hints in order were bounce, samples, stems, master, take 5, then the note. NOTE-HINT reads: "Maya left a note on Glass Harbor (published v3): 1:12 “vocal too loud in the chorus”. Play 1:12?"
+- "What did Wavi notice?" lists the note first: "Maya left a note on published v3 (1:12 “vocal too loud in the chorus”)".
+- Not verified in the real app: clicking Details. The e2e waits for the hint but does not press Details. The fill and the versionId pass-through are unit-tested.
