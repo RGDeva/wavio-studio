@@ -528,6 +528,8 @@ export class WatcherManager {
         });
       }
 
+      // Consumers can now read the indexed row, even for a bounce detected earlier.
+      this.onEvent({ type: 'dependency_found', filePath, projectId: ownerProjectId, timestamp: now });
       if (existingRow?.local_status === 'missing' && this.db
         .prepare("SELECT 1 FROM files WHERE id = ? AND local_status = 'present' AND sync_status = 'synced'")
         .get(resolvedFileId)) return;
@@ -612,8 +614,6 @@ export class WatcherManager {
           this.onEvent({ type: 'bounce_detected', filePath, projectId, role: effectiveRole, candidateId, timestamp: now });
         }
       });
-    } else {
-      this.onEvent({ type: 'dependency_found', filePath, projectId, timestamp: now });
     }
   }
 

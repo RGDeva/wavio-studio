@@ -136,24 +136,32 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
     }
   }, [project.id, handoffTarget, handoffBusy]);
 
+  const fileRequest = useRef(0);
+  const refreshFiles = useCallback(async () => {
+    const request = ++fileRequest.current;
+    const rows = await api.files.getByProject(project.id);
+    if (request === fileRequest.current && loadedProjectRef.current === project.id) {
+      setFiles(rows as DetailFile[]);
+    }
+  }, [project.id]);
+
   const load = useCallback(async () => {
     const forProject = project.id;
     setLoading(true);
     try {
-      const [f, v, l, a] = await Promise.all([
-        api.files.getByProject(forProject),
+      const [, v, l, a] = await Promise.all([
+        refreshFiles().catch(() => {}),
         api.versions.getByProject(forProject).catch(() => []),
         api.projectLinks.getScoped().then(result => result.scoped).catch(() => []),
         api.activity.getAll().catch(() => []),
       ]);
       if (loadedProjectRef.current !== forProject) return; // switched away mid-flight
-      setFiles(f as unknown as DetailFile[]);
       setVersions(Array.isArray(v) ? v : []);
       setLinks((Array.isArray(l) ? l : []).filter((x: LinkListItem) => x.project_id === forProject));
       setActivity((Array.isArray(a) ? a : []).filter((x: any) => x.project_id === forProject).slice(0, 50));
     } catch { /* individual sections degrade */ }
     if (loadedProjectRef.current === forProject) setLoading(false);
-  }, [project.id]);
+  }, [project.id, refreshFiles]);
 
   // On project switch: stop playback, clear the previous media source and
   // player state, then reload for the new project.
@@ -212,8 +220,14 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   useEffect(() => {
     let active = true;
     let request = 0;
+    let timer: ReturnType<typeof setTimeout>;
     const refresh = (progress: unknown) => {
       const p = progress as { projectId?: string; type?: string; status?: string };
+      if (p?.projectId === project.id && p.type === 'dependency_found') {
+        clearTimeout(timer);
+        timer = setTimeout(() => void refreshFiles().catch(() => {}), 250);
+        return;
+      }
       if (p?.projectId !== project.id || (p.type !== 'version_created' && (p.type !== 'file' || p.status !== 'completed'))) return;
       const current = ++request;
       api.versions.getByProject(project.id).then((rows) => {
@@ -222,8 +236,14 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
     };
     api.on('sync:progress', refresh);
     api.on('watcher:event', refresh);
-    return () => { active = false; api.off('sync:progress', refresh); api.off('watcher:event', refresh); };
-  }, [project.id]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      fileRequest.current++;
+      api.off('sync:progress', refresh);
+      api.off('watcher:event', refresh);
+    };
+  }, [project.id, refreshFiles]);
 
   // DAW compatibility report for this project (stale-async guarded by project id).
   useEffect(() => {
@@ -507,7 +527,8 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                   }}>
                     {comparisonOpen ? 'Close A/B' : 'Compare A/B'}
                   </Button>
-                  {comparisonOpen && <LoudnessABPlayer key={project.id} versions={comparisonBounces} />}
+                  {comparisonOpen && <LoudnessABPlayer key={project.id} versions={comparisonBounces}
+                    defaultAId={comparisonBounces[0].id} defaultBId={comparisonBounces[1].id} />}
                 </section>
               )}
               {nextAction && (

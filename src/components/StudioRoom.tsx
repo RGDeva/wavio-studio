@@ -64,7 +64,7 @@ function Workspace({local}: {local?: Props}) {
     void refresh();
     const timer = setInterval(refresh,2000);
     return () => { active = false; clearInterval(timer); };
-  }, [project?.id]);
+  }, [project?.id, local?.files]);
   async function sync() {
     if (!project || !local) return;
     if (!checkpoints.saveCheckpoint) return local.fallbackSync();
@@ -109,7 +109,7 @@ function Workspace({local}: {local?: Props}) {
   return <>
     {local && <Button onClick={sync} loading={saving || local.syncing} title="Save a private checkpoint. This does not render a mix."><Zap/>Sync changes</Button>}
     {checkpoint && <span className="text-xs text-fg-secondary">{{none:'No checkpoint',saved:'Saved locally',queued:'Queued',syncing:'Syncing',synced:'Synced',retry:'Retry'}[checkpoint.state]}
-      {checkpoint.render === 'stale' ? ' · Render out of date' : checkpoint.render === 'missing' ? ' · No render' : ''}</span>}
+      {checkpoint.render === 'stale' ? ' · Local render out of date' : checkpoint.render === 'missing' ? ' · Local render unverified' : ' · Local render detected'}</span>}
     <Button onClick={() => resize('expanded')}><MessageCircle/>{local ? 'Room' : roomId ? 'Resume Room' : 'Join Room'}</Button>
     {local && <Button onClick={() => setShare(true)}><Share2/>Share</Button>}
     {error && <span role="alert" className="text-xs">{error}</span>}

@@ -125,7 +125,7 @@ export default function UiPreview() {
 
       {view === 'home' && offline && (
         <div className="px-4 py-1.5 bg-warning/10 border-b border-warning/20 text-xs text-warning">
-          You are offline — changes will sync when the connection returns.
+          You are offline. If you paused sync, resume it in Settings after reconnecting.
         </div>
       )}
 
