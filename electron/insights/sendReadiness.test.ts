@@ -163,7 +163,10 @@ describe('sendReadiness', () => {
     expect(result.summary).toMatch(/^Glass Harbor Mix v5\.wav: nothing to check in what Wavi could check, but Wavi couldn\u2019t check missing plugins or files, so it can\u2019t say it\u2019s ready to send\./);
     expect(result.summary).toContain('Missing plugins or files: not checked. Studio hasn\u2019t read a save of this project this session.');
     expect(result.summary).not.toMatch(/looks ready/);
-    expect(result.summary).toMatch(/Next: Which plugins am I missing\? What should I fix next\?$/);
+    // Slice 25 audit F5: every Next names the project. "Which plugins am I missing?" has no phrase that carries one,
+    // so it is dropped rather than run on whichever project is selected.
+    expect(result.summary).toMatch(/Next: What should I fix next in Glass Harbor\?$/);
+    expect(result.summary).not.toContain('Which plugins am I missing?');
   });
 
   it('marks the notes not checked when the published notes cannot be read', async () => {
@@ -188,13 +191,23 @@ describe('sendReadiness', () => {
     const hot = { analyze: async () => analysis(-9, 0.3, { clipping: { clippedSamples: 40, clipRuns: 12 } }) };
     const withKick = await ok(run(deps(hot)));
     expect(withKick.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send\. Levels: to check\. 12 clipped runs and true peak \+0\.3 dBTP/);
-    expect(withKick.summary).toMatch(/Next: What should I fix next\?$/);
+    expect(withKick.summary).toMatch(/Next: What should I fix next in Glass Harbor\?$/);
     const result = await ok(run(deps({ ...hot, projectFiles: () => FILES.filter(file => file.file_name !== 'Kick.wav') })));
-    expect(result.summary).toMatch(/Next: Check the latest mix\. What should I fix next\?$/);
+    expect(result.summary).toMatch(/Next: Check the latest mix in Glass Harbor\. What should I fix next in Glass Harbor\?$/);
     // v3 is not what check_mix would pick, so its phrase is not offered.
     const v3 = await ok(run(deps({ analyze: async () => analysis(-9, 0.3, { clipping: { clippedSamples: 40, clipRuns: 12 } }) }), { version: 3 }));
     expect(v3.summary).toMatch(/^Glass Harbor Mix v3\.wav: 1 thing/);
     expect(v3.summary).not.toContain('Check the latest mix');
+  });
+
+  it('names the project in the reply command, and drops the command when the matcher would not keep that name', async () => {
+    // Slice 25: "Draft a reply to Maya's note" ran on the selected project, which may not be the one just checked.
+    const named = await ok(run(deps({}, MAYA)));
+    expect(named.next[0]).toBe("Draft a reply to Maya's note on Glass Harbor");
+    expect(named.evidence).toContain("next | Draft a reply to Maya's note on Glass Harbor");
+    // "on My Song" reads as the selected project ("my song"), so the named phrase would lose the project: not offered.
+    const unkept = await ok(run(deps({}, MAYA), { projectName: 'My Song' }));
+    expect(unkept.next.some(command => command.startsWith('Draft a reply'))).toBe(false);
   });
 
   it('reuses Bounce Insight\u2019s measurement of the same bytes instead of measuring again', async () => {
@@ -211,7 +224,7 @@ describe('sendReadiness', () => {
     expect(status(result).notes).toBe('to_check');
     expect(result.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send\./);
     expect(result.summary).toContain('Collaborator notes: to check. Maya: 1 open note on published v4 (1:12 \u201cvocal too loud in the chorus\u201d); around 1:12 (1:00 to 1:24), this render measures 1.8 LU quieter than v4.');
-    expect(result.summary).toMatch(/Next: Draft a reply to Maya's note\. Play from 1:12 in Glass Harbor\. What should I fix next\?$/);
+    expect(result.summary).toMatch(/Next: Draft a reply to Maya's note on Glass Harbor\. Play from 1:12 in Glass Harbor\. What should I fix next in Glass Harbor\?$/);
     expect(result.evidence).toContain('3b | notes | to check | note_followup | measured Maya\'s note at 1:12 | Glass Harbor Mix v5.wav against bounce.wav, the file Studio published as v4 | 1:00 to 1:24 | loudness -1.8 LU, true peak -0.9 dB');
     expect(result.summary.replace(NOT_CLAIMED, '')).not.toMatch(/\bfix(?:ed)?\b(?! next)|resolved|addressed|vocal (?:is|was)/i);
   });
@@ -253,17 +266,28 @@ describe('sendReadiness', () => {
   it('lists missing plugins from the last save Studio read', async () => {
     const result = await ok(run(deps({}, NO_OPEN, [MISSING_SAVE])));
     expect(result.summary).toContain('Missing plugins or files: to check. Glass Harbor.als saved with 2 missing items: Serum, Vocal Take 3.wav.');
-    expect(result.summary).toMatch(/Next: Which plugins am I missing\? What should I fix next\?$/);
+    expect(result.summary).toMatch(/Next: What should I fix next in Glass Harbor\?$/);
   });
 
   it('gives the phone names only: no paths, no checksums, no play command', async () => {
     const result = await ok(run(deps({}, MAYA), { remote: true }));
     expect(JSON.stringify(result)).not.toMatch(LEAKS);
     expect(result.summary).not.toContain('Play from');
-    expect(result.summary).toContain('Next: Draft a reply to Maya\'s note.');
+    expect(result.summary).toContain('Next: Draft a reply to Maya\'s note on Glass Harbor.');
     const desktop = await ok(run(deps({}, MAYA)));
     expect(desktop.evidence[0]).toMatch(/^render \| Glass Harbor Mix v5\.wav \| sha256 bbbbbbbbbbbb \| the newest of 3 full mix or master renders/);
     expect(JSON.stringify(desktop)).not.toMatch(/\/Users\//);
+  });
+
+  it('names the project in every Next command, or drops it when the name would not survive the matcher (audit F5)', async () => {
+    const hot = { analyze: async () => analysis(-9, 0.3, { clipping: { clippedSamples: 40, clipRuns: 12 } }),
+      projectFiles: () => FILES.filter(file => file.file_name !== 'Kick.wav') };
+    const named = await ok(run(deps(hot, NO_OPEN, [MISSING_SAVE])));
+    expect(named.next).toEqual(['Check the latest mix in Glass Harbor', 'What should I fix next in Glass Harbor?']);
+    for (const command of named.next) expect(matchAgentIntent(command)).toMatchObject({ project: 'Glass Harbor' });
+    // "in My Song" reads as the selected project, so none of these would run on the project just checked.
+    const unkept = await ok(run(deps(hot, NO_OPEN, [MISSING_SAVE]), { projectName: 'My Song' }));
+    expect(unkept.next).toEqual([]);
   });
 
   it('offers nothing a matcher does not route exactly', async () => {
@@ -287,11 +311,13 @@ describe('a named collaborator Wavi has no notes from', () => {
     expect(result.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send\. /);
     expect(result.summary).toContain('Collaborator notes: to check. Wavi found no notes from Mya on Glass Harbor (did you mean Maya?); open notes to check on published v4: Maya.');
     expect(result.summary).not.toMatch(/looks ready|to Mya|vocal too loud/);
-    expect(result.summary).toMatch(/Next: Is this ready to send to Maya\? What should I fix next\?$/);
+    expect(result.summary).toMatch(/Next: Is Glass Harbor ready to send to Maya\? What should I fix next in Glass Harbor\?$/);
     expect(result.evidence).toContain('3 | notes | to check | review notes | no notes from Mya on any published version | notes are from Maya | open notes from others on published v4: Maya (1)');
-    // The version said stays in the suggested question.
+    // A version and a project can't both go in the suggested question, so it is dropped rather than asked about the
+    // selected project's v5.
     const v5 = await ok(run(deps({}, MAYA), { author: 'Mya', version: 5 }));
-    expect(v5.summary).toContain('Next: Is v5 ready to send to Maya?');
+    expect(v5.summary).not.toMatch(/ready to send to Maya\?/);
+    expect(v5.summary).toMatch(/Next: What should I fix next in Glass Harbor\?$/);
   });
 
   it('with nothing open, says the notes could not be checked rather than ready to send to that name', async () => {

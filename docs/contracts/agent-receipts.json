@@ -3598,15 +3598,13 @@
             "5 | published | clean | published | no | no publish record from this Studio on this account has this file’s checksum; a publish from another computer would not show here",
             "not claimed | Wavi can’t hear individual instruments and never says a note is fixed. Levels are measurements against common guidance and references, not a judgement of the sound.",
             "not sent | Wavi didn’t send or publish anything.",
-            "next | Which plugins am I missing?",
-            "next | What should I fix next?"
+            "next | What should I fix next in Glass Harbor?"
           ],
           "nextCommands": [
-            "Which plugins am I missing?",
-            "What should I fix next?"
+            "What should I fix next in Glass Harbor?"
           ],
           "projectId": "p1",
-          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Collaborator notes: to check. Wavi found no notes from Bob on Glass Harbor; open notes to check on published v4: Maya. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Which plugins am I missing? What should I fix next?",
+          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Collaborator notes: to check. Wavi found no notes from Bob on Glass Harbor; open notes to check on published v4: Maya. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: What should I fix next in Glass Harbor?",
           "tool": "send_readiness"
         },
         "status": "verified"
@@ -3635,17 +3633,17 @@
             "5 | published | clean | published | no | no publish record from this Studio on this account has this file’s checksum; a publish from another computer would not show here",
             "not claimed | Wavi can’t hear individual instruments and never says a note is fixed. Levels are measurements against common guidance and references, not a judgement of the sound.",
             "not sent | Wavi didn’t send or publish anything.",
-            "next | Draft a reply to Maya's note",
+            "next | Draft a reply to Maya's note on Glass Harbor",
             "next | Play from 0:12 in Glass Harbor",
-            "next | Which plugins am I missing?"
+            "next | What should I fix next in Glass Harbor?"
           ],
           "nextCommands": [
-            "Draft a reply to Maya's note",
+            "Draft a reply to Maya's note on Glass Harbor",
             "Play from 0:12 in Glass Harbor",
-            "Which plugins am I missing?"
+            "What should I fix next in Glass Harbor?"
           ],
           "projectId": "p1",
-          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send it to Maya. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Maya's notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Draft a reply to Maya's note. Play from 0:12 in Glass Harbor. Which plugins am I missing?",
+          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send it to Maya. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Maya's notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Draft a reply to Maya's note on Glass Harbor. Play from 0:12 in Glass Harbor. What should I fix next in Glass Harbor?",
           "tool": "send_readiness"
         },
         "status": "verified"
@@ -3697,17 +3695,17 @@
             "5 | published | clean | published | no | no publish record from this Studio on this account has this file’s checksum; a publish from another computer would not show here",
             "not claimed | Wavi can’t hear individual instruments and never says a note is fixed. Levels are measurements against common guidance and references, not a judgement of the sound.",
             "not sent | Wavi didn’t send or publish anything.",
-            "next | Draft a reply to Maya's note",
+            "next | Draft a reply to Maya's note on Glass Harbor",
             "next | Play from 0:12 in Glass Harbor",
-            "next | Which plugins am I missing?"
+            "next | What should I fix next in Glass Harbor?"
           ],
           "nextCommands": [
-            "Draft a reply to Maya's note",
+            "Draft a reply to Maya's note on Glass Harbor",
             "Play from 0:12 in Glass Harbor",
-            "Which plugins am I missing?"
+            "What should I fix next in Glass Harbor?"
           ],
           "projectId": "p1",
-          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Collaborator notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Draft a reply to Maya's note. Play from 0:12 in Glass Harbor. Which plugins am I missing?",
+          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Collaborator notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Draft a reply to Maya's note on Glass Harbor. Play from 0:12 in Glass Harbor. What should I fix next in Glass Harbor?",
           "tool": "send_readiness"
         },
         "status": "verified"
