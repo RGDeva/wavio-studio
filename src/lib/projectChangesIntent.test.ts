@@ -17,6 +17,17 @@ describe('project_changes phrases', () => {
     ["What's changed in Glass Harbor since I published?", { tool: 'project_changes', project: 'Glass Harbor' }],
     ['What changed since I published v3 of Glass Harbor?', { tool: 'project_changes', project: 'Glass Harbor', fields: { version: '3' } }],
     ['so uh what changed in Glass Harbor', { tool: 'project_changes', project: 'Glass Harbor' }],
+    // Audit slice 24 F6: a version after "since I published", and "what's new" with "since I published".
+    ['What changed in Glass Harbor since I published v4?', { tool: 'project_changes', project: 'Glass Harbor', fields: { version: '4' } }],
+    ['What changed in Glass Harbor since I published version 3?', { tool: 'project_changes', project: 'Glass Harbor', fields: { version: '3' } }],
+    ["What's new in Glass Harbor since I published?", { tool: 'project_changes', project: 'Glass Harbor' }],
+    ["What's new in Glass Harbor since I published v4?", { tool: 'project_changes', project: 'Glass Harbor', fields: { version: '4' } }],
+    ['What changed with Glass Harbor since I published?', { tool: 'project_changes', project: 'Glass Harbor' }],
+    ['What changed with this project?', { tool: 'project_changes' }],
+    // Audit slice 24 F5: names next to accented or CJK letters read as the companion's ICU matcher reads them.
+    ['What changed in Mix東京?', { tool: 'project_changes', project: 'Mix東京' }],
+    ['What changed in 東京Mix?', { tool: 'project_changes', project: '東京Mix' }],
+    ['What changed in Theó Harbor?', { tool: 'project_changes', project: 'Theó Harbor' }],
   ])('%s', (phrase, intent) => {
     expect(matchAgentIntent(phrase)).toEqual(intent);
   });
@@ -43,6 +54,17 @@ describe('project_changes phrases', () => {
       expect(matchAgentIntent(phrase), phrase).not.toMatchObject({ tool: 'project_changes' });
       expect(matchAgentIntent(phrase), phrase).not.toMatchObject({ tool: 'recent_insights', project: expect.anything() });
     }
+  });
+
+  it('reads "What changed with <name>?" as a question about a person, never a project', () => {
+    expect(matchAgentIntent('What changed with Maya?')).toEqual({ tool: 'collaborator_activity', fields: { author: 'Maya' } });
+    expect(matchAgentIntent('What has changed with Maya')).toEqual({ tool: 'collaborator_activity', fields: { author: 'Maya' } });
+    expect(matchAgentIntent('What changed with her?')).toEqual({ tool: 'collaborator_activity', context: 'collaborator' });
+    // Two words could be a project or a person: nothing runs.
+    expect(matchAgentIntent('What changed with Glass Harbor?')).toBeNull();
+    expect(matchAgentIntent('What changed with the mix?')).toBeNull();
+    expect(matchAgentIntent('What changed with it?')).toBeNull();
+    expect(matchAgentIntent("What's new in Mixé?")).toEqual({ tool: 'recent_insights', project: 'Mixé' });
   });
 
   it('reads a project only from words that can be one', () => {

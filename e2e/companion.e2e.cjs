@@ -20,17 +20,17 @@ const BRIDGE_PORT = 47821;
 // the Maya that Studio verified earlier.
 const PHRASES = [
   // project_changes: what Studio recorded or measured since the published v4 (its publish record names bounce.wav), with
-  // Mix v5 measured against it over the whole file and Maya's open note. Studio's own next command is the note follow-up.
+  // Mix v5 measured against it over the whole file and Maya's open note. Studio's own next command is the note follow-up, naming the project.
   { phrase: 'What changed in Glass Harbor?', status: 'verified', tool: 'project_changes', valid: true, notText: /\bresolved\b|\bfixed\b/i,
     text: /^Since you published v4 of Glass Harbor \(bounce\.wav, [^)]+\): 1 new render, Glass Harbor Mix v5\.wav\. Over the whole file it is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v4\b.*open collaborator notes? on v4: Maya at 1:12/,
-    next: ["Did I address Maya's note?"] },
+    next: ["Did I address Maya's note on Glass Harbor?"] },
   { phrase: 'Check my mix', status: 'verified', tool: 'check_mix', valid: true, text: /^Picked Glass Harbor Mix v5\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ },
   { phrase: 'What should I fix next?', status: 'verified', tool: 'next_fixes', valid: true, text: /^\d+ things? to fix in Glass Harbor\b.*Maya's note on published v4 \(1:12/,
     // Studio's own next commands from the fix list, in its order (v3's note first, then v4's).
     next: ['What did Maya say?', 'Play from 1:12 in Glass Harbor'] },
   { phrase: "Did I address Maya's note?", status: 'verified', tool: 'note_followup', valid: true, collaborator: 'Maya',
     text: /^Maya's note on published v4 at 1:12: “vocal too loud in the chorus”\. Around 1:12 \(1:00 to 1:24\), Glass Harbor Mix v5\.wav is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v4\b.*Wavi can.t hear individual instruments; listen to confirm\./, notText: /\bresolved\b|\bfixed\b/i,
-    nextFirst: "Draft a reply to Maya's note" },
+    nextFirst: "Draft a reply to Maya's note on Glass Harbor" },
   { phrase: "Draft a reply to Maya's note", status: 'verified', tool: 'draft_note_reply', valid: true, collaborator: 'Maya',
     text: /Hey Maya,.*\d+\.\d LU quieter than v4.*Draft only\. Wavi didn.t send it\./, notText: /\bfix(?:ed|es)?\b|resolved/i,
     next: ['Is Glass Harbor ready to send to Maya?'] },

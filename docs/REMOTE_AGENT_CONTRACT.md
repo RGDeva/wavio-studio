@@ -84,6 +84,8 @@ Payload:
   `draft_note_reply` ("Draft a reply to Maya's note") words that follow-up as a short reply from measured
   facts only and returns it in the summary, with "Draft only. Wavi didn't send it."; nothing is posted and
   the phone receipt has no `draft` field (the desktop's Copy action is desktop-only). Names only.
+  `next_fixes`, `note_followup`, `send_readiness` and `project_changes` receipts may carry `nextCommands` (the next
+  commands Studio offers, matcher-confirmed); read suggestions from that field only, never from summary or evidence text.
   `send_readiness` ("Is v5 ready to send to Maya?", label "Send Check") answers with the newest full render's
   checklist (levels, open notes on the newest published version, missing items on the last save Studio read,
   whether that file was published from this Studio), each item checked or "not checked" with the reason. It sends

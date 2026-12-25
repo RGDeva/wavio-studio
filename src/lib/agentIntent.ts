@@ -582,6 +582,14 @@ const PROJECT_CHANGED = String.raw`(?:what(?:['’]s| has)? changed|what(?:['’
 const PROJECT_CHANGED_OR_NEW = String.raw`(?:${PROJECT_CHANGED}|what(?:['’]s| is) new)`;
 const SINCE_PUBLISHED = String.raw`since (?:i|we) (?:last )?published(?: it)?|since (?:the )?(?:last publish|last published version|published version)`;
 const PROJECT_OF = String.raw`(?: (?:of|in|on|for) (.+))?`;
+const PUBLISHED_VERSION = String.raw`(?: (?:v ?|version )(\d{1,3}))?`;
+// JS `\b` is ASCII-only even with the `u` flag, so "Mix東京" or "Theó Harbor" would split at the accented or CJK
+// letter. These lookarounds treat any letter, mark, digit or underscore as part of a word, as ICU's `\b` does in
+// the companion's WaviAgentCommand.swift, so both matchers read the same names.
+const WORD_START = String.raw`(?<![\p{L}\p{M}\p{N}_])`;
+const WORD_END = String.raw`(?![\p{L}\p{M}\p{N}_])`;
+const NOT_A_CHANGES_PROJECT = new RegExp(String.raw`${WORD_START}(?:since|between|mix|master|bounce|render|mixdown|premaster|stems?|takes?|versions?|v ?\d+)${WORD_END}`, 'iu');
+const DETERMINER_START = new RegExp(String.raw`^(?:this|that|the|my|our|your|a|an|it|its|his|her|their)${WORD_END}`, 'iu');
 
 /**
  * The project a "what changed" or "what's new" question names, or null when the words name something that is
@@ -591,9 +599,9 @@ const PROJECT_OF = String.raw`(?: (?:of|in|on|for) (.+))?`;
 export function changesTarget(target: string | undefined): { project?: string } | null {
   const said = target?.trim();
   if (!said || /^(?:this|the|my|our|current) (?:project|session)$/i.test(said)) return {};
-  if (/^(?:this|that|the|my|our|your|a|an|it|its|his|her|their)\b/i.test(said)) return null;
+  if (DETERMINER_START.test(said)) return null;
   if (NOT_A_FIX_LIST_PROJECT.some(pattern => pattern.test(said))) return null;
-  if (/\b(?:since|between|mix|master|bounce|render|mixdown|premaster|stems?|takes?|versions?|v ?\d+)\b/i.test(said)) return null;
+  if (NOT_A_CHANGES_PROJECT.test(said)) return null;
   return { project: said };
 }
 
@@ -601,8 +609,14 @@ export function matchProjectChangesIntent(command: string): { tool: 'project_cha
   let m: RegExpExecArray | null;
   let target: string | undefined;
   let version: string | undefined;
-  if ((m = new RegExp(String.raw`^${PROJECT_CHANGED} (?:in|on|with) (.+?)(?: ${SINCE_PUBLISHED})?$`, 'iu').exec(command))) {
+  // "with" names a project only next to "since I published": "What changed with Maya?" asks about a person
+  // (collaborator_activity, matched in matchAgentIntent), and the matcher can't tell a name from a project.
+  if ((m = new RegExp(String.raw`^${PROJECT_CHANGED} (?:in|on) (.+?)(?: (?:${SINCE_PUBLISHED})${PUBLISHED_VERSION})?$`, 'iu').exec(command))
+      || (m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} (?:in|on|with) (.+?) (?:${SINCE_PUBLISHED})${PUBLISHED_VERSION}$`, 'iu').exec(command))) {
     target = m[1];
+    version = m[2] ? String(Number(m[2])) : undefined;
+  } else if ((m = new RegExp(String.raw`^${PROJECT_CHANGED} with (?:this|the|my|our|current) (?:project|session)$`, 'iu').exec(command))) {
+    target = undefined;
   } else if ((m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} since (?:i|we) (?:last )?published(?: it)?(?: (?:v ?|version )(\d{1,3}))?${PROJECT_OF}$`, 'iu').exec(command))
       || (m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} since (?:the )?published (?:v ?|version )(\d{1,3})${PROJECT_OF}$`, 'iu').exec(command))
       || (m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} since (?:v ?|version )(\d{1,3}) was published${PROJECT_OF}$`, 'iu').exec(command))) {
@@ -987,6 +1001,13 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   }
   if (/^what (?:did|have) \p{L}+ (?:and|&) \p{L}+ (?:change|changed|do|done|say|said)(?: .+)?$/iu.test(command)) {
     return { clarify: 'One collaborator at a time. Ask “What did Maya change?”, then ask about the next person.' };
+  }
+  // "What changed with Maya?" asks about a person, never a project named Maya (matchProjectChangesIntent leaves
+  // "with" alone). One word only: "What changed with Glass Harbor?" could be either, so it asks nothing of anyone.
+  if ((m = /^what(?:['’]s| has)? changed with (\p{L}[\p{L}\p{M}.'’-]*)$/iu.exec(command))
+      && !/^(?:you|i|we|it|this|that|us|me|the|my|our|your|a|an|its|their)$/i.test(m[1])) {
+    return PRONOUNS.test(m[1]) ? { tool: 'collaborator_activity', context: 'collaborator' }
+      : { tool: 'collaborator_activity', fields: { author: m[1] } };
   }
   if ((m = /^what (?:did|has) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?) (?:change|changed|do|done|say|said|note|noted|leave|left)(?: (?:on|in|to) (?:this|the) (?:project|version|mix|session))?$/iu.exec(command))
       && !/^(?:you|i|we|it|this|that)$/i.test(m[1])) {

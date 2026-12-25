@@ -319,11 +319,11 @@ export async function offerNextCommands(items: FixItem[], matchIntent?: (text: s
 }
 
 /** The next_fixes receipt. Pure, so the wording is tested. */
-export function nextFixesReceipt(projectName: string, input: { shown: OfferedFix[]; total: number; notChecked: string[]; unchecked: boolean }, now: number): { summary: string; evidence: string[] } {
+export function nextFixesReceipt(projectName: string, input: { shown: OfferedFix[]; total: number; notChecked: string[]; unchecked: boolean }, now: number): { summary: string; evidence: string[]; next: string[] } {
   const { shown, total, notChecked, unchecked } = input;
   const gaps = notChecked.length ? ` Not checked: ${notChecked.join('; ')}.` : '';
   if (!shown.length) {
-    return { summary: `Nothing open in ${projectName} that Wavi has measured this session.${gaps} ${LOG_SCOPE}`, evidence: [] };
+    return { summary: `Nothing open in ${projectName} that Wavi has measured this session.${gaps} ${LOG_SCOPE}`, evidence: [], next: [] };
   }
   const more = total > shown.length ? ` And ${total - shown.length} more.` : '';
   // A command that already ends in a question mark is not given a second stop.
@@ -337,5 +337,6 @@ export function nextFixesReceipt(projectName: string, input: { shown: OfferedFix
       ...shown.map((item, index) => [`${index + 1}`, item.kind, item.fact, item.at === null ? 'time not given' : clock(item.at, now), ...(item.next ? [`next: ${item.next}`] : [])].join(' | ')),
       ...(unchecked ? ['Some next commands were left out: the Studio window could not confirm they route exactly.'] : []),
     ],
+    next: shown.flatMap(item => (item.next ? [item.next] : [])),
   };
 }

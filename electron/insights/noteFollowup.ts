@@ -317,7 +317,7 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: {
   projectName: string; author?: string; remote: boolean;
   /** Told the note once one is chosen, so a caller that is refused a comparison still knows which note it was. */
   onSelected?: (selected: SelectedNote) => void;
-}): Promise<{ summary: string; evidence: string[]; collaborator: string; facts: FollowupFacts } | Failure> {
+}): Promise<{ summary: string; evidence: string[]; collaborator: string; facts: FollowupFacts; next: string[] } | Failure> {
   const { projectName, remote } = input;
   const author = input.author?.trim() || undefined;
   const changed: Failure = { status: 'denied', reason: 'The Studio session changed.' };
@@ -417,5 +417,5 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: {
       ? null : newerAnalysis.peaks.truePeakDbtp - olderAnalysis.peaks.truePeakDbtp,
     caveats: result.caveats,
   };
-  return { summary: result.summary, evidence: result.evidence, collaborator: name, facts };
+  return { summary: result.summary, evidence: result.evidence, collaborator: name, facts, next: next ? [next] : [] };
 }

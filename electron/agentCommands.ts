@@ -67,7 +67,13 @@ export type AgentCommandResult =
     /** Collaborator the receipt verified, so a follow-up “she” resolves to a real author. */
     collaborator?: string;
     /** draft_note_reply on the desktop: the reply text the composer's Copy action copies. Never sent anywhere. */
-    draft?: string } }
+    draft?: string;
+    /**
+     * The next commands Studio offers, in order, each confirmed to route exactly by the composer's matcher
+     * (next_fixes, note_followup, send_readiness, project_changes). The companion reads its Next row from this
+     * field only, never from summary or evidence text, which can quote a collaborator's note verbatim.
+     */
+    nextCommands?: string[] } }
   | { status: 'preview'; approval: { token: string; summary: string;
     /** The tool the token confirms, when it is not the previewing tool itself (preview_session_report -> write_session_report). */
     confirmTool?: AgentCommand;
@@ -76,6 +82,8 @@ export type AgentCommandResult =
   | { status: 'denied' | 'unavailable' | 'not_found' | 'ambiguous' | 'expired' | 'failed' | 'unsupported'; reason: string; evidence?: string[] };
 
 export type LinkOptions = { allowDownload: boolean; expiresAt: string | null };
+/** The receipt's structured next commands, present only when Studio offers some. */
+const nextCommands = (next: string[]) => (next.length ? { nextCommands: [...next] } : {});
 type Failure = Extract<AgentCommandResult, { reason: string }>;
 type LinkPlan = { fingerprint: string; summary: string };
 type Observed = { summary: string; evidence: string[]; downloads?: number; linkCount?: number; filePath?: string; collaborator?: string };
@@ -272,8 +280,8 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     const projectId = args.projectId as string;
     const project = deps.project(projectId);
     if (!project) return { status: 'not_found', reason: 'Project not found in this Studio library.' };
-    const receipt = (summary: string, evidence: string[]): AgentCommandResult =>
-      ({ status: 'verified', receipt: { tool, projectId, summary, evidence } });
+    const receipt = (summary: string, evidence: string[], next: string[] = []): AgentCommandResult =>
+      ({ status: 'verified', receipt: { tool, projectId, summary, evidence, ...nextCommands(next) } });
     if (tool === 'recent_insights') {
       if (!deps.insights) return { status: 'unavailable', reason: 'Studio’s insight log is unavailable.' };
       const limit = typeof args.limit === 'string' ? Math.min(Number(args.limit), MAX_PER_PROJECT) : MAX_PER_PROJECT;
@@ -293,7 +301,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if (deps.session() !== session) return { status: 'denied', reason: 'The Studio session changed.' };
       const result = nextFixesReceipt(project.name, { shown: offered.items, total: collected.items.length,
         notChecked: collected.notChecked, unchecked: offered.unchecked }, now());
-      return receipt(result.summary, result.evidence);
+      return receipt(result.summary, result.evidence, result.next);
     }
     if (tool === 'note_followup' || tool === 'draft_note_reply') {
       // Read-only: the collaborator's newest open note, the file Studio published that version from
@@ -324,7 +332,8 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       }
       const result = await noteFollowup(followupDeps, input);
       if ('status' in result) return result;
-      return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, collaborator: result.collaborator } };
+      return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, collaborator: result.collaborator,
+        ...nextCommands(result.next) } };
     }
     if (tool === 'prepare_send_package') {
       // Writes only after approval, never sends. The phone is refused before it gets here (remoteReceiver
@@ -383,7 +392,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const result = await runSendReadiness(args, projectId, project.name, session, context.remote === true);
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
-        ...(result.collaborator ? { collaborator: result.collaborator } : {}) } };
+        ...(result.collaborator ? { collaborator: result.collaborator } : {}), ...nextCommands(result.next) } };
     }
     if (tool === 'project_changes') {
       // Read-only: what Studio recorded or measured since a published version (insights/projectChanges.ts),
@@ -405,7 +414,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         now,
       }, { projectName: project.name, version, remote: context.remote === true });
       if ('status' in result) return result;
-      return receipt(result.summary, result.evidence);
+      return receipt(result.summary, result.evidence, result.next);
     }
     if (INTELLIGENCE_TOOLS.has(tool)) {
       const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>
