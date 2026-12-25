@@ -104,8 +104,9 @@ const normalizeName = (name: string) => name.normalize('NFKC').trim().toLowerCas
 const list = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 // Phrases the composer already routes (agentIntent.ts). Offered only once the matcher confirms the exact route.
-// The reply names the project so it is drafted for the project just checked, not whichever one is selected; a
-// name that doesn't round-trip through the matcher drops the command rather than losing the project.
+// Every one names the project so it runs on the project just checked, not whichever one is selected: these name it
+// here, the rest get it from projectScopedCandidate. A name that doesn't round-trip through the matcher drops the
+// command rather than losing the project.
 const draftCommand = (author: string, projectName: string): Candidate => ({ command: `Draft a reply to ${author}'s note on ${projectName}`,
   route: { tool: 'draft_note_reply', fields: { author }, project: { name: projectName } } });
 const playCommand = (position: string, projectName: string): Candidate => ({ command: `Play from ${position} in ${projectName}`,
@@ -118,6 +119,26 @@ const readinessCommand = (author: string, version?: number): Candidate => ({
 const CHECK_MIX: Candidate = { command: 'Check the latest mix', route: { tool: 'check_mix', fields: {}, project: { name: undefined } } };
 const MISSING: Candidate = { command: 'Which plugins am I missing?', route: { tool: 'missing_dependencies', fields: {}, project: { name: undefined } } };
 const FIX_LIST: Candidate = { command: 'What should I fix next?', route: { tool: 'next_fixes', fields: {}, project: { name: undefined } } };
+
+/**
+ * The same command naming the project just checked, so a Next step runs there and not on whichever project is
+ * selected. Null when the matcher has no phrase that carries a project for that tool (missing_dependencies), or
+ * for a version and a project together: the command is dropped rather than run on another project. The caller
+ * still offers it only once the matcher routes it exactly, project included.
+ */
+function projectScopedCandidate(candidate: Candidate, projectName: string): Candidate | null {
+  if (candidate.route.project?.name !== undefined) return candidate;
+  if (QUOTE_CHAR.test(projectName)) return null;
+  const route: ExactRoute = { ...candidate.route, project: { name: projectName } };
+  switch (candidate.route.tool) {
+    case 'check_mix': return { command: `Check the latest mix in ${projectName}`, route };
+    case 'check_delivery': return { command: `${candidate.command} in ${projectName}`, route };
+    case 'next_fixes': return { command: `What should I fix next in ${projectName}?`, route };
+    case 'send_readiness': return candidate.route.fields.version === undefined
+      ? { command: `Is ${projectName} ready to send to ${candidate.route.fields.author}?`, route } : null;
+    default: return null;
+  }
+}
 
 export type PickedRender = { file: MixFileRow; skipped: string[]; count: number };
 
@@ -497,7 +518,9 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
 
   // Next steps: the first candidates the composer's matcher routes exactly, most urgent first.
   const wanted: Candidate[] = [...notes.candidates, ...levels.candidates, ...missing.candidates, ...(ready ? [] : [FIX_LIST])]
-    .filter(candidate => !(remote && candidate.route.tool === 'play_section'));
+    .filter(candidate => !(remote && candidate.route.tool === 'play_section'))
+    .map(candidate => projectScopedCandidate(candidate, projectName))
+    .filter((candidate): candidate is Candidate => candidate !== null);
   const next: string[] = [];
   if (deps.matchIntent) {
     for (const candidate of wanted) {

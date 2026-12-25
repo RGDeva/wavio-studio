@@ -89,15 +89,44 @@ Results are in the slice report.
 - 32 cancelled previews inside two minutes would hit the pending-approval cap ("Too many pending approvals") until
   they expire.
 - "Check my mix for Maya" reads Maya as a project name and answers that no project is named Maya. Safe (nothing
-  runs), but it is not a send check.
+  runs), but it is not a send check. A trailing time word is not part of the name ("for Maya tomorrow" is Maya).
+- After the slice 25 audit (F2), measurement, platform, listening, pronoun and time words after "for" or "on" are never a
+  project: "Check my mix for true peak", "for headroom", "for streaming", "for radio", "for TikTok", "on headphones",
+  "for you", "for now" fall back as before scoped checks. "Check my mix in Glass Harbor for Spotify" keeps both the
+  project and the target; a Mix Check whose words after "for" carry no target it reads ("for true peak", "for TikTok")
+  keeps the project and leaves the words out. A Delivery Check never drops its spec to keep a project ("Check delivery
+  in Glass Harbor for the label" falls back). "Check my mix for Maya on Glass Harbor" still reads "Maya on Glass
+  Harbor" as the name (not found, nothing runs). A project actually named after one of those words (Radio, Now) is not
+  reachable by name in these phrases.
 - A name starting with The, My and the like, or containing Mix, Master, Stems, Takes or Versions, is not routable by
   name, as for the other named tools.
-- Studio's own send_readiness "Check the latest mix" and the quoted-file "Check “...” for distribution" next commands
-  still run on the selected project; they only appear for the project just checked, so this matters only when another
-  project is selected.
+- send_readiness Next commands (audit F5): every one now names the project just checked, offered only when it routes
+  back to that project through the matcher: "Draft a reply to Maya's note on Glass Harbor", "Play from 1:12 in Glass
+  Harbor", "Check the latest mix in Glass Harbor", "Check “Glass Harbor Master.wav” for distribution in Glass Harbor",
+  "Is Glass Harbor ready to send to Maya?" (the did-you-mean question) and "What should I fix next in Glass Harbor?".
+  Dropped, because no phrase carries a project for them: "Which plugins am I missing?" (missing_dependencies has no
+  scoped form), and the did-you-mean question when a version was said ("Is v5 ready to send to Maya?" cannot also name
+  the project). A project name the matcher would not keep ("My Song" reads as the selected project) drops them all.
 
 ## Native acceptance (Mac)
 
 wavi-agent `docs/glass-harbor-acceptance.md` step 15: named-project checks with another project selected, the
 unknown name, the reply Next command, and Cancel during a long "Check my mix", during "Prepare Glass Harbor for Maya"
 and after **Confirm send package**, by button and by "stop waiting".
+
+## Slice 25 audit fixes
+
+- F1: "Cancel" or "Stop" with no request in flight turns down a pending preview or meaning choice: the approval and the
+  choice are cleared and the panel says "Cancelled the preview. Nothing was written." (or "Cancelled the choice. Nothing
+  was sent to Studio."); a later "Confirm send package" answers "No Studio command is awaiting approval". With nothing
+  waiting at all it only says "Nothing is waiting on Wavi Studio." and leaves any receipt on screen. The decision is
+  wavi-agent `WaviStudioSpokenRequestOutcome` (AppKit-free, unit tested), used by CompanionManager and the live harness
+  (receiptStatus `preview_cancelled`, `choice_cancelled`). e2e: preview, "Cancel", confirm gives `no_pending_approval`,
+  no approval token posted, no outbox change.
+- F3: Cancel clears the Next row in the app, as the harness already did.
+- F4: push-to-talk speech that started while a request was pending never clears an answer that arrived meanwhile: "stop
+  waiting" then does nothing, other speech is dropped with "Wavi Studio answered while you were speaking. Say it again
+  to send it." only when the notice line is empty.
+- Bridge hardening: `request()` checks for cancellation before any request goes out, so every caller (review notes,
+  play_section, saved skill, latest mix) stops after a Cancel during its capabilities read, not only agent commands.
+- F2 and F5: see Limitations above.

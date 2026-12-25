@@ -273,6 +273,33 @@ function problems(expected, report, bridgeToken) {
     failed.push('Confirm send package (again)');
     console.log('COMPANION-WRONG Confirm send package (again) ::', again.receiptStatus, JSON.stringify(foldersAfter));
   }
+  // Slice 25 audit F1: "Cancel" turns a pending preview down. The approval is gone, so a later "Confirm send package"
+  // finds nothing to confirm, posts no approval token and writes no second outbox folder.
+  {
+    const outboxBefore = fs.existsSync(outbox) ? fs.readdirSync(outbox).length : 0;
+    const steps = [
+      { phrase: 'Prepare Glass Harbor for Maya', status: 'preview', tool: 'prepare_send_package', valid: true, awaiting: 'Confirm send package',
+        text: /^Prepare Glass Harbor Mix v5\.wav for Maya in Glass Harbor.s project folder\?/ },
+      { phrase: 'Cancel', status: 'preview_cancelled', studio: false, text: /^Cancelled the preview\. Nothing was written\.$/ },
+      { phrase: 'Confirm send package', status: 'no_pending_approval', studio: false, text: /^No Studio command is awaiting approval\. Request a preview first\.$/ },
+    ];
+    for (const step of steps) {
+      const report = JSON.parse(await companion.ask(step.phrase).catch(error => JSON.stringify({ receiptStatus: 'harness-error', presentationText: error.message })));
+      reports.push(report);
+      const stepLine = String(report.presentationText || '').split('\n')[0];
+      const label = step.phrase === 'Prepare Glass Harbor for Maya' ? step.phrase : `${step.phrase} (after a preview)`;
+      console.log(`COMPANION ${label} => ${report.receiptStatus} | ${stepLine}`);
+      transcript.push(`COMPANION ${label} => ${report.receiptStatus} | ${stepLine}`, JSON.stringify({ route: report.route, requests: report.requests }), '');
+      const stepWrong = problems(step, report, bridgeToken);
+      if (step.phrase !== 'Prepare Glass Harbor for Maya' && report.awaitingConfirmation) stepWrong.push('an approval is still pending');
+      if ((report.requests || []).some(request => request.body?.arguments?.approvalToken !== undefined)) stepWrong.push('posted an approval token');
+      if (stepWrong.length) { failed.push(`${label} (cancel preview)`); console.log('COMPANION-WRONG', label, '::', stepWrong.join('; ')); }
+    }
+    if ((fs.existsSync(outbox) ? fs.readdirSync(outbox).length : 0) !== outboxBefore) {
+      failed.push('Cancel then Confirm send package');
+      console.log('COMPANION-WRONG Cancel then Confirm send package :: Wavi Outbox changed');
+    }
+  }
   // A long render: twelve minutes (E2E_LONG_RENDER_SECONDS to change) of 24-bit stereo, about 190 MB, the size of an extended mix or a DJ set.
   // Measuring it takes seconds, so this is where a companion timeout shorter than Studio's measuring time
   // would show up as "start Wavi Studio" while Studio is running. Skip with E2E_SKIP_LONG_RENDER=1.

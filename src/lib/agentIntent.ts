@@ -828,32 +828,74 @@ export function matchSendPackageIntent(command: string): { tool: 'prepare_send_p
 // "Check my mix in Glass Harbor", "Check delivery for Glass Harbor", "Compare the last two mixes in Glass Harbor":
 // a Mix Check, Delivery Check or Mix Version Compare phrase followed by "in", "for" or "on" and a project name.
 // The words after the last such word that leave a phrase those matchers route are the project; the platform,
-// delivery, problem and render words those tools already read ("for Spotify", "for clipping", "for the label")
-// are never a project, so those phrases keep what they meant. Mirrored in the companion's WaviAgentCommand.swift.
+// delivery, problem, measurement, listening, pronoun and time words ("for Spotify", "for clipping", "for true peak",
+// "on headphones", "for you", "for now") are never a project, so those phrases keep what they meant or fall back.
+// "in Glass Harbor for Spotify" is the project, then what to measure it for. Mirrored in the companion's
+// WaviAgentCommand.swift.
 const SCOPED_TOOLS = new Set(['check_mix', 'check_delivery', 'compare_mix_versions']);
 const NOT_A_SCOPED_PROJECT = [
   new RegExp(String.raw`^(?:him|them|me|us)${WORD_END}`, 'iu'),
   /^(?:spotify|apple(?: music)?|itunes|youtube(?: music)?|yt|tidal|amazon(?: music)?|soundcloud|ebu(?: r128)?|r128|broadcast|tv|club|cd|loud(?: master)?|dj|vinyl)$/iu,
   new RegExp(String.raw`${WORD_START}(?:mastering|premaster|pre-master|labels?|deliver(?:y|ed|ing|able)?|distribution|distributors?|distro|dsps?|release)${WORD_END}`, 'iu'),
   new RegExp(String.raw`^(?:clipping|clips|distortion|overs|peaks|dc offset|phase|mono|loudness|levels?|lufs|mixing|review|feedback)${WORD_END}`, 'iu'),
+  // Platforms Wavi has no loudness reference for, and where the mix will be heard: still not a project.
+  /^(?:streaming|radio|tiktok|tik tok|deezer|bandcamp|instagram|reels|beatport|pandora|podcasts?|headphones|earbuds|airpods|speakers|monitors|car|phones?|laptops?)$/iu,
+  // What Mix Check measures, said as the thing to check for.
+  /^(?:true peaks?|peak|headroom|balance|stereo(?: width| image)?|width|low end|bass|dynamics|crest factor|noise|mud|harshness|sibilance)$/iu,
+  /^(?:you|it|myself|ourselves|she|he|they|her)$/iu,
+  /^(?:now|today|tonight|tomorrow|later|soon|(?:this|next) (?:week|weekend|morning|afternoon|evening))$/iu,
   /["“”]/u,
 ];
+// A trailing time word is not part of the name ("Check my mix for Maya tomorrow"), as for the send package recipient.
+const TRAILING_TIME_WORD = / (?:now|today|tonight|tomorrow)$/iu;
+
+function notAScopedProject(name: string): boolean {
+  return !!resolveTarget(name) || NOT_A_SCOPED_PROJECT.some(pattern => pattern.test(name));
+}
 
 /** The project a scoped measuring phrase names: `{}` for "this project", null when the words are not a project. */
 export function scopedMeasuringTarget(target: string): { project?: string } | null {
-  const named = changesTarget(target);
+  const named = changesTarget(target.replace(TRAILING_TIME_WORD, ''));
   if (!named?.project) return named;
-  return NOT_A_SCOPED_PROJECT.some(pattern => pattern.test(named.project!)) ? null : named;
+  return notAScopedProject(named.project) ? null : named;
+}
+
+/**
+ * "Glass Harbor for Spotify": the project, then the words that say what to measure it for. Null when the words
+ * after the last "for" or "on" are not such words, so "Night for Day" stays one name.
+ */
+function splitScopedMeasuringFor(said: string): { project: string; forWords: string } | null {
+  const last = [...said.matchAll(/ (?:for|on) /giu)].pop();
+  if (!last) return null;
+  const forWords = said.slice(last.index! + last[0].length);
+  if (!notAScopedProject(forWords.replace(/^(?:the|my) /iu, ''))) return null;
+  return { project: said.slice(0, last.index), forWords: last[0] + forWords };
+}
+
+function scopedMeasuringRoute(base: string): AgentIntent | null {
+  const intent = matchDeliveryIntent(base) ?? matchMixVersionsIntent(base) ?? matchMixCheckIntent(base);
+  return intent && 'tool' in intent && SCOPED_TOOLS.has(intent.tool) ? intent : null;
 }
 
 export function matchScopedMeasuringIntent(command: string): AgentIntent | null {
   const splits = [...command.matchAll(/ (?:in|for|on) /giu)].reverse();
   for (const split of splits) {
     const base = command.slice(0, split.index);
-    const named = scopedMeasuringTarget(command.slice(split.index! + split[0].length));
+    const said = command.slice(split.index! + split[0].length);
+    // "in Glass Harbor for Spotify": the target goes with the measuring phrase when that phrase reads one. A Mix Check
+    // that reads none keeps the project and leaves the words out ("for true peak": it measures that anyway); a
+    // Delivery Check or compare does not, because dropping "for the label" would check against another spec.
+    const withFor = splitScopedMeasuringFor(said);
+    const forProject = withFor ? scopedMeasuringTarget(withFor.project) : null;
+    if (withFor && forProject?.project) {
+      const baseIntent = scopedMeasuringRoute(base);
+      const intent = scopedMeasuringRoute(base + withFor.forWords) ?? (baseIntent?.tool === 'check_mix' ? baseIntent : null);
+      if (intent) return { ...intent, project: forProject.project };
+    }
+    const named = scopedMeasuringTarget(said);
     if (!named) continue;
-    const intent = matchDeliveryIntent(base) ?? matchMixVersionsIntent(base) ?? matchMixCheckIntent(base);
-    if (!intent || !('tool' in intent) || !SCOPED_TOOLS.has(intent.tool)) continue;
+    const intent = scopedMeasuringRoute(base);
+    if (!intent) continue;
     return named.project ? { ...intent, project: named.project } : intent;
   }
   return null;
