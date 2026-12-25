@@ -23,6 +23,7 @@ import { noteFollowup, type NoteFollowupDeps } from './insights/noteFollowup';
 import { draftNoteReply } from './insights/noteReplyDraft';
 import { sendReadiness, type PublishedAs, type SendReadinessDeps } from './insights/sendReadiness';
 import { planSendPackage, sendPackageReceipt, writeSendPackage, type ApprovedPackage, type PackageDisk } from './insights/sendPackage';
+import { projectChanges } from './insights/projectChanges';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -58,7 +59,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'note_followup'
   | 'draft_note_reply'
   | 'send_readiness'
-  | 'prepare_send_package';
+  | 'prepare_send_package'
+  | 'project_changes';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -195,7 +197,7 @@ interface CommandDependencies {
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
 /** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
-const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply', 'send_readiness']);
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply', 'send_readiness', 'project_changes']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -382,6 +384,28 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
         ...(result.collaborator ? { collaborator: result.collaborator } : {}) } };
+    }
+    if (tool === 'project_changes') {
+      // Read-only: what Studio recorded or measured since a published version (insights/projectChanges.ts),
+      // from the reads note_followup and send_readiness already use. No new dependency, nothing written.
+      const followup = deps.noteFollowup, readiness = deps.sendReadiness, insights = deps.insights, mixCheck = deps.mixCheck;
+      if (!followup || !readiness || !insights || !mixCheck) return { status: 'unavailable', reason: 'What changed is unavailable.' };
+      const { reviewVersions } = deps;
+      const version = typeof args.version === 'string' && /^[0-9]{1,3}$/.test(args.version) ? Number(args.version) : undefined;
+      const result = await projectChanges({
+        notes: () => readNotes(reviewVersions && (() => reviewVersions(projectId))),
+        published: versionId => followup.published(projectId, versionId),
+        insights: () => insights(projectId),
+        projectFiles: () => mixCheck.projectFiles(projectId),
+        hash: followup.hash,
+        cachedAnalysis: readiness.cachedAnalysis,
+        analyze: readiness.analyze,
+        matchIntent: deps.matchIntent,
+        current: () => deps.session() === session,
+        now,
+      }, { projectName: project.name, version, remote: context.remote === true });
+      if ('status' in result) return result;
+      return receipt(result.summary, result.evidence);
     }
     if (INTELLIGENCE_TOOLS.has(tool)) {
       const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>

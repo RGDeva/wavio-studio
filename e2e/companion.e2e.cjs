@@ -19,26 +19,32 @@ const BRIDGE_PORT = 47821;
 // Studio's raw receipt. Phrases run in this order in one companion session, so "her" can bind to
 // the Maya that Studio verified earlier.
 const PHRASES = [
-  // Neither Studio's matcher nor the companion's routes a bare "what changed in <project>" (Studio
-  // routes "What changed since v2?" and "What changed in the mix since v2?"), so the companion hands
-  // it to the assistant and sends nothing to Studio.
-  { phrase: 'What changed in Glass Harbor?', status: 'assistant', text: /^\(harness\) Not a Studio command/, studio: false },
+  // project_changes: what Studio recorded or measured since the published v4 (its publish record names bounce.wav), with
+  // Mix v5 measured against it over the whole file and Maya's open note. Studio's own next command is the note follow-up.
+  { phrase: 'What changed in Glass Harbor?', status: 'verified', tool: 'project_changes', valid: true, notText: /\bresolved\b|\bfixed\b/i,
+    text: /^Since you published v4 of Glass Harbor \(bounce\.wav, [^)]+\): 1 new render, Glass Harbor Mix v5\.wav\. Over the whole file it is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v4\b.*open collaborator notes? on v4: Maya at 1:12/,
+    next: ["Did I address Maya's note?"] },
   { phrase: 'Check my mix', status: 'verified', tool: 'check_mix', valid: true, text: /^Picked Glass Harbor Mix v5\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ },
-  { phrase: 'What should I fix next?', status: 'verified', tool: 'next_fixes', valid: true, text: /^\d+ things? to fix in Glass Harbor\b.*Maya's note on published v4 \(1:12/ },
+  { phrase: 'What should I fix next?', status: 'verified', tool: 'next_fixes', valid: true, text: /^\d+ things? to fix in Glass Harbor\b.*Maya's note on published v4 \(1:12/,
+    // Studio's own next commands from the fix list, in its order (v3's note first, then v4's).
+    next: ['What did Maya say?', 'Play from 1:12 in Glass Harbor'] },
   { phrase: "Did I address Maya's note?", status: 'verified', tool: 'note_followup', valid: true, collaborator: 'Maya',
-    text: /^Maya's note on published v4 at 1:12: “vocal too loud in the chorus”\. Around 1:12 \(1:00 to 1:24\), Glass Harbor Mix v5\.wav is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v4\b.*Wavi can.t hear individual instruments; listen to confirm\./, notText: /\bresolved\b|\bfixed\b/i },
+    text: /^Maya's note on published v4 at 1:12: “vocal too loud in the chorus”\. Around 1:12 \(1:00 to 1:24\), Glass Harbor Mix v5\.wav is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v4\b.*Wavi can.t hear individual instruments; listen to confirm\./, notText: /\bresolved\b|\bfixed\b/i,
+    nextFirst: "Draft a reply to Maya's note" },
   { phrase: "Draft a reply to Maya's note", status: 'verified', tool: 'draft_note_reply', valid: true, collaborator: 'Maya',
-    text: /Hey Maya,.*\d+\.\d LU quieter than v4.*Draft only\. Wavi didn.t send it\./, notText: /\bfix(?:ed|es)?\b|resolved/i },
+    text: /Hey Maya,.*\d+\.\d LU quieter than v4.*Draft only\. Wavi didn.t send it\./, notText: /\bfix(?:ed|es)?\b|resolved/i,
+    next: ['Is Glass Harbor ready to send to Maya?'] },
   { phrase: 'Is Glass Harbor ready to send to Maya?', status: 'verified', tool: 'send_readiness', valid: true, collaborator: 'Maya',
-    text: /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check| looks ready to send to Maya)/ },
+    text: /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check| looks ready to send to Maya)/,
+    nextFirst: /^(?:Draft a reply to Maya's note|Prepare Glass Harbor for Maya)$/ },
   // `document` matches what the panel's "Show what Studio would write" holds before Confirm: the reply draft and checklist.
   { phrase: 'Prepare Glass Harbor for Maya', status: 'preview', tool: 'prepare_send_package', valid: true, awaiting: 'Confirm send package',
     document: /^folder \| Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/\n[\s\S]*\nReply draft\.txt \| \d+ bytes:\nHey Maya, [\s\S]*\nSend checklist\.txt \| \d+ bytes:\n/,
     text: /^Prepare Glass Harbor Mix v5\.wav for Maya in Glass Harbor.s project folder\? Studio would create Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/ with 3 files: .*Nothing is sent or uploaded\. Click or say ‘Confirm send package’\.$/ },
   { phrase: 'Confirm send package', status: 'verified', tool: 'prepare_send_package', valid: true, collaborator: 'Maya',
-    text: /^Prepared Glass Harbor Mix v5\.wav for Maya in Wavi Outbox\. Nothing was sent\./ },
+    text: /^Prepared Glass Harbor Mix v5\.wav for Maya in Wavi Outbox\. Nothing was sent\./, next: [] },
   { phrase: 'Draft a reply to her note', status: 'verified', tool: 'draft_note_reply', valid: true, collaborator: 'Maya', boundAuthor: 'Maya',
-    text: /Hey Maya,.*Draft only\. Wavi didn.t send it\./ },
+    text: /Hey Maya,.*Draft only\. Wavi didn.t send it\./, next: ['Is Glass Harbor ready to send to Maya?'] },
   { phrase: 'Send v5 to Maya', status: 'clarify', studio: false,
     text: /^Wavi can.t send mixes yet\. Ask “Is v5 ready to send to Maya\?”, or “Prepare v5 for Maya” to put a copy in Wavi Outbox\.$/ },
   { phrase: 'Is Moonlight Parade ready to send to Maya?', status: 'error:not_found', noAction: true,
@@ -93,6 +99,13 @@ function problems(expected, report, bridgeToken) {
   if (expected.awaiting && report.awaitingConfirmation !== expected.awaiting) wrong.push(`awaiting ${report.awaitingConfirmation}`);
   if (expected.document && !expected.document.test(report.approvalDocument || '')) wrong.push(`approval document "${String(report.approvalDocument || '').slice(0, 120)}"`);
   if (NO_PATH.test(report.approvalDocument || '')) wrong.push('approval document shows a path');
+  // The panel's "Next:" row as the harness reports it (WaviCommandHistory.suggestedNextCommands): exact, or its first entry.
+  const next = report.next || [];
+  if (expected.next && JSON.stringify(next) !== JSON.stringify(expected.next)) wrong.push(`next ${JSON.stringify(next)}, expected ${JSON.stringify(expected.next)}`);
+  if (expected.nextFirst && !(expected.nextFirst instanceof RegExp ? expected.nextFirst.test(next[0] || '') : next[0] === expected.nextFirst)) {
+    wrong.push(`next ${JSON.stringify(next)}, expected first ${expected.nextFirst}`);
+  }
+  if (next.length > 2) wrong.push(`next has ${next.length} entries`);
   const requests = report.requests || [];
   if (expected.studio === false && requests.length) wrong.push(`sent ${requests.length} request(s) to Studio`);
   if (expected.noAction && requests.some(request => request.path === '/v1/actions')) wrong.push('posted an action for a project Studio does not have');
@@ -214,6 +227,7 @@ function problems(expected, report, bridgeToken) {
     const firstLine = String(report.presentationText || '').split('\n')[0];
     const line = `COMPANION ${expected.phrase} => ${report.receiptStatus} | ${firstLine}`;
     console.log(line);
+    console.log('COMPANION-NEXT', expected.phrase, '=>', JSON.stringify(report.next || []));
     transcript.push(line, JSON.stringify({ route: report.route, requests: report.requests, valid: report.valid, next: report.next }), '');
     const action = (report.requests || []).filter(request => request.path === '/v1/actions').pop();
     if (action) console.log('COMPANION-TIMING', expected.phrase, `${action.elapsedMs} ms`);
