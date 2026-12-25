@@ -118,7 +118,7 @@ describe('ambiguous names', () => {
   it('two listed projects that match equally ask, never guess', () => {
     expect(route('Check my mix in Mix Tape', ['Mix Tape', 'MIX TAPE'])).toEqual({ clarify: DUPLICATE_PROJECT_NAME_QUESTION('Mix Tape') });
     expect(route('Check my mix in Glass Harbor', ['Glass Harbor', 'Glass Harbor'])).toEqual({ clarify: DUPLICATE_PROJECT_NAME_QUESTION('Glass Harbor') });
-    expect(DUPLICATE_PROJECT_NAME_QUESTION('Mix Tape')).toBe('More than one project is named “Mix Tape”. Select it in Wavi Studio, then ask without the name.');
+    expect(DUPLICATE_PROJECT_NAME_QUESTION('Mix Tape')).toBe('More than one project is named “Mix Tape”. Select the one you mean in Wavi Studio, then ask without the name.');
   });
 
   it('a duplicate of a shorter name does not block the longest one', () => {

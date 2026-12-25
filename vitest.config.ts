@@ -30,6 +30,7 @@ export default defineConfig({
       'src/lib/scopedMeasuringIntent.test.ts',
       'src/lib/reachableProjectNames.test.ts',
       'src/lib/knownNamesAllRoutes.test.ts',
+      'src/lib/ambiguousProjectNames.test.ts',
       'src/lib/proactiveStemHint.test.ts',
       'src/lib/proactiveTakeHint.test.ts',
       'src/lib/proactiveSampleHint.test.ts',

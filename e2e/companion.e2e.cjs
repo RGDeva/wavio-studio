@@ -725,9 +725,13 @@ function problems(expected, report, bridgeToken) {
     {
       const before = outboxes();
       const looseTwo = await askMulti('What changed in “Cafè”?');
+      // Slice 34: the panel names both projects (in Studio's order, so either) and says how to choose; before, "Which
+      // project? Include its full name in the command", though the full name had been given.
+      const looseText = String(looseTwo.presentationText || '').normalize('NFC');
+      const loose = /^“Cafè” could be “(Café|Cafe)” or “(Café|Cafe)”\. Say the name exactly as it is spelled, or select the project in Wavi Studio and ask without the name\.$/u.exec(looseText);
       if (looseTwo.route?.kind !== 'execute' || looseTwo.route?.project?.normalize('NFC') !== 'Cafè' || looseTwo.receiptStatus !== 'error:ambiguous_project'
-        || actionsOf(looseTwo).length || outboxes() !== before) {
-        wrong.push(`What changed in “Cafè”?: ${looseTwo.receiptStatus}, route ${JSON.stringify(looseTwo.route)}, ${actionsOf(looseTwo).length} action(s)`);
+        || actionsOf(looseTwo).length || outboxes() !== before || !loose || loose[1] === loose[2]) {
+        wrong.push(`What changed in “Cafè”?: ${looseTwo.receiptStatus}, route ${JSON.stringify(looseTwo.route)}, ${actionsOf(looseTwo).length} action(s), text "${looseText.slice(0, 200)}"`);
       }
     }
     // M1: "the v5" stays version 5 of the selected project with a project named "The V5" listed.
@@ -774,13 +778,18 @@ function problems(expected, report, bridgeToken) {
     else {
       await askMulti('--hint Master Plan', '--hint Master Plan (reads the names again)');
       const dupBefore = outboxes();
-      asked('What changed in the wall? (duplicate)', await askMulti('What changed in the wall?', 'What changed in the wall? (duplicate)'), /^More than one project is named “the wall”\. Select it in Wavi Studio, then ask without the name\.$/, dupBefore);
-      asked('What should I fix next in The Wall? (duplicate)', await askMulti('What should I fix next in The Wall?', 'What should I fix next in The Wall? (duplicate)'), /^More than one project is named “The Wall”\. Select it in Wavi Studio, then ask without the name\.$/, dupBefore);
+      asked('What changed in the wall? (duplicate)', await askMulti('What changed in the wall?', 'What changed in the wall? (duplicate)'), /^More than one project is named “the wall”\. Select the one you mean in Wavi Studio, then ask without the name\.$/, dupBefore);
+      asked('What should I fix next in The Wall? (duplicate)', await askMulti('What should I fix next in The Wall?', 'What should I fix next in The Wall? (duplicate)'), /^More than one project is named “The Wall”\. Select the one you mean in Wavi Studio, then ask without the name\.$/, dupBefore);
       asked('Prepare the wall for Maya (duplicate)', await askMulti('Prepare the wall for Maya', 'Prepare the wall for Maya (duplicate)'), /^More than one project is named “the wall”\./, dupBefore);
       // Quoted, the name is the project as quoted; with two such projects nothing may run on either.
       const quoted = await askMulti('Is "The Wall" ready to send?', 'Is "The Wall" ready to send? (duplicate)');
       const quotedActions = actionsOf(quoted);
-      if (quoted.route?.project !== 'The Wall' || quotedActions.length || quoted.receiptStatus !== 'error:ambiguous_project') wrong.push(`quoted duplicate: ${quoted.receiptStatus}, route ${JSON.stringify(quoted.route)}, actions ${JSON.stringify(quotedActions.map(action => action.body))}`);
+      // Slice 34: and the panel says the two share the name, the same sentence as Studio's composer.
+      const quotedText = String(quoted.presentationText || '');
+      if (quoted.route?.project !== 'The Wall' || quotedActions.length || quoted.receiptStatus !== 'error:ambiguous_project'
+        || !/^More than one project is named “The Wall”\. Select the one you mean in Wavi Studio, then ask without the name\.$/.test(quotedText)) {
+        wrong.push(`quoted duplicate: ${quoted.receiptStatus}, route ${JSON.stringify(quoted.route)}, actions ${JSON.stringify(quotedActions.map(action => action.body))}, text "${quotedText.slice(0, 200)}"`);
+      }
       if (outboxes() !== dupBefore) wrong.push('Wavi Outbox changed on the duplicate questions');
     }
     if (NO_PATH.test(JSON.stringify(reports.slice(-20)))) wrong.push('a path in the report');
