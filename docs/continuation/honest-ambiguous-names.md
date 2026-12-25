@@ -74,3 +74,35 @@ Results are in the slice 34 report.
   the picker.
 - Name display counts code points, not graphemes, so a cap can split a combining sequence; the companion counts the same
   way, so both show the same text.
+
+## Audit fixes
+
+Mirrored in the companion (its continuation report has the same list).
+
+- Edge spaces by code point (M1). The companion trimmed whole Swift Characters, so a space followed by a combining mark
+  or a zero-width joiner went with its mark there and not here. It now trims scalars exactly like `EDGE_SPACES`
+  (`[\s\u0085]`), so the resolver's fold, `shownProjectName` and the duplicate key agree: "What changed in “Cafe”?" with
+  " \u0301Cafe" and "Cafe" listed runs on Cafe in both. Nothing changed here for this one.
+- No sentence dot in the answer (L1). `agentProjectMatches` returns the name as its deciding step read it, without the
+  trailing dot when the dotless step decided, and `ambiguousProjectAnswer` quotes that. "What changed in Cafè.", "Check
+  my mix in Cafè." and "Prepare Cafè mix for Maya." with Café, Cafe and Glass Harbor answer “Cafè” (was “Cafè.” on some
+  routes, where the companion said “Cafè”). A dot the listed names hold stays.
+- Duplicate key from the whole name (L2). `shownNameKey` is `foldProjectName` of the cleaned name (hidden characters
+  dropped, edge spaces trimmed), taken before the 80-code-point cut: "ﬁ" + 79 "x" + "A" and "fi" + 79 "x" + "A" are the
+  duplicate question. Two names differing only past the cut ("é" x 101 and "é" x 100 + "e") are listed as two and show
+  the same 80 characters and "…"; no disambiguating suffix (rare, and selecting the project works).
+- Hidden characters in unquoted names (L3). The companion's Foundation trim treats U+200B as whitespace and cut it off
+  captured names; here it stayed, so "What changed in Café\u200b?" was not found here and ran Café there. Both now drop
+  `HIDDEN_IN_FOLD` (`HIDDEN_IN_NAME` without tab to carriage return, U+0085, U+2028, U+2029 and U+FEFF, which both read
+  as spaces) from the whole sentence in `matchAgentIntent` and inside `foldProjectName`, so unquoted names agree as
+  quoted ones did. Two listed names differing only by such a character now fold to one.
+- Voice: names that differ only by accents cannot be told apart by speaking; selecting the project in Wavi Studio and
+  asking without the name works.
+
+Tests: `src/lib/ambiguousProjectNames.test.ts` gains four tests with these inputs (24 in the file).
+
+Remaining (pre-existing, typed text only): a space followed by a combining mark inside a sentence is one whitespace
+Character in the companion's route and the mark is dropped there, kept here. And the companion's fix list, changes,
+insights, follow-up and reply routes drop the sentence's dot from an unlisted name (counted by the parity script), so a
+listed name that itself ends in a dot and is reached only by the loose fold ("ｃａｆｅ." for a lone "Café.") runs here
+and is not found in the companion.

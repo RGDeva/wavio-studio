@@ -86,4 +86,50 @@ describe('ambiguous project names', () => {
     expect(ambiguousProjectNameAnswer('Cafe', ['Cafe', 'Cafe\u200b'])).toBe(DUPLICATE_PROJECT_NAME_QUESTION('Cafe'));
     expect(DUPLICATE_PROJECT_NAME_QUESTION(long)).toContain(`${'é'.repeat(80)}…”`);
   });
+
+  // Slice 34 audit fixes, mirrored in AmbiguousProjectNamesTests.swift.
+  it('trims edge spaces by code point, never with the mark after them', () => {
+    expect(shownProjectName(' \u0301Cafe')).toBe('\u0301Cafe');
+    expect(shownProjectName('Cafe \u0301')).toBe('Cafe \u0301');
+    expect(shownProjectName(' \u200dCafe ')).toBe('\u200dCafe');
+    expect(ambiguousProjectNameAnswer('cafe', [' \u0301Cafe', '\u0301Cafe'])).toBe(DUPLICATE_PROJECT_NAME_QUESTION('\u0301Cafe'));
+    expect(ambiguousProjectNameAnswer('cafe', [' \u0301Cafe', 'Cafe'])).toBe(`“cafe” could be “\u0301Cafe” or “Cafe”. ${SAY_IT_EXACTLY}`);
+    // The resolver's fold keeps the mark too: “Cafe” is Cafe, not a duplicate of “ \u0301Cafe”.
+    const marked = rows(' \u0301Cafe', 'Cafe');
+    expect(answer('What changed in “Cafe”?', marked)).toBeUndefined();
+    expect(resolveAgentProjectId(matchAgentIntent('What changed in “Cafe”?', false, new Date(), marked.map(row => row.project_name)) as never, marked, '', undefined, '')).toBe('p1');
+  });
+
+  it('never quotes the sentence’s full stop when the dotless step decided', () => {
+    const two = rows('Café', 'Cafe', 'Glass Harbor');
+    const expected = `“Cafè” could be “Café” or “Cafe”. ${SAY_IT_EXACTLY}`;
+    for (const text of ['What changed in Cafè.', 'Check my mix in Cafè.', 'Prepare Cafè mix for Maya.', 'Is Cafè ready to send.']) {
+      expect(answer(text, two), text).toBe(expected);
+    }
+    // A dot the listed names hold stays.
+    expect(ambiguousProjectAnswer({ tool: 'project_changes', project: 'Cafè.' } as never, rows('Café.', 'Cafe.')))
+      .toBe(`“Cafè.” could be “Café.” or “Cafe.”. ${SAY_IT_EXACTLY}`);
+  });
+
+  it('tells names apart by the whole name, not the 80 code points shown', () => {
+    const x = 'x'.repeat(79);
+    // ﬁ and fi fold to one: the duplicate question, though the cut would have split them.
+    expect(ambiguousProjectNameAnswer(`fi${x}A`, [`ﬁ${x}A`, `fi${x}A`])).toBe(DUPLICATE_PROJECT_NAME_QUESTION(`fi${x}A`));
+    expect(ambiguousProjectAnswer({ tool: 'project_changes', project: `fi${x}A` } as never, rows(`ﬁ${x}A`, `fi${x}A`)))
+      .toBe(DUPLICATE_PROJECT_NAME_QUESTION(`fi${x}A`));
+    // Two names differing only past the cut are two names, and both show the same first 80 (documented limit).
+    const shown = `“${'é'.repeat(80)}…”`;
+    expect(ambiguousProjectAnswer({ tool: 'project_changes', project: 'e'.repeat(101) } as never, rows('é'.repeat(101), `${'é'.repeat(100)}e`)))
+      .toBe(`“${'e'.repeat(80)}…” could be ${shown} or ${shown}. ${SAY_IT_EXACTLY}`);
+  });
+
+  it('drops hidden characters from an unquoted name as from a quoted one', () => {
+    const cafes = rows('Café', 'Cafe', 'Glass Harbor');
+    const names = cafes.map(row => row.project_name);
+    for (const text of ['What changed in Café\u200b?', 'What changed in “Café\u200b”?', 'Check my mix in Café\u2060 for Spotify', 'What changed in \u200bCafé?']) {
+      const intent = matchAgentIntent(text, false, new Date(), names);
+      expect(intent && 'tool' in intent ? resolveAgentProjectId(intent, cafes, '', undefined, '') : intent, text).toBe('p0');
+    }
+    expect(matchAgentIntent('What changed in \u200bthe wall?', false, new Date(), [])).toBeNull();
+  });
 });
