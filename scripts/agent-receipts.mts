@@ -40,7 +40,8 @@ import { findRoomContribution } from '../electron/roomContributionLookup.ts';
 import type { MixFileRow } from '../electron/mixCheck/mixCheck.ts';
 import type { LibraryFile } from '../electron/sampleScout/sampleScout.ts';
 import { matchAgentIntent } from '../src/lib/agentIntent.ts';
-import { answerCompanionHint, answerDismissHint } from '../src/lib/companionHint.ts';
+import { answerCompanionHint, answerDismissHint, deriveCompanionHint } from '../src/lib/companionHint.ts';
+import { clearHintDismissals, dismissHint as dismissOnDesktop } from '../src/lib/hintDismissalStore.ts';
 import { FOLLOWUP_INSIGHT_TYPE, recordEvent } from '../src/lib/proactiveHints.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -387,7 +388,8 @@ async function generateIn(base: string): Promise<Generated> {
   await run('current_hint.unavailable', 'current_hint', p1, { executor: 'bare' });
   // The companion dismisses the hint it was shown, and Studio's desktop composer stops showing it: dismissed, then the
   // same again (nothing changed), an id Studio never issued, the right id for another project, and a window that does
-  // not answer. After it, current_hint with no companion dismissals says the hint was dismissed in Studio.
+  // not answer. After it, current_hint with no companion dismissals says the hint was dismissed in the companion; once the
+  // producer has dismissed it with the desktop composer's own button instead, it says Wavi Studio.
   windowSilent = true;
   await run('dismiss_hint.unavailable', 'dismiss_hint', { ...p1, hintId: shownHint.receipt.hint.id }, { stub: 'dismissHint' });
   windowSilent = false;
@@ -395,6 +397,10 @@ async function generateIn(base: string): Promise<Generated> {
   await run('dismiss_hint.already_dismissed', 'dismiss_hint', { ...p1, hintId: shownHint.receipt.hint.id }, { stub: 'dismissHint' });
   await run('dismiss_hint.unknown_id', 'dismiss_hint', { ...p1, hintId: 'hint_0000000000000000' });
   await run('dismiss_hint.other_project', 'dismiss_hint', { ...p2, hintId: shownHint.receipt.hint.id });
+  await run('current_hint.dismissed_in_companion', 'current_hint', p1, { stub: 'currentHint' });
+  clearHintDismissals();
+  const onDesktop = deriveCompanionHint(windowHintEvents, { id: 'p1', project_name: 'Glass Harbor' }, NOW, text => { const intent = matchAgentIntent(text); return !!intent && 'tool' in intent; });
+  if (onDesktop) dismissOnDesktop(onDesktop.id, onDesktop.at);
   await run('current_hint.dismissed_in_studio', 'current_hint', p1, { stub: 'currentHint' });
   const maya = await run('prepare_send_package.maya_preview', 'prepare_send_package', { ...p1, author: 'Maya', version: '5' });
   await run('prepare_send_package.wrong_project_token', 'prepare_send_package', { ...p2, approvalToken: maya.approval.token });

@@ -777,7 +777,8 @@ export type DeriveOptions = {
   dismissed: ReadonlySet<string>;
   /**
    * Dismissals that hold only for the event they were made for and older ones: composer id to that event's time
-   * (hintDismissalStore.ts). The companion reads the composer's dismissals this way; the composer passes `dismissed`.
+   * (hintDismissalStore.ts). The companion reads every dismissal this way; the composer passes its own in `dismissed`
+   * and the companion's here, so a companion click never hides a later event with the same id.
    */
   dismissedAt?: ReadonlyMap<string, number>;
   quiet: HintQuiet;

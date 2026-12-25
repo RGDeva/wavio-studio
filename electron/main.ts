@@ -2606,6 +2606,8 @@ const agentCommand = createAgentCommandExecutor({
     matchIntent: rendererIntentMatcher,
     currentHint: rendererHintReader,
     dismissHint: rendererHintDismisser,
+    // Sign-out and account switches bump the generation; a routine token refresh does not.
+    hintSession: () => (getDecryptedToken() ? String(plCoordinator.generation()) : null),
     project: id => {
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;

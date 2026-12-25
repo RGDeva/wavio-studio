@@ -2,21 +2,56 @@
  * dismiss_hint: the companion dismisses a Studio hint, and the desktop composer stops showing it too.
  *
  * Changes only the composer's in-memory dismissal set in Studio's window (src/lib/hintDismissalStore.ts): no file,
- * no network, nothing another person can see, gone after a restart or an account switch. That is the same state the
- * composer's own x button changes with one click, so there is no preview or approval token: the companion's x click
- * is the producer's explicit choice, and the change is local, reversible UI state (docs/ACTIONS_CONTRACT.md).
+ * no network, nothing another person can see, gone after a restart or an account switch. It is the same kind of state
+ * the composer's own x button changes with one click, so there is no preview or approval token: the companion's x click
+ * is the producer's explicit choice, and the change is local UI state (docs/ACTIONS_CONTRACT.md).
+ *
+ * What it changes on the desktop is narrower than the composer's own x: a companion dismissal is recorded as made from
+ * the companion and holds only for the event that hint came from (and older ones). A later event that reuses the
+ * composer id (a re-bounce over the same file name that now clips, the next return digest) is a new hint on the desktop
+ * too, so a companion click never hides a problem that arrived after it, and the dismissal lapses when that hint
+ * expires (10 minutes after its event). The composer shows a quiet line saying a hint was dismissed in the companion.
  *
  * The companion only knows the opaque `hint_` id current_hint gave it, which hashes the composer id (it can hold a
  * render's path) so that never leaves Studio. Main keeps what it issued (IssuedHints): id to the project, the
- * composer id and the event time, for as long as the hint is offered and for this Studio session only. The window
- * then records the dismissal only when that exact hint is still one the composer offers (companionHint.ts
- * answerDismissHint), so an expired or unknown id changes nothing and says so.
+ * composer id and the event time, for as long as the hint is offered and for this Studio session only (a session is
+ * the sign-in generation, so a routine token refresh does not forget them). The window then records the dismissal only
+ * when that exact hint is still one the composer offers (companionHint.ts answerDismissHint), so an expired or unknown
+ * id changes nothing and says so. At most COMPANION_DISMISSALS_MAX dismissals a project in COMPANION_DISMISSALS_WINDOW_MS
+ * reach the desktop; beyond that Studio refuses and says so, so a bridge client cannot silently clear every warning.
  */
 import { HINT_ID_PATTERN } from './hintDismissals';
 
 const HINT_ID = new RegExp(HINT_ID_PATTERN);
 /** current_hint returns one hint per call and the companion asks about once a minute; this covers far more than ten minutes. */
 export const ISSUED_HINTS_MAX = 200;
+
+/**
+ * A producer waving off chips one at a time stays well under this; a client looping current_hint and dismiss_hint
+ * to clear every desktop warning does not.
+ */
+export const COMPANION_DISMISSALS_MAX = 6;
+export const COMPANION_DISMISSALS_WINDOW_MS = 10 * 60 * 1000;
+
+/** Dismissals the companion made on the desktop, by session and project, in the rolling window. Main-process memory only. */
+export function createDismissalLimit(now: () => number) {
+  const recent = new Map<string, number[]>();
+  const live = (key: string) => {
+    const times = (recent.get(key) ?? []).filter(at => at > now() - COMPANION_DISMISSALS_WINDOW_MS);
+    if (times.length) recent.set(key, times); else recent.delete(key);
+    return times;
+  };
+  return {
+    allowed: (session: string, projectId: string) => live(`${session}\u0000${projectId}`).length < COMPANION_DISMISSALS_MAX,
+    record(session: string, projectId: string) {
+      const key = `${session}\u0000${projectId}`;
+      recent.set(key, [...live(key), now()]);
+      // Sessions and projects that went quiet are dropped, so this never grows past the live ones.
+      for (const other of [...recent.keys()]) live(other);
+    },
+  };
+}
+export type DismissalLimit = ReturnType<typeof createDismissalLimit>;
 
 export type IssuedHint = { session: string; projectId: string; projectName: string; composerId: string; at: number; expiresAt: number };
 
@@ -47,11 +82,14 @@ export type IssuedHints = ReturnType<typeof createIssuedHints>;
 
 export type DismissOutcome = 'dismissed' | 'already_dismissed' | 'nothing_to_dismiss';
 export type DismissAnswer = { summary: string; evidence: string[]; dismissal: { id: string; outcome: DismissOutcome } };
-export type DismissFailure = { status: 'unavailable'; reason: string };
+export type DismissFailure = { status: 'unavailable' | 'denied'; reason: string };
 
 export type DismissHintDeps = {
   issued: IssuedHints;
+  /** The Studio session the hints were issued in (the sign-in generation, not the access token). */
   session: string;
+  /** How many companion dismissals already reached the desktop. Without it, none are limited. */
+  limit?: DismissalLimit;
   /** The window records the dismissal (remoteIntentBridge createRendererHintDismisser). Rejects with no window or no answer. */
   dismiss?: (request: { projectId: string; projectName: string; composerId: string; at: number }) => Promise<unknown>;
   /** False once the Studio session changed while this ran. */
@@ -62,14 +100,19 @@ const NOTHING_CHANGED = 'Nothing changed in Studio.';
 
 export async function dismissStudioHint(deps: DismissHintDeps, input: { projectId: string; projectName: string; hintId: string }): Promise<DismissAnswer | DismissFailure> {
   const { hintId, projectId, projectName } = input;
+  // The bridge schema already refuses any other id; a direct caller gets a refusal, and the id is never echoed.
+  if (typeof hintId !== 'string' || !HINT_ID.test(hintId)) return { status: 'denied', reason: 'That is not a hint id Studio gave out.' };
   const nothing = (why: string): DismissAnswer => ({
     summary: `Nothing to dismiss in Studio: ${why}`,
     evidence: [NOTHING_CHANGED],
     dismissal: { id: hintId, outcome: 'nothing_to_dismiss' },
   });
-  const issued = HINT_ID.test(hintId) ? deps.issued.lookup(hintId, deps.session, projectId) : null;
-  if (!issued) return nothing(`it has no current hint for ${projectName} with that id. It may have expired, or Studio restarted.`);
+  const issued = deps.issued.lookup(hintId, deps.session, projectId);
+  if (!issued) return nothing(`it has no current hint for ${projectName} with that id. It may have expired, or Studio restarted or switched accounts.`);
   if (!deps.dismiss) return { status: 'unavailable', reason: 'Studio’s hints are unavailable.' };
+  if (deps.limit && !deps.limit.allowed(deps.session, projectId)) {
+    return { status: 'denied', reason: `Studio already took ${COMPANION_DISMISSALS_MAX} dismissals for ${projectName} from the companion in the last ${COMPANION_DISMISSALS_WINDOW_MS / 60_000} minutes, so this hint still shows in Wavi Studio. Nothing changed in Studio; dismiss it there if you want it gone on the desktop too.` };
+  }
   let answer: unknown;
   try {
     answer = await deps.dismiss({ projectId, projectName: issued.projectName, composerId: issued.composerId, at: issued.at });
@@ -77,19 +120,22 @@ export async function dismissStudioHint(deps: DismissHintDeps, input: { projectI
     return { status: 'unavailable', reason: 'Studio’s hints live in its window, and the window did not answer in time, so Wavi cannot say whether Studio recorded the dismissal.' };
   }
   if (!deps.current()) return { status: 'unavailable', reason: 'The Studio session changed.' };
-  const outcome = answer && typeof answer === 'object' && !Array.isArray(answer) ? (answer as Record<string, unknown>).outcome : undefined;
-  if (outcome === 'dismissed') {
+  const reply = answer && typeof answer === 'object' && !Array.isArray(answer) ? answer as Record<string, unknown> : {};
+  if (reply.outcome === 'dismissed') {
+    deps.limit?.record(deps.session, projectId);
     return {
-      summary: `Dismissed in Studio too: Wavi Studio won’t show this hint for ${projectName} again.`,
+      summary: `Dismissed in Studio too: Wavi Studio won’t show this hint for ${projectName} again. A newer bounce of the same file or the next digest still shows there.`,
       evidence: ['Changed only which hints Studio’s window shows, in its memory. No file was written and nothing was sent.'],
       dismissal: { id: hintId, outcome: 'dismissed' },
     };
   }
-  if (outcome === 'already') {
-    return { summary: `Already dismissed in Studio: this hint for ${projectName} was dismissed or answered there before.`,
-      evidence: [NOTHING_CHANGED], dismissal: { id: hintId, outcome: 'already_dismissed' } };
+  if (reply.outcome === 'already') {
+    // The window says which surface hid it before, so the receipt does not credit the desktop with a companion click.
+    const summary = reply.by === 'companion'
+      ? `Already dismissed in Studio: this hint for ${projectName} was dismissed from the Wavi Agent companion before.`
+      : `Already dismissed in Studio: Wavi Studio already hides this hint for ${projectName}, because it was dismissed or answered there before.`;
+    return { summary, evidence: [NOTHING_CHANGED], dismissal: { id: hintId, outcome: 'already_dismissed' } };
   }
-  if (outcome === 'gone') return nothing(`Studio no longer offers this hint for ${projectName}. It may have expired.`);
+  if (reply.outcome === 'gone') return nothing(`Studio no longer offers this hint for ${projectName}. It may have expired.`);
   return { status: 'unavailable', reason: 'Studio’s window did not confirm the dismissal, so Wavi cannot say whether Studio recorded it.' };
 }
-

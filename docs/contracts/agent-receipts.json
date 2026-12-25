@@ -2548,6 +2548,25 @@
         "projectId": "p1"
       },
       "confirming": false,
+      "id": "current_hint.dismissed_in_companion",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [],
+          "projectId": "p1",
+          "summary": "No hint for Glass Harbor right now: the ones Studio has were dismissed in the Wavi Agent companion.",
+          "tool": "current_hint"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "currentHint",
+      "tool": "current_hint"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
       "id": "current_hint.dismissed_in_studio",
       "outcome": "accepted",
       "result": {
@@ -2712,7 +2731,7 @@
             "Nothing changed in Studio."
           ],
           "projectId": "p1",
-          "summary": "Already dismissed in Studio: this hint for Glass Harbor was dismissed or answered there before.",
+          "summary": "Already dismissed in Studio: this hint for Glass Harbor was dismissed from the Wavi Agent companion before.",
           "tool": "dismiss_hint"
         },
         "status": "verified"
@@ -2738,7 +2757,7 @@
             "Changed only which hints Studio’s window shows, in its memory. No file was written and nothing was sent."
           ],
           "projectId": "p1",
-          "summary": "Dismissed in Studio too: Wavi Studio won’t show this hint for Glass Harbor again.",
+          "summary": "Dismissed in Studio too: Wavi Studio won’t show this hint for Glass Harbor again. A newer bounce of the same file or the next digest still shows there.",
           "tool": "dismiss_hint"
         },
         "status": "verified"
@@ -2764,7 +2783,7 @@
             "Nothing changed in Studio."
           ],
           "projectId": "p2",
-          "summary": "Nothing to dismiss in Studio: it has no current hint for Empty Room with that id. It may have expired, or Studio restarted.",
+          "summary": "Nothing to dismiss in Studio: it has no current hint for Empty Room with that id. It may have expired, or Studio restarted or switched accounts.",
           "tool": "dismiss_hint"
         },
         "status": "verified"
@@ -2804,7 +2823,7 @@
             "Nothing changed in Studio."
           ],
           "projectId": "p1",
-          "summary": "Nothing to dismiss in Studio: it has no current hint for Glass Harbor with that id. It may have expired, or Studio restarted.",
+          "summary": "Nothing to dismiss in Studio: it has no current hint for Glass Harbor with that id. It may have expired, or Studio restarted or switched accounts.",
           "tool": "dismiss_hint"
         },
         "status": "verified"

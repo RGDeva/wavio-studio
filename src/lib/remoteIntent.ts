@@ -2,6 +2,7 @@ import { api } from './api';
 import { matchAgentIntent } from './agentIntent';
 import { answerCompanionHint, answerDismissHint } from './companionHint';
 import { clearHintDismissals } from './hintDismissalStore';
+import { hintEventTime } from './hintEventTime';
 import { recordEvent, type HintEvent } from './proactiveHints';
 
 /**
@@ -25,7 +26,8 @@ export function listenForRemoteIntent() {
  */
 export function listenForCompanionHint() {
   let events: HintEvent[] = [];
-  api.on('watcher:event', (payload: unknown) => { events = recordEvent(events, payload, Date.now()); });
+  // The same receipt time the composer gives this event (hintEventTime.ts), so a dismissal held per event covers both copies.
+  api.on('watcher:event', (payload: unknown) => { events = recordEvent(events, payload, hintEventTime(payload)); });
   // A new account starts with no hints, as the composer's clear() does; the account event at startup is not a switch.
   api.on('auth:account', (event: unknown) => {
     if ((event as { initial?: boolean } | undefined)?.initial) return;

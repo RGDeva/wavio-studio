@@ -205,7 +205,10 @@ export async function currentHint(deps: CurrentHintDeps, input: { projectId: str
   if (!raw || !Array.isArray(raw.hints) || raw.hints.length > dismissed.size + 1) return { status: 'unavailable', reason: 'Studio’s window did not return a hint.' };
   const noHint = (summary: string): HintAnswer => ({ summary, evidence: [], next: [] });
   if (!raw.hints.length) {
-    if (raw.dismissedInStudio === true) return noHint(`No hint for ${projectName} right now: the ones Studio has were dismissed or answered in Wavi Studio.`);
+    // Where they were dismissed, as the window recorded it, so a dismissal made in the companion is not credited to the desktop.
+    if (raw.dismissedBy === 'desktop') return noHint(`No hint for ${projectName} right now: the ones Studio has were dismissed or answered in Wavi Studio.`);
+    if (raw.dismissedBy === 'companion') return noHint(`No hint for ${projectName} right now: the ones Studio has were dismissed in the Wavi Agent companion.`);
+    if (raw.dismissedBy === 'both') return noHint(`No hint for ${projectName} right now: the ones Studio has were dismissed, in Wavi Studio or the Wavi Agent companion.`);
     return noHint(`No hint for ${projectName} right now. Studio offers one when something it measured or read in the last 10 minutes is worth a look (a bounce, a save, new takes or stems, a collaborator’s note).`);
   }
   for (const value of raw.hints) {

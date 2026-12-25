@@ -52,8 +52,15 @@ describe('current_hint', () => {
 
   it('says the hints were dismissed in Studio when the window reports that, and remembers only a hint it returns', async () => {
     const remember = vi.fn();
-    expect(await currentHint(deps({ hints: [], dismissedInStudio: true }, { remember }), input)).toEqual({
+    expect(await currentHint(deps({ hints: [], dismissedBy: 'desktop' }, { remember }), input)).toEqual({
       summary: 'No hint for Glass Harbor right now: the ones Studio has were dismissed or answered in Wavi Studio.', evidence: [], next: [] });
+    // Slice 29 audit L2: a dismissal made in the companion is not credited to Wavi Studio.
+    expect(await currentHint(deps({ hints: [], dismissedBy: 'companion' }, { remember }), input)).toMatchObject({
+      summary: 'No hint for Glass Harbor right now: the ones Studio has were dismissed in the Wavi Agent companion.' });
+    expect(await currentHint(deps({ hints: [], dismissedBy: 'both' }, { remember }), input)).toMatchObject({
+      summary: 'No hint for Glass Harbor right now: the ones Studio has were dismissed, in Wavi Studio or the Wavi Agent companion.' });
+    // Anything else is no claim about dismissals at all.
+    expect(await currentHint(deps({ hints: [], dismissedBy: 'phone' }, { remember }), input)).toMatchObject({ summary: expect.stringMatching(/^No hint for Glass Harbor right now\. Studio offers/) });
     expect(await currentHint(deps({ hints: [followup] }, { remember }), { ...input, dismissed: new Set([followupId]) })).toMatchObject({ summary: expect.stringMatching(/^No other hint/) });
     expect(remember).not.toHaveBeenCalled();
     await currentHint(deps({ hints: [followup] }, { remember }), input);
