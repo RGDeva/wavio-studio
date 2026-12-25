@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowUp, Mic, Square, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
@@ -78,7 +78,8 @@ export function AgentComposer() {
   // instead of "Choose project" and the producer can see where a command will run.
   const shownProject = target || (projects.length === 1 ? projects[0].id : '');
   // The listed names, so a scoped measuring phrase can name a project such as "Master Plan" (agentIntent.ts).
-  const projectNames = projects.map(row => row.project_name);
+  // One array per list, so the matcher folds the names once (agentIntent.ts keeps them per array).
+  const projectNames = useMemo(() => projects.map(row => row.project_name), [projects]);
 
   useEffect(() => {
     let mounted = true;
@@ -147,6 +148,8 @@ export function AgentComposer() {
       epoch.current++;
       recorder.current?.();
       recorder.current = null;
+      // Signing out unmounts the composer (App.tsx), maybe before its account event: the names go with it.
+      setKnownProjectNames([]);
       api.off('agent:focus', focus);
       api.off('handoff:changed', refreshPhone);
       api.off('auth:account', clear);

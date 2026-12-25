@@ -28,21 +28,25 @@ Still deterministic, no model. `src/lib/agentIntent.ts`, mirrored in the compani
 3. **Ambiguity stays honest.**
    - Two listed projects that fit equally (same name up to case or NFKC, or a literal duplicate): `{ clarify: "More
      than one project is named “Mix Tape”. Select it in Wavi Studio, then ask without the name." }`, shown under
-     **Needs detail**. Nothing runs.
+     **Needs detail**. Nothing runs. Two different names that fit equally ("for YouTube for Spotify" with projects
+     YouTube and Spotify) ask "Which project did you mean: “YouTube” or “Spotify”? …" instead (audit L2).
    - A listed name that is itself a target after "for/on", where the same words also route as the target ("Check the
      mix for Spotify" with a project named Spotify, "Check my mix for the label" with a project The Label): a
      `chooseMeaning` with two options, "The project “Spotify”" (`Check the mix for “Spotify”`) and "Spotify in the
      selected project" (`Check the mix for Spotify in this project`). Each option's command routes one way only.
-   - A listed target-word name with no other reading is the project ("Check my mix for Radio", "for Now").
+   - A listed target-word name with no other reading ("Check my mix for Radio", "for now", "for true peak") offers the
+     project or a plain Mix Check of the selected project; a Delivery Check or compare that would have to drop the
+     words asks to quote the name instead (audit L4).
 
 Who passes the list:
 
 - `AgentComposer.tsx`: its own `projects` for the typed command, the hint route checks and the answered-hint check.
-- `src/lib/knownProjectNames.ts` (new): the composer stores the names whenever it reloads projects (cleared on account
-  switch). The window's answers to main read it: `remoteIntent.ts` (Studio Remote's typed requests, and every Next
+- `src/lib/knownProjectNames.ts` (new): the composer stores the names whenever it reloads projects. Cleared on sign-out
+  and account switch by the startup listener (`listenForRemoteIntent`) and when the composer unmounts (audit L5). The window's answers to main read it: `remoteIntent.ts` (Studio Remote's typed requests, and every Next
   command main checks through `remoteIntentBridge.ts`: send_readiness, project_changes, note_followup, next_fixes,
   current_hint), `companionHint.ts` and `proactiveHints.ts`. So a Next command such as "Check the latest mix in Master
-  Plan" is now offered instead of dropped.
+  Plan" is now offered instead of dropped. Studio Remote's typed request is the exception (audit L6): main sends the
+  phone's selected project name only, so the phone never learns whether another project exists.
 - Not passed: `scripts/agent-receipts.mts` (receipts unchanged), and main-process code (it cannot import the matcher).
 
 No contract change: no schema, permission, capability snapshot or receipt changed. Studio Remote still refuses a name
@@ -91,11 +95,90 @@ keep the slice to the measuring phrases the design named.
 - The companion knows the names from its latest capabilities read (panel open, and every Studio command). A voice
   command spoken before any read falls back to the word rules once.
 - A listed name must be said whole and in order; partial names ("Master" for "Master Plan") are not guessed.
-- The choice is offered only for a listed name that is itself a target word after "for/on" where those words also route
-  as the target. "Check my mix for now" with a project named Now runs on Now (the time reading routed nowhere before).
+- The choice is offered only for a listed name that is itself a target, platform, time or measurement word after
+  "for/on" (notAScopedProject), followed by nothing or one time word.
 - Quotes help only the measuring phrases; the other routes above treat quote characters as before.
 - Composer and companion compare names NFKC and case-insensitive. The companion's resolver is also diacritic-insensitive
   (pre-existing), so "Café Noir" and "Cafe Noir" are two names to the matcher but ambiguous to the companion's resolver.
+
+## Audit fixes (slice 30 audit, `audit-slice30.md`)
+
+Identical in the companion (`WaviAgentCommand.swift`), same texts, pinned by the same corpus rows.
+
+- **M1** A trailing time word no longer skips the project-or-target choice: "Check the master for distribution tomorrow"
+  with a project Distribution, "Check the mix for Spotify now/tonight", "Check my mix for the label now" all ask. Both
+  options keep the time word (`Check the master for “Distribution” tomorrow`, `Check the master for distribution in
+  this project tomorrow`).
+- **M2** A name at the end of the sentence is compared with the sentence's dot first (`matchScopedMeasuringIntent`'s
+  new `terminal` argument, the punctuation without ? and !), so with "Help" and "Help." listed, "Check my mix in Help."
+  runs on "Help.", the resolver's exact-with-dot rule.
+- **L1** `QUOTED_SCOPE` is case-insensitive (`/giu`): `Check the mix In “Master Plan”` routes as in the companion.
+- **L2** Different names tying ask `WHICH_PROJECT_QUESTION` naming each; `DUPLICATE_PROJECT_NAME_QUESTION` only when
+  the tied names fold to one.
+- **L3** Listed names that fold to "this/the/my/current project|session" or "the selected project" are never read from
+  the words (quotes still reach them). Before returning a choice the matcher routes both option commands again and
+  falls back to `PROJECT_OR_TARGET_QUESTION` if either would not route the way its label says (the old 6/378 failures,
+  such as "Check the master for distribution on Distribution", now ask). A unit test runs the audit's p8 loop
+  (12 bases x for/on x 29 names x 5 tails) and requires every option A to route to that project and every option B to none.
+- **L4** "for true peak" with a project True Peak, "for streaming" with Streaming, "for Radio", "for now": a choice
+  between the project and a plain Mix Check of the selected project (`Check my mix in this project`). "Check delivery
+  for streaming" with a project Streaming asks to quote the name (`PROJECT_OR_TARGET_QUESTION`), since a Delivery Check
+  never drops its target.
+- **L5** Studio: the names are cleared on sign-out or account switch (`listenForRemoteIntent`, registered at startup)
+  and when the composer unmounts. Companion: `WaviStudioBridge` stamps each capabilities read; a failed read marks the
+  names stale; `refreshKnownProjectNamesIfStale()` (30 s, `knownProjectNamesMaxAge`) runs on every push-to-talk press,
+  so a rename or account switch is read before the transcript is routed. See the companion's report for what is not
+  covered.
+- **L6** Studio Remote: `remoteReceiver` passes `matchIntent(sentence, [selected project name])` (or `[]`), through
+  `remoteIntentBridge` and preload to `answerRemoteIntent(text, now, knownProjects)`. A hidden project never appears in a
+  label, and a hidden duplicate answers exactly as a name that does not exist. next_fixes still reads the composer's
+  list (it checks commands Studio built itself, not guesses from a phone).
+- **L7** `resolveMeaningAnswer` compares labels and aliases without double quotes (`meaningAnswerText`) and also before
+  dropping a leading "the", so the label said back ("The project “Spotify”") picks it; option A also answers to
+  "project X" and "X project" ("the project Spotify", "the Spotify project"), option B to "selected". Commands keep
+  their quotes (`plainAnswerText`), so typing the original sentence again does not pick option A.
+- **L8** Listed names are folded once per list (a `WeakMap` per array; the composer memoises its array) and kept by
+  first word, names that fold to the same words sharing one entry (with all their list indexes, so duplicates still
+  ask); a call only looks at names whose first word follows a scope word, compares the last word first, and
+  memoises the measuring route per (base, rest). The audit's p6 list of 2,000 "in in …" names: 407 ms before, 17 ms
+  now (one cold call, fold included). Measured with tsx: 5,000 names, warm 0.3 ms, a fresh list 9 to 12 ms
+  (fold included), a 460-character sentence about 1 ms; the audit's adversarial 2,000 "in in …" names with a
+  160-word "in" sentence 6.7 ms (5.2 ms of that is the rest of the matcher with no list). Test bound: cold under
+  250 ms, warm under 10 ms.
+- **Info** `foldProjectName` (NFKC, lowercase, final sigma to σ) on both sides; whitespace is JavaScript's `\s` plus
+  U+0085 (= Swift's `isWhitespace` plus U+FEFF) everywhere the matcher collapses or splits; quoted names drop bidi,
+  zero-width and control characters (`HIDDEN_IN_NAME`, the remote receiver's set without ZWJ/ZWNJ).
+
+### Audit fixes: tests and results
+
+- `src/lib/reachableProjectNames.test.ts`: 60 tests (was 36; the Radio/Now case is now a choice). New: M1, M2, L1,
+  L2, L3 (deixis names and the p8 option loop), L4, L7, L8 (perf guard), the fold and whitespace, hidden characters in
+  quotes, Studio Remote's list and the sign-out reset. `electron/remoteReceiver.test.ts`: four L6 tests (the matcher
+  gets only the selected project's name; no hidden name in a choice; a hidden duplicate answers exactly as a missing
+  name; a listed name with a measuring word still runs when it is the selected project).
+- `npx tsc --noEmit -p tsconfig.json` and `-p tsconfig.electron.json`: clean.
+- `timeout 1300 npx vitest run`: 168 files, 3366 tests, all pass (receipt contract file unchanged; wavi-agent
+  `node eval/check-receipt-contract.mjs` matches, 106 receipts).
+- Real-app e2e with the final sources (fresh mock each, StudioLiveHarness rebuilt from the companion's sources):
+  companion 46 phrases passed, remote 54 checks passed (ALL PASSED), assistant passed; all exit 0. (An earlier run
+  printed 40 companion phrases: the count includes however many older hints the loop dismisses before the v7 bounce
+  hint, which depends on timing.)
+- wavi-agent `swift test` (Linux package): 184 tests pass.
+- Corpus (wavi-agent `eval/intent-corpus.json`): 235 rows (16 new, `project` added to the 11 older scoped rows that
+  lacked it, "Check my mix for Radio" now `choose_meaning`). Studio vs the rebuilt companion route binary: 0 mismatches,
+  project compared. A wider text parity run (3,470 generated phrases, full question, option and clarify texts): 27
+  differences, all "X in/for/on This Project for Spotify", where Studio's generic "Give a specific command…" fallback
+  for any sentence holding "project" answers and the companion says unknown (pre-existing; nothing runs on either).
+- The audit's probes rerun on the fixed matcher (esbuild bundle): p1 "Help." now "Help.", both capitalised quote cases
+  route; p4 the time-word, label, clipping and distribution cases ask, the two false "More than one project" become
+  "Which project…", "This Project" no longer captures "in this project"; p7 the bidi and NUL quoted names lose the hidden
+  character; p8 1,832 choices (was 378, L4 widened it), 0 options routing the wrong way (was 6); the only differences
+  from pre-slice routing are 144 "Check my mix for Spotify for X" phrases, where the old reading took "Spotify for X" as a
+  project; p9 "the project Spotify", "The project “Spotify”", "the Spotify project" and "selected" now answer;
+  p10 0 corpus mismatches; p5 and p11 unchanged (p11's Greek line now matches in the companion too, by the fold);
+  p3 (27,324 phrases x 3 lists, vs base): silent new routes 12,681 to 8,688, routes that became a choice 964 to 1,349,
+  routes that became a clarify 35 to 133 (mostly "for The Label for the label" and the different-name ties), tool
+  changes 455 to 364, project added 3,020 to 1,775.
 
 ## Native acceptance (Mac)
 

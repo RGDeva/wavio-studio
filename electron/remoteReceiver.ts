@@ -245,7 +245,7 @@ interface ReceiverOptions {
    * matchAgentIntent), wired in main.ts through electron/remoteIntentBridge.ts. Its answer is
    * untrusted: agentText re-checks every field against the remote allowlists and schemas.
    */
-  matchIntent?: (text: string) => Promise<unknown>;
+  matchIntent?: (text: string, knownProjects?: readonly string[]) => Promise<unknown>;
   /**
    * The in-memory "Waiting on your computer" list (phoneHandoff.ts). The receiver may only add:
    * a request refused because it needs the desktop is kept there for the composer to preview.
@@ -612,7 +612,7 @@ export class StudioRemoteReceiver {
     if (!this.opts.matchIntent) return { status: 'unavailable', reason: 'Studio cannot read typed requests on this computer right now.' };
     let raw: unknown;
     try {
-      raw = await this.opts.matchIntent(sentence);
+      raw = await this.opts.matchIntent(sentence, this.phoneVisibleProjectNames(projectId));
     } catch {
       return { status: 'unavailable', reason: 'Studio could not read that request right now. Open Wavi Studio on your computer and try again.' };
     }
@@ -654,6 +654,18 @@ export class StudioRemoteReceiver {
       return understood(await this.runRemoteWorkflow(asker, projectId, fields));
     }
     return understood(await this.runRemoteTool(live, tool as AgentCommand, tool === 'list_recent_projects' ? undefined : projectId, fields));
+  }
+
+  /**
+   * The project names the matcher may read a phone's sentence with: the selected project's own name, which the phone
+   * already shows, or none. Never the whole library: a listed name changes the answer ("The project “Spotify”", "More
+   * than one project is named"), so a guessed name would tell the phone whether a hidden project exists. Only the
+   * selected project can run from the phone anyway (namesSelectedProject).
+   */
+  private phoneVisibleProjectNames(projectId: unknown): string[] {
+    const local = typeof projectId === 'string' ? this.localProjectFor(projectId) : null;
+    const name = local?.status === 'found' ? local.project.project_name : undefined;
+    return typeof name === 'string' && name.trim() ? [name] : [];
   }
 
   /** True when the sentence names no project, or names exactly the one the phone selected. */

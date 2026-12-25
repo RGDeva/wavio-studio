@@ -248,7 +248,7 @@ export interface WaviAPI {
     listReferenceTakes: (reviewStatus?: 'pending' | 'approved' | 'rejected') => Promise<any[]>;
     reviewReferenceTake: (takeId: string, decision: 'approved' | 'rejected', notes?: string) => Promise<any>;
     /** Answers main's request to read a phone's typed sentence. The answer is re-validated in main. */
-    onMatchIntent?: (handler: (text: string) => unknown) => void;
+    onMatchIntent?: (handler: (text: string, knownProjects?: string[]) => unknown) => void;
     /** Answers main's request for the composer's top hint for one project (current_hint). The answer is re-checked in main. */
     onCurrentHint?: (handler: (request: { projectId?: unknown; projectName?: unknown; depth?: unknown } | null) => unknown) => void;
     /** Answers main's dismiss_hint request: records the companion's dismissal in the composer's store. Re-checked in main. */
