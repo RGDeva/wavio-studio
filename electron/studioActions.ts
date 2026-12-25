@@ -3,6 +3,7 @@ import { typedCommentAction, type NavigateToCommentResult, type PlayLatestMixRes
 import { typedSavedSkillAction, type SavedSkillResult } from './savedSkills';
 import type { AgentCommand, AgentCommandResult } from './agentCommands';
 import { WORKFLOW_TOOLS, type WorkflowResult } from './workflows/workflows';
+import { DISMISSED_MAX, DISMISSED_PATTERN } from './insights/hintDismissals';
 
 export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult | AgentCommandResult | WorkflowResult;
 export type ExecuteStudioAction = (input: unknown) => Promise<StudioActionResult>;
@@ -131,7 +132,8 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
     object({ projectId, approvalToken: text(128) }),
   ] },
   project_changes: object({ projectId, version: { type: 'string', maxLength: 3, pattern: '^[0-9]{1,3}$' } }, ['projectId']),
-  current_hint: object({ projectId }),
+  // dismissed: the companion's dismissed hint ids, comma separated, at most 20 (insights/hintDismissals.ts).
+  current_hint: object({ projectId, dismissed: { type: 'string', maxLength: DISMISSED_MAX * 22 - 1, pattern: DISMISSED_PATTERN } }, ['projectId']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {

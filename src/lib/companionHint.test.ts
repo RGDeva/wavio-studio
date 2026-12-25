@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { matchAgentIntent } from './agentIntent';
-import { answerCompanionHint, deriveCompanionHint, hintEventType } from './companionHint';
-import { FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, SETTLE_MS, deriveHint, recordEvent, type HintEvent } from './proactiveHints';
+import { answerCompanionHint, deriveCompanionHint, deriveCompanionHints, hintEventType } from './companionHint';
+import { EXPIRE_MS, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, SETTLE_MS, deriveHint, recordEvent, type HintEvent } from './proactiveHints';
 
 const realRoutes = (command: string) => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; };
 const glass = { id: 'p1', project_name: 'Glass Harbor' };
@@ -24,7 +24,7 @@ describe('the companion reads the composer hint', () => {
     const composer = deriveHint(events, { now: T + SETTLE_MS, projects: [glass], dismissed: new Set(), quiet: calm, hasRoute: realRoutes });
     const companion = deriveCompanionHint(events, glass, T + SETTLE_MS, realRoutes);
     expect(companion).toEqual({ id: composer!.id, event: FOLLOWUP_INSIGHT_TYPE, projectId: 'p1', text: composer!.text,
-      command: "Draft a reply to Maya's note", reason: composer!.reason });
+      command: "Draft a reply to Maya's note", reason: composer!.reason, at: T, expiresAt: T + EXPIRE_MS });
     expect(companion?.text).toBe("Glass Harbor Mix v5.wav after Maya's note at 1:12: that section is 8.0 LU quieter than v4. Draft a reply?");
   });
 
@@ -70,10 +70,44 @@ describe('the companion reads the composer hint', () => {
 
   it('answers main only for a request that names a project, with the composer matcher', () => {
     const events = feed([[followup(), T]]);
-    expect(answerCompanionHint(events, { projectId: 'p1', projectName: 'Glass Harbor' }, T + SETTLE_MS)?.hint?.command).toBe("Draft a reply to Maya's note");
-    expect(answerCompanionHint(events, { projectId: 'p2', projectName: 'Night Drive' }, T + SETTLE_MS)).toEqual({ hint: null });
+    expect(answerCompanionHint(events, { projectId: 'p1', projectName: 'Glass Harbor' }, T + SETTLE_MS)?.hints[0]?.command).toBe("Draft a reply to Maya's note");
+    expect(answerCompanionHint(events, { projectId: 'p2', projectName: 'Night Drive' }, T + SETTLE_MS)).toEqual({ hints: [] });
+    // A depth that is not a whole number of at least one reads as one; more than 21 is capped.
+    expect(answerCompanionHint(events, { projectId: 'p1', projectName: 'Glass Harbor', depth: 'x' }, T + SETTLE_MS)?.hints).toHaveLength(1);
     expect(answerCompanionHint(events, null, T)).toBeNull();
     expect(answerCompanionHint(events, { projectId: '', projectName: 'x' }, T)).toBeNull();
     expect(answerCompanionHint(events, { projectId: 'p1' }, T)).toBeNull();
+  });
+
+  it('lists the hints in the order the composer would show them as each one is dismissed', () => {
+    // A bounce Studio measured as clipping, then the follow-up for the same render.
+    const clipping = { type: 'bounce_insight', projectId: 'p1', filePath: PATH, fileName: 'Glass Harbor Mix v5.wav',
+      integratedLufs: -8.1, truePeakDbtp: 0.4, clipping: { runs: 3, samples: 9 } };
+    const events = feed([[{ type: 'bounce_detected', projectId: 'p1', filePath: PATH, role: 'mix' }, T], [clipping, T + 500], [followup(), T + 1000]]);
+    const now = T + 1000 + SETTLE_MS;
+    const hints = deriveCompanionHints(events, glass, now, realRoutes, 5);
+    const composerSequence: string[] = [];
+    const dismissed = new Set<string>();
+    for (;;) {
+      const shown = deriveHint(events.filter(event => event.projectId === 'p1'), { now, projects: [glass], dismissed, quiet: calm, hasRoute: realRoutes });
+      if (!shown) break;
+      composerSequence.push(shown.id);
+      dismissed.add(shown.id);
+    }
+    expect(hints.map(hint => hint.id)).toEqual(composerSequence);
+    expect(hints[0].event).toBe('bounce_detected');
+    // The follow-up waits behind the bounce hint with problems, and comes next once that is dismissed.
+    expect(hints.map(hint => hint.event)).toEqual(['bounce_detected', FOLLOWUP_INSIGHT_TYPE]);
+    expect(deriveCompanionHints(events, glass, now, realRoutes, 1)).toEqual([hints[0]]);
+  });
+
+  it('gives each hint the time of the event it came from, so a re-bounce over the same file is a later event', () => {
+    const bounceAt = (at: number) => deriveCompanionHint(feed([[{ type: 'bounce_detected', projectId: 'p1', filePath: PATH, role: 'mix' }, at]]), glass, at + SETTLE_MS, realRoutes)!;
+    const first = bounceAt(T);
+    const later = bounceAt(T + 60 * 60_000);
+    // Same composer id (the path), different event time: main hashes both, so the companion sees two hints.
+    expect(later.id).toBe(first.id);
+    expect([first.at, later.at]).toEqual([T, T + 60 * 60_000]);
+    expect(later.expiresAt).toBe(T + 60 * 60_000 + EXPIRE_MS);
   });
 });

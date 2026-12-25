@@ -244,7 +244,7 @@ async function generateIn(base: string): Promise<Generated> {
     sendReadiness: { analyze, measure, publishedAs: (_p, checksum) => (checksum === published.checksum
       ? [{ versionNumber: 4, fileName: published.fileName, publishedAt: published.publishedAt }] : []) },
     // Stub: main.ts asks the Studio window (remoteIntentBridge createRendererHintReader); this runs the window's answer here.
-    currentHint: async (projectId, projectName) => answerCompanionHint(windowHintEvents, { projectId, projectName }, NOW),
+    currentHint: async (projectId, projectName, depth) => answerCompanionHint(windowHintEvents, { projectId, projectName, depth }, NOW),
   });
   // Only what every Studio has: shows the "unavailable" and "unsupported" answers of tools whose integration is off.
   // Not used for list_recent_projects or find_room_contribution: main.ts always wires both, and their "unsupported"
@@ -371,8 +371,11 @@ async function generateIn(base: string): Promise<Generated> {
   await run('project_changes.wrong_version', 'project_changes', { ...p1, version: '9' });
   await run('project_changes.not_found', 'project_changes', p2);
   await run('project_changes.unavailable', 'project_changes', p1, { executor: 'bare' });
-  // The desktop composer's hint for the companion's chip: the follow-up with its project-scoped reply command, none, no window.
-  await run('current_hint.followup', 'current_hint', p1, { stub: 'currentHint' });
+  // The desktop composer's hint for the companion's chip: the follow-up with its project-scoped reply command, the same after
+  // the companion dismissed it, none, no window.
+  const shownHint = await run('current_hint.followup', 'current_hint', p1, { stub: 'currentHint' });
+  // The companion dismissed that hint: Studio skips it, and with no other hint for the project says so.
+  await run('current_hint.after_dismissal', 'current_hint', { ...p1, dismissed: shownHint.receipt.hint.id }, { stub: 'currentHint' });
   await run('current_hint.none', 'current_hint', p2, { stub: 'currentHint' });
   await run('current_hint.unavailable', 'current_hint', p1, { executor: 'bare' });
   const maya = await run('prepare_send_package.maya_preview', 'prepare_send_package', { ...p1, author: 'Maya', version: '5' });

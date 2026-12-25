@@ -1751,6 +1751,11 @@
         "argumentSchema": {
           "additionalProperties": false,
           "properties": {
+            "dismissed": {
+              "maxLength": 439,
+              "pattern": "^hint_[0-9a-f]{16}(?:,hint_[0-9a-f]{16}){0,19}$",
+              "type": "string"
+            },
             "projectId": {
               "maxLength": 128,
               "pattern": "\\S",
@@ -2485,6 +2490,26 @@
     },
     {
       "arguments": {
+        "dismissed": "hint_7f1cc3c22563fa27",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "current_hint.after_dismissal",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [],
+          "projectId": "p1",
+          "summary": "No other hint for Glass Harbor right now: you dismissed the ones Studio has.",
+          "tool": "current_hint"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "currentHint",
+      "tool": "current_hint"
+    },
+    {
+      "arguments": {
         "projectId": "p1"
       },
       "confirming": false,
@@ -2497,7 +2522,8 @@
           ],
           "hint": {
             "event": "followup_insight",
-            "id": "hint_9595ae3e107935e7"
+            "expiresAt": "2026-12-25T15:09:55.000Z",
+            "id": "hint_7f1cc3c22563fa27"
           },
           "nextCommands": [
             "Draft a reply to Maya's note on Glass Harbor"

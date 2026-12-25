@@ -50,9 +50,10 @@ export function createRendererHintReader(deps: {
   getWindow: () => WindowLike | null;
   ipcMain: IpcMainLike;
   timeoutMs?: number;
-}): (projectId: string, projectName: string) => Promise<unknown> {
+}): (projectId: string, projectName: string, depth?: number) => Promise<unknown> {
   const ask = createRendererRequest(deps, CURRENT_HINT_REQUEST, CURRENT_HINT_RESULT);
-  return (projectId: string, projectName: string) => ask({ projectId, projectName });
+  // depth: how many of the composer's hints, in order, so main can skip the ones the companion dismissed.
+  return (projectId: string, projectName: string, depth = 1) => ask({ projectId, projectName, depth });
 }
 
 /** One request to the window on `requestChannel`, answered once, by that window only, on `resultChannel`. */

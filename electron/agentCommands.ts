@@ -24,7 +24,7 @@ import { draftNoteReply } from './insights/noteReplyDraft';
 import { sendReadiness, type PublishedAs, type SendReadinessDeps } from './insights/sendReadiness';
 import { planSendPackage, sendPackageReceipt, writeSendPackage, type ApprovedPackage, type PackageDisk } from './insights/sendPackage';
 import { projectChanges } from './insights/projectChanges';
-import { currentHint } from './insights/currentHint';
+import { currentHint, parseDismissed } from './insights/currentHint';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -78,9 +78,10 @@ export type AgentCommandResult =
     nextCommands?: string[];
     /**
      * current_hint only, when Studio has a hint: an opaque id that stays the same while the hint does (the companion's
-     * dismissals key on it) and the event the hint came from. Never a path or a checksum (insights/currentHint.ts).
+     * dismissals key on it), the event the hint came from, and when the composer stops offering it (ISO 8601). Never a
+     * path or a checksum (insights/currentHint.ts).
      */
-    hint?: { id: string; event: string } } }
+    hint?: { id: string; event: string; expiresAt: string } } }
   | { status: 'preview'; approval: { token: string; summary: string;
     /** The tool the token confirms, when it is not the previewing tool itself (preview_session_report -> write_session_report). */
     confirmTool?: AgentCommand;
@@ -211,7 +212,7 @@ interface CommandDependencies {
    * current_hint (insights/currentHint.ts): the desktop composer's top hint for one project, asked of the window
    * (remoteIntentBridge createRendererHintReader). Untrusted; checked before anything is returned. Read-only.
    */
-  currentHint?: (projectId: string, projectName: string) => Promise<unknown>;
+  currentHint?: (projectId: string, projectName: string, depth: number) => Promise<unknown>;
   now?: () => number;
 }
 
@@ -436,10 +437,10 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const read = deps.currentHint;
       if (!read) return { status: 'unavailable', reason: 'Studio’s hints are unavailable.' };
       const result = await currentHint({
-        read: () => read(projectId, project.name),
+        read: depth => read(projectId, project.name, depth),
         matchIntent: deps.matchIntent,
         current: () => deps.session() === session,
-      }, { projectId, projectName: project.name });
+      }, { projectId, projectName: project.name, dismissed: parseDismissed(args.dismissed) });
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
         ...nextCommands(result.next), ...(result.hint ? { hint: result.hint } : {}) } };

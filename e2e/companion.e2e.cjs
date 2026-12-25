@@ -221,7 +221,8 @@ function problems(expected, report, bridgeToken) {
 
   // Slice 26: the companion's hint chip after the v5 bounce. Studio's top hint for Glass Harbor is whatever the desktop
   // composer shows (the follow-up after Maya's note), word for word; its suggested command names the project and routes
-  // and verifies; once dismissed, the same hint is not shown again although Studio still has it.
+  // and verifies; once dismissed, the companion sends its id with the next request and Studio skips it, so the same hint
+  // is not shown again (Studio offers the next one, or says it has no other).
   {
     const desktopHint = await win.locator(AGENT).textContent().then(text => (text || '').match(/Glass Harbor Mix v5\.wav after Maya's note at [^?]*\?/)?.[0] ?? null, () => null);
     console.log('DESKTOP-HINT', desktopHint ?? 'none');
@@ -258,8 +259,11 @@ function problems(expected, report, bridgeToken) {
     console.log(`COMPANION --dismiss-hint => ${dismissed.receiptStatus} | then --hint => ${again.receiptStatus} | chip ${again.chip ? again.chip.id : 'none'}, hidden as dismissed ${again.hiddenAsDismissed ?? 'none'}`);
     const dismissWrong = [];
     if (dismissed.receiptStatus !== 'dismissed' || dismissed.dismissed !== shown.chip?.id) dismissWrong.push(`dismiss ${dismissed.receiptStatus}`);
-    if (again.receiptStatus !== 'verified' || again.chip !== null) dismissWrong.push(`chip after dismissal ${JSON.stringify(again.chip)}`);
-    if (again.studioHint?.id !== shown.chip?.id || again.hiddenAsDismissed !== shown.chip?.id) dismissWrong.push('Studio no longer had the same hint, so the dismissal was not tested');
+    if (again.receiptStatus !== 'verified' || again.valid !== true) dismissWrong.push(`status after dismissal ${again.receiptStatus}, valid ${again.valid}`);
+    if (again.chip?.id === shown.chip?.id || again.studioHint?.id === shown.chip?.id) dismissWrong.push('the dismissed hint came back');
+    if (again.hiddenAsDismissed) dismissWrong.push('Studio returned the dismissed hint instead of skipping it');
+    const sentDismissed = (again.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed;
+    if (sentDismissed !== shown.chip?.id) dismissWrong.push(`dismissed sent as ${JSON.stringify(sentDismissed)}`);
     if (dismissWrong.length) { failed.push('--dismiss-hint'); console.log('COMPANION-WRONG --dismiss-hint ::', dismissWrong.join('; ')); }
   }
   for (const expected of PHRASES) {
@@ -419,6 +423,68 @@ function problems(expected, report, bridgeToken) {
       if ((fs.existsSync(outbox) ? fs.readdirSync(outbox).length : 0) !== outboxBefore) cancelWrong.push('Wavi Outbox changed without a confirmation');
       if (cancelWrong.length) { failed.push(cancelCase.label); console.log('COMPANION-WRONG', cancelCase.label, '::', cancelWrong.join('; ')); }
     }
+  }
+  // Slice 26 audit (M2): dismissing the chip's hint brings up the next hint the desktop composer would show, instead of
+  // leaving the chip empty until the dismissed hint expires. A clipping Glass Harbor Mix v7.wav is bounced with Maya's note
+  // still open. Hints that outrank its bounce hint (a follow-up or a note from earlier in the run, per the composer's
+  // priorities) are dismissed one by one, and each time the next --hint must be a different hint. Then the v7 bounce hint
+  // is dismissed and the follow-up it held back ("Draft a reply?") must come up.
+  {
+    fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v7.wav'), sineWav(440, 90, 3));
+    let v7Indexed = false;
+    for (let waited = 0; !v7Indexed && waited < 90_000; waited += 2000) {
+      v7Indexed = await win.evaluate(async id => (await window.waviAPI.files.getByProject(id)).some(f => f.file_name === 'Glass Harbor Mix v7.wav'), projectId).catch(() => false);
+      if (!v7Indexed) await win.waitForTimeout(2000);
+    }
+    console.log('BOUNCE-V7', v7Indexed ? 'indexed' : 'not indexed');
+    const askHint = async line => {
+      const report = JSON.parse(await companion.ask(line).catch(error => JSON.stringify({ phrase: line, receiptStatus: 'harness-error', presentationText: error.message })));
+      reports.push(report);
+      transcript.push(`COMPANION ${line} => ${report.receiptStatus} | ${report.presentationText || report.receiptSummary || ''}`,
+        JSON.stringify({ chip: report.chip, studioHint: report.studioHint, hiddenAsDismissed: report.hiddenAsDismissed, requests: report.requests }), '');
+      return report;
+    };
+    const describe = report => report.chip ? `${report.chip.text} [${report.chip.event}]${report.chip.suggestedCommand ? ` -> ${report.chip.suggestedCommand}` : ''}` : report.receiptSummary;
+    const isV7Bounce = chip => chip?.event === 'bounce_detected' && /^New bounce in Glass Harbor: Glass Harbor Mix v7\.wav[,.]/.test(chip.text);
+    const isV7Followup = chip => chip?.event === 'followup_insight' && /^Glass Harbor Mix v7\.wav after Maya's note at 1:12: /.test(chip.text);
+    const wrong = [];
+    const dismissedIds = [];
+    let current = await askHint('--hint');
+    for (let step = 0; step < 30 && !isV7Bounce(current.chip); step++) {
+      if (current.receiptStatus !== 'verified' || current.valid !== true) { wrong.push(`status ${current.receiptStatus}, valid ${current.valid}`); break; }
+      if (current.chip && dismissedIds.includes(current.chip.id)) { wrong.push(`a dismissed hint came back: ${describe(current)}`); break; }
+      if (isV7Followup(current.chip)) { wrong.push('the v7 follow-up showed while its clipping bounce hint was not dismissed'); break; }
+      if (current.chip) {
+        console.log(`COMPANION --hint (before v7) => ${describe(current)}; dismissed`);
+        dismissedIds.push(current.chip.id);
+        await askHint('--dismiss-hint');
+      } else await win.waitForTimeout(3000);
+      current = await askHint('--hint');
+    }
+    console.log(`COMPANION --hint (clipping v7) => ${current.receiptStatus} | ${describe(current)}`);
+    if (!isV7Bounce(current.chip)) wrong.push(`the v7 bounce hint never came up: ${describe(current)}`);
+    else {
+      if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(current.studioHint?.expiresAt || '')) wrong.push(`expiresAt ${current.studioHint?.expiresAt}`);
+      const sentDismissed = (current.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed;
+      // Every id dismissed here goes along (with any still active from earlier in the run), newest first.
+      const sentIds = String(sentDismissed || '').split(',');
+      if (dismissedIds.length && (!dismissedIds.every(id => sentIds.includes(id)) || sentIds[0] !== dismissedIds[dismissedIds.length - 1])) wrong.push(`dismissed sent as ${JSON.stringify(sentDismissed)}`);
+      const bounceId = current.chip.id;
+      dismissedIds.push(bounceId);
+      await askHint('--dismiss-hint');
+      // The follow-up waits for Bounce Insight and one review-notes read (followupHint.ts NOTES_REUSE_MS), so ask a few times.
+      let next = await askHint('--hint');
+      for (let tries = 0; tries < 15 && !isV7Followup(next.chip) && !(next.chip && dismissedIds.includes(next.chip.id)); tries++) {
+        await win.waitForTimeout(4000);
+        next = await askHint('--hint');
+      }
+      console.log(`COMPANION --dismiss-hint (clipping v7) then --hint => ${next.receiptStatus} | ${describe(next)}`);
+      if (next.receiptStatus !== 'verified' || next.valid !== true) wrong.push(`status ${next.receiptStatus}, valid ${next.valid}`);
+      if (next.chip && dismissedIds.includes(next.chip.id)) wrong.push('a dismissed hint came back');
+      if (!isV7Followup(next.chip) || next.chip.suggestedCommand !== "Draft a reply to Maya's note on Glass Harbor") wrong.push(`next hint is not the v7 follow-up: ${describe(next)}`);
+    }
+    if (NO_PATH.test(JSON.stringify(reports.slice(-40)))) wrong.push('a path in the report');
+    if (wrong.length) { failed.push('--hint after dismissing'); console.log('COMPANION-WRONG --hint after dismissing ::', wrong.join('; ')); }
   }
   // Slice 26: a project Studio has seen nothing worth a hint in (no bounce, save, takes, stems or note since it was
   // added). current_hint says so plainly: verified, no hint id, no command, and the companion shows no chip.

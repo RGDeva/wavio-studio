@@ -782,6 +782,14 @@ export type DeriveOptions = {
 
 /** At most one hint from the latest burst of events, or null while quiet, settling, expired or dismissed. */
 export function deriveHint(events: HintEvent[], options: DeriveOptions): ProactiveHint | null {
+  return deriveTimedHint(events, options)?.hint ?? null;
+}
+
+/**
+ * deriveHint, with the time of the event the hint came from. The companion's opaque id hashes it, so a later event
+ * that reuses a composer id (a re-bounce over the same file name, the next return digest) is a new hint there.
+ */
+export function deriveTimedHint(events: HintEvent[], options: DeriveOptions): { hint: ProactiveHint; at: number } | null {
   const { now, quiet } = options;
   if (quiet.busy || quiet.approvalPending || quiet.choicePending || quiet.inputHasText) return null;
   const burst = latestBurst(events);
@@ -817,9 +825,10 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
     .filter(row => !hidden.has(row.hint.id) && !options.dismissed.has(row.hint.id));
   // The digest outranks only what was already there when it arrived; a fresher hint of any kind wins.
   const freshest = Math.max(-Infinity, ...candidates.filter(row => !row.hint.id.startsWith('digest:')).map(row => row.at));
-  return candidates
+  const top = candidates
     .filter(row => !row.hint.id.startsWith('digest:') || row.at >= freshest)
-    .sort((a, b) => b.priority - a.priority || b.at - a.at)[0]?.hint ?? null;
+    .sort((a, b) => b.priority - a.priority || b.at - a.at)[0];
+  return top ? { hint: top.hint, at: top.at } : null;
 }
 
 /** When the derived hint can next change on its own (settling ends or a hint expires), so the composer can re-check. */

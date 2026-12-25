@@ -250,7 +250,7 @@ export interface WaviAPI {
     /** Answers main's request to read a phone's typed sentence. The answer is re-validated in main. */
     onMatchIntent?: (handler: (text: string) => unknown) => void;
     /** Answers main's request for the composer's top hint for one project (current_hint). The answer is re-checked in main. */
-    onCurrentHint?: (handler: (request: { projectId?: unknown; projectName?: unknown } | null) => unknown) => void;
+    onCurrentHint?: (handler: (request: { projectId?: unknown; projectName?: unknown; depth?: unknown } | null) => unknown) => void;
   };
   shell: {
     openPath: (p: string) => Promise<void>;
