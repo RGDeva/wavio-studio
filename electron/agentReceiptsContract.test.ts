@@ -4,6 +4,8 @@
  * the file, and from there in the companion's copy, or both sides fail.
  *
  * Runs in the forks pool (vitest.config.ts poolMatchGlobs): the generator pins TZ to UTC, which a worker thread can't.
+ * The glob there must begin with a double star and a slash, because vitest matches it against the absolute path.
+ * Check a change with `TZ=Asia/Kolkata npx vitest run electron/agentReceiptsContract.test.ts` (threads fail outside UTC).
  */
 import fs from 'node:fs';
 import os from 'node:os';

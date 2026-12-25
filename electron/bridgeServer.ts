@@ -38,6 +38,7 @@ import { getToolByName } from './agentLoop';
 import type { ProjectContext } from './copilotTypes';
 import { API_BASE } from './config';
 import { studioCapabilities, type ExecuteStudioAction } from './studioActions';
+import { withBridgeTimeout } from './bridgeTimeout';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -819,24 +820,10 @@ async function handleRequest(req: http.IncomingMessage, res: http.ServerResponse
 export function startBridgeServer(executeStudioAction: ExecuteStudioAction, actionProjects: ActionProjects, abletonConnected = async () => false, selectedProject: () => string | null = () => null): void {
   _bridgeToken = ensureToken();
 
-  _server = http.createServer(async (req, res) => {
-    // Hard 20-second timeout per request (LLM chat may take a while)
-    const timeout = setTimeout(() => {
-      if (!res.headersSent) {
-        console.error('[bridge] Request timeout:', req.method, req.url);
-        try { send(res, 504, { error: 'Bridge handler timed out' }); } catch {}
-      }
-    }, 20000);
-
-    try {
-      await handleRequest(req, res, executeStudioAction, actionProjects, abletonConnected, selectedProject);
-    } catch (err) {
-      console.error('[bridge] Unhandled error:', err);
-      try { send(res, 500, { error: 'Internal server error' }); } catch {}
-    } finally {
-      clearTimeout(timeout);
-    }
-  });
+  // A hard cap per request: 20 s, or 125 s for /v1/actions, whose measuring and send-package tools read whole
+  // renders (see bridgeTimeout.ts).
+  _server = http.createServer(withBridgeTimeout(
+    (req, res) => handleRequest(req, res, executeStudioAction, actionProjects, abletonConnected, selectedProject)));
 
   _server.listen(BRIDGE_PORT, BRIDGE_HOST, () => {
     console.log(`[bridge] Wavi Studio bridge running on http://${BRIDGE_HOST}:${BRIDGE_PORT}`);

@@ -5,12 +5,14 @@
 // the companion's real routing, bridge and presentation code against Studio's real local action
 // server, so a capability, argument or receipt mismatch between the two apps fails here.
 // See e2e/README.md and docs/continuation/companion-live-e2e.md.
-const path = require('path'), fs = require('fs'), crypto = require('crypto');
+const path = require('path'), fs = require('fs'), crypto = require('crypto'), net = require('net');
 const { spawn } = require('child_process');
 const readline = require('readline');
 const { MOCK_PORT, AGENT, sineWav, buildFixture, launchApp, addFolders, dropBounces } = require('./lib.cjs');
 
 const NO_PATH = /\/Users\/|[\\/]home[\\/]/;
+// Studio's bridge and the companion both use this fixed port (electron/bridgeServer.ts BRIDGE_PORT).
+const BRIDGE_PORT = 47821;
 // Each phrase with what the companion must show. `status` is the harness's receiptStatus (Studio's
 // status as the companion accepted it, or how the companion answered without Studio); `text` matches
 // the first line of what the panel shows; `valid` requires the companion's own isValid to accept
@@ -29,7 +31,9 @@ const PHRASES = [
     text: /Hey Maya,.*\d+\.\d LU quieter than v4.*Draft only\. Wavi didn.t send it\./, notText: /\bfix(?:ed|es)?\b|resolved/i },
   { phrase: 'Is Glass Harbor ready to send to Maya?', status: 'verified', tool: 'send_readiness', valid: true, collaborator: 'Maya',
     text: /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check| looks ready to send to Maya)/ },
+  // `document` matches what the panel's "Show what Studio would write" holds before Confirm: the reply draft and checklist.
   { phrase: 'Prepare Glass Harbor for Maya', status: 'preview', tool: 'prepare_send_package', valid: true, awaiting: 'Confirm send package',
+    document: /^folder \| Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/\n[\s\S]*\nReply draft\.txt \| \d+ bytes:\nHey Maya, [\s\S]*\nSend checklist\.txt \| \d+ bytes:\n/,
     text: /^Prepare Glass Harbor Mix v5\.wav for Maya in Glass Harbor.s project folder\? Studio would create Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/ with 3 files: .*Nothing is sent or uploaded\. Click or say ‘Confirm send package’\.$/ },
   { phrase: 'Confirm send package', status: 'verified', tool: 'prepare_send_package', valid: true, collaborator: 'Maya',
     text: /^Prepared Glass Harbor Mix v5\.wav for Maya in Wavi Outbox\. Nothing was sent\./ },
@@ -65,6 +69,15 @@ function startHarness(binary, env) {
   };
 }
 
+/** Rejects when something (usually a running Wavi Studio) already listens on the bridge port. */
+function bridgePortFree() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', error => reject(error));
+    probe.listen(BRIDGE_PORT, '127.0.0.1', () => probe.close(() => resolve()));
+  });
+}
+
 /** What is wrong with one report against its expectation; empty when it matches. */
 function problems(expected, report, bridgeToken) {
   const wrong = [];
@@ -78,6 +91,8 @@ function problems(expected, report, bridgeToken) {
   if (expected.collaborator && report.receiptCollaborator !== expected.collaborator) wrong.push(`collaborator ${report.receiptCollaborator}`);
   if (expected.boundAuthor && report.route?.boundAuthor !== expected.boundAuthor) wrong.push(`"her" bound to ${report.route?.boundAuthor}`);
   if (expected.awaiting && report.awaitingConfirmation !== expected.awaiting) wrong.push(`awaiting ${report.awaitingConfirmation}`);
+  if (expected.document && !expected.document.test(report.approvalDocument || '')) wrong.push(`approval document "${String(report.approvalDocument || '').slice(0, 120)}"`);
+  if (NO_PATH.test(report.approvalDocument || '')) wrong.push('approval document shows a path');
   const requests = report.requests || [];
   if (expected.studio === false && requests.length) wrong.push(`sent ${requests.length} request(s) to Studio`);
   if (expected.noAction && requests.some(request => request.path === '/v1/actions')) wrong.push('posted an action for a project Studio does not have');
@@ -96,15 +111,23 @@ function problems(expected, report, bridgeToken) {
     return;
   }
   if (!fs.existsSync(binary)) throw new Error(`COMPANION-FAILED harness binary not found at ${binary}`);
+  // With another Studio on the port, this run's Studio starts without its bridge and the harness would talk to the
+  // other one with the wrong token (401, "error:unauthorized"). Say what is wrong before launching anything.
+  await bridgePortFree().catch(error => {
+    throw new Error(`COMPANION-FAILED port ${BRIDGE_PORT} in use (${error.code || error.message}): quit Wavi Studio, or whatever listens on 127.0.0.1:${BRIDGE_PORT}, and run again`);
+  });
   fs.mkdirSync(out, { recursive: true });
   const { home, project, library } = buildFixture(appDir, out);
   const { app, win, logs } = await launchApp(appDir, out, home);
   const transcript = [], reports = [];
+  const tokenPath = path.join(home, '.wavi', 'bridge-token');
   const finish = async () => {
     fs.writeFileSync(path.join(out, 'companion-transcript.txt'), transcript.join('\n') + '\n');
     fs.writeFileSync(path.join(out, 'companion.jsonl'), reports.map(report => JSON.stringify(report)).join('\n') + '\n');
     fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
     await app.close().catch(() => undefined);
+    // The token belonged to this run's Studio and is dead once it quits; leave no copy of it in the output dir.
+    fs.rmSync(tokenPath, { force: true });
   };
   const fail = async message => { console.log(message.split(':')[0]); await finish(); throw new Error(message); };
   const harness = async (route, body) => {
@@ -163,7 +186,7 @@ function problems(expected, report, bridgeToken) {
   // it starts, and the companion reads that file; there is no approval step to drive. The harness runs as
   // the producer's process would, with this run's HOME. Foundation on Linux resolves the home folder from
   // the account database rather than HOME, so the token path is passed with the harness's test-only override.
-  const tokenPath = path.join(home, '.wavi', 'bridge-token');
+  if (logs.join('').includes(`Port ${BRIDGE_PORT} in use`)) await fail(`COMPANION-FAILED: port ${BRIDGE_PORT} in use, so this Studio started without its bridge; quit the other Wavi Studio and run again`);
   if (!fs.existsSync(tokenPath)) await fail('COMPANION-FAILED: Studio did not write ~/.wavi/bridge-token');
   const tokenMode = (fs.statSync(tokenPath).mode & 0o777).toString(8);
   console.log('PAIRING', `token file written by Studio, mode ${tokenMode}`);

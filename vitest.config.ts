@@ -15,6 +15,7 @@ export default defineConfig({
       'electron/discovery.test.ts',
       'electron/security.test.ts',
       'electron/bridgeSecurity.test.ts',
+      'electron/bridgeTimeout.test.ts',
       'electron/agentCommands.test.ts',
       'electron/agentReceiptsContract.test.ts',
       'electron/pluginRecipes/recipe.test.ts',
@@ -164,6 +165,7 @@ export default defineConfig({
     ],
     environment: 'node',
     // The receipt contract pins TZ to UTC so its clock text is the same on every machine; a worker thread can't change TZ.
-    poolMatchGlobs: [['electron/agentReceiptsContract.test.ts', 'forks']],
+    // Vitest matches these globs against the absolute file path, so a bare relative path never matches: keep the **/.
+    poolMatchGlobs: [['**/electron/agentReceiptsContract.test.ts', 'forks']],
   },
 });

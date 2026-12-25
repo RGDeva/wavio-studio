@@ -94,7 +94,9 @@ Pairing is what the product does: Studio writes a random token to `~/.wavi/bridg
 at startup and the companion reads it; there is no approval to click. The run starts the harness with
 this run's `HOME` and, because Foundation on Linux ignores `HOME`, passes the same file through the
 harness's test-only `WAVI_BRIDGE_TOKEN_PATH`. The local action server is the real one on
-`127.0.0.1:47821`, so nothing else may hold that port during the run.
+`127.0.0.1:47821`, so nothing else may hold that port during the run: the run checks first and stops with
+`COMPANION-FAILED port 47821 in use (...)` before launching anything (for example when a real Wavi Studio is
+open). It deletes `<out>/home/.wavi/bridge-token` when it finishes.
 
 ```sh
 # in wavi-agent: cd Tools/StudioLiveHarness && swift build --product StudioLiveHarness
@@ -108,7 +110,9 @@ anything, so CI without Swift stays green. Restart `mock-api.cjs` before each ru
 Phrases, in one companion session: “What changed in Glass Harbor?” (no Studio route on either side, so
 the companion would ask the assistant and sends Studio nothing), “Check my mix”, “What should I fix
 next?”, “Did I address Maya's note?”, “Draft a reply to Maya's note”, “Is Glass Harbor ready to send to
-Maya?”, “Prepare Glass Harbor for Maya” (the approval notice, nothing on disk yet), then “Confirm send
+Maya?”, “Prepare Glass Harbor for Maya” (the approval notice, nothing on disk yet, and the harness's
+`approvalDocument`, what the panel's “Show what Studio would write” holds, must carry the folder, Reply draft.txt
+starting “Hey Maya,” and Send checklist.txt), then “Confirm send
 package” (the companion's confirmation is the approval: Studio shows no Approve of its own for a bridge
 request, printed as `COMPANION-DESKTOP-APPROVAL`; the run then requires the three files in
 `Wavi Outbox/<date> Maya/` and a copy whose sha256 matches), “Draft a reply to her note” (“her” must bind
