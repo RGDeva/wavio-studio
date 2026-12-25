@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, Mic, Square } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ArrowUp, Mic, Square, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
-import { BOUNCE_INSIGHT_TYPE, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
+import { BOUNCE_INSIGHT_TYPE, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveTimedHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
 import { AgentSuggestionLine } from './AgentSuggestionLine';
+import { COMPANION_NOTE_MS, clearCompanionDismissalNote, clearHintDismissals, companionDismissalNote, companionHintDismissals, dismissHint, dismissedHintIds, subscribeHintDismissals } from '../lib/hintDismissalStore';
 import { pinAfterEdit, pinnedVersion, type SectionPin } from '../lib/noteHintPin';
+import { hintEventTime } from '../lib/hintEventTime';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 import type { HandoffItem } from '../../electron/phoneHandoff';
 
@@ -46,7 +48,13 @@ export function AgentComposer() {
   // Recent watcher events for proactive "what just happened" hints. They only suggest; nothing runs from them.
   const [hintEvents, setHintEvents] = useState<HintEvent[]>([]);
   const [hintClock, setHintClock] = useState(() => Date.now());
-  const [dismissedHints, setDismissedHints] = useState<ReadonlySet<string>>(() => new Set());
+  // Dismissed or answered hints. Shared with the companion (hintDismissalStore.ts): a dismissal there lands here too.
+  // Those made here are never offered again this session; those made in the companion hold only for the event they
+  // covered, so a later event with the same id (a re-bounce that now clips) is shown.
+  const dismissedHints = useSyncExternalStore(subscribeHintDismissals, dismissedHintIds);
+  const companionDismissed = useSyncExternalStore(subscribeHintDismissals, companionHintDismissals);
+  // The last hint dismissed from the companion, so a hint that vanished here is explained by one quiet line.
+  const companionNote = useSyncExternalStore(subscribeHintDismissals, companionDismissalNote);
   // Requests a paired phone left for this computer. Choosing one only opens its usual preview.
   const [phoneItems, setPhoneItems] = useState<HandoffItem[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -93,7 +101,10 @@ export function AgentComposer() {
         && type !== RETURN_DIGEST_TYPE && type !== FOLLOWUP_INSIGHT_TYPE) void refresh();
       if (!mounted) return;
       const now = Date.now();
-      setHintEvents(rows => recordEvent(rows, payload, now));
+      // The receipt time the companion's listener gives the same event (hintEventTime.ts), so a companion dismissal,
+      // held per event, covers the composer's copy too.
+      const at = hintEventTime(payload, now);
+      setHintEvents(rows => recordEvent(rows, payload, at));
       setHintClock(now);
     };
     const roomContext = (event: Event) => setRoomProject((event as CustomEvent<string>).detail);
@@ -116,7 +127,7 @@ export function AgentComposer() {
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
       setSuggestion(null); dismissedSuggestions.current.clear();
-      setHintEvents([]); setDismissedHints(new Set()); setPhoneItems([]);
+      setHintEvents([]); clearHintDismissals(); setPhoneItems([]);
       void refresh();
       refreshPhone();
     }
@@ -432,25 +443,33 @@ export function AgentComposer() {
     }
   }
 
+  useEffect(() => {
+    if (!companionNote) return;
+    const timer = setTimeout(() => clearCompanionDismissalNote(companionNote.when), Math.max(0, companionNote.when + COMPANION_NOTE_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [companionNote]);
+
   const latest = receipts[0];
   const quiet = { busy, approvalPending: !!latest?.approval, choicePending: !!latest?.choices, inputHasText: !!input };
-  const proactive = deriveHint(hintEvents, {
-    now: hintClock, projects, dismissed: dismissedHints, quiet,
+  const timedHint = deriveTimedHint(hintEvents, {
+    now: hintClock, projects, dismissed: dismissedHints, dismissedAt: companionDismissed, quiet,
     hasRoute: command => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; },
   });
+  const proactive = timedHint?.hint ?? null;
   const line = pickSuggestion(proactive, suggestion, shownProject, quiet);
   // A hint is answered once its command runs, typed or clicked; it should not keep asking.
   const settleAnsweredHint = (command: string) => {
-    const waiting = deriveHint(hintEvents, {
-      now: Date.now(), projects, dismissed: dismissedHints,
+    const waitingTimed = deriveTimedHint(hintEvents, {
+      now: Date.now(), projects, dismissed: dismissedHints, dismissedAt: companionDismissed,
       quiet: { busy: false, approvalPending: false, choicePending: false, inputHasText: false },
       hasRoute: text => { const intent = matchAgentIntent(text); return !!intent && 'tool' in intent; },
     });
-    if (!waiting) return;
+    if (!waitingTimed) return;
+    const waiting = waitingTimed.hint;
     const asked = matchAgentIntent(command);
     const offered = matchAgentIntent(waiting.command);
     if (asked && offered && 'tool' in asked && 'tool' in offered && asked.tool === offered.tool) {
-      setDismissedHints(current => new Set(current).add(waiting.id));
+      dismissHint(waiting.id, waitingTimed.at);
     }
   };
   const control = 'rounded-md border border-border bg-surface px-2 py-1.5 text-xs text-foreground';
@@ -493,7 +512,14 @@ export function AgentComposer() {
               ? { projectId: line.hint.projectId, command: line.hint.command, ...line.hint.section } : null;
             setInput(line.hint.command); inputRef.current?.focus();
           }}
-          onDismiss={() => { const id = line.hint.id; setDismissedHints(current => new Set(current).add(id)); }} />}
+          onDismiss={() => { if (timedHint) dismissHint(timedHint.hint.id, timedHint.at); }} />}
+        {companionNote && <div role="status" className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate" title={companionNote.text}>A hint for {companionNote.projectName} was dismissed in the Wavi Agent companion.</span>
+          <button type="button" aria-label="Hide this note" className="cursor-pointer shrink-0 rounded p-0.5 hover:text-foreground"
+            onClick={() => clearCompanionDismissalNote(companionNote.when)}>
+            <X size={12} />
+          </button>
+        </div>}
         {line?.kind === 'sample' && <AgentSuggestionLine text={line.hint.text} command={line.hint.command} dismissLabel="Dismiss sample suggestion"
           onFill={() => { pinnedSection.current = null; setInput(line.hint.command); inputRef.current?.focus(); }}
           onDismiss={() => { dismissedSuggestions.current.add(`${line.hint.projectId}:${line.hint.command}`); setSuggestion(null); }} />}

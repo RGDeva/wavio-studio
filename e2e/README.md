@@ -119,10 +119,15 @@ request, printed as `COMPANION-DESKTOP-APPROVAL`; the run then requires the thre
 to the Maya Studio verified), “Send v5 to Maya” (clarify, nothing sent), “Is Moonlight Parade ready to send
 to Maya?” (not found before any action is posted) and a second “Confirm send package” (nothing pending,
 no second folder). The hint chip: `--hint` must equal the desktop composer's follow-up line, `--dismiss-hint` then
-`--hint` must send that id as `dismissed` and never show it again. Near the end (after the long render below), a clipping `Glass Harbor Mix
+`--hint` must send that id as `dismissed` and never show it again; `--dismiss-hint` must also post `dismiss_hint` with only
+the project and that id, Studio must answer `dismissed`, and the desktop composer must stop showing the line within 5 s
+(printed as `DESKTOP-HINT-AFTER-COMPANION-DISMISS`). Near the end (after the long render below), a clipping `Glass Harbor Mix
 v7.wav` is bounced; hints that outrank its bounce hint are dismissed one by one (each next `--hint` a different hint),
-then the v7 bounce hint is dismissed and the v7 follow-up with "Draft a reply to Maya's note on Glass Harbor" must come
-up (printed as `COMPANION --dismiss-hint (clipping v7) then --hint`). Last, a 12-minute 24-bit stereo `Glass Harbor Mix v6.wav` (about 190 MB;
+then the v7 bounce hint is dismissed with the desktop composer's own Dismiss hint button (`DESKTOP-DISMISS v7 bounce
+hint`) and the v7 follow-up with "Draft a reply to Maya's note on Glass Harbor" must come up in the companion although
+the companion never sent the bounce hint's id (printed as `COMPANION --dismiss-hint (clipping v7) then --hint`). That
+follow-up is then dismissed on the desktop too, and the next `--hint` must show another hint or none with "No hint for
+Glass Harbor right now ..." (`DESKTOP-DISMISS v7 follow-up then COMPANION --hint`). Last, a 12-minute 24-bit stereo `Glass Harbor Mix v6.wav` (about 190 MB;
 `E2E_LONG_RENDER_SECONDS` to change, `E2E_SKIP_LONG_RENDER=1` to skip) and “Check my mix” again: it must
 come back verified, not as a timeout.
 

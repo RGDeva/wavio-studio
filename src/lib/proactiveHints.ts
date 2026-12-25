@@ -775,6 +775,12 @@ export type DeriveOptions = {
   now: number;
   projects: { id: string; project_name: string }[];
   dismissed: ReadonlySet<string>;
+  /**
+   * Dismissals that hold only for the event they were made for and older ones: composer id to that event's time
+   * (hintDismissalStore.ts). The companion reads every dismissal this way; the composer passes its own in `dismissed`
+   * and the companion's here, so a companion click never hides a later event with the same id.
+   */
+  dismissedAt?: ReadonlyMap<string, number>;
   quiet: HintQuiet;
   // Whether the composer can route a command; a hint whose command would not be understood is never offered.
   hasRoute: (command: string) => boolean;
@@ -812,17 +818,18 @@ export function deriveTimedHint(events: HintEvent[], options: DeriveOptions): { 
   //   - Otherwise (clipping, a true peak over the ceiling, a Delivery Check failure, or not measured) the
   //     bounce hint stays and goes first, and the follow-up waits until the bounce hint is dismissed or
   //     answered. A reply nudge never hides a render that would be sent back.
+  const isDismissed = (id: string, at: number) => options.dismissed.has(id) || (options.dismissedAt?.get(id) ?? -Infinity) >= at;
   const bounceRows = new Map(offered.filter(item => item.event.type === 'bounce_detected').map(item => [item.row.hint.id, item.row]));
   const hidden = new Set<string>();
   for (const item of offered) {
     if (item.event.type !== FOLLOWUP_INSIGHT_TYPE) continue;
     const bounceId = `bounce:${item.event.filePath}`;
     const bounce = bounceRows.get(bounceId);
-    if (bounce?.problems && !options.dismissed.has(bounceId)) hidden.add(item.row.hint.id);
+    if (bounce?.problems && !isDismissed(bounceId, bounce.at)) hidden.add(item.row.hint.id);
     else hidden.add(bounceId);
   }
   const candidates = offered.map(item => item.row)
-    .filter(row => !hidden.has(row.hint.id) && !options.dismissed.has(row.hint.id));
+    .filter(row => !hidden.has(row.hint.id) && !isDismissed(row.hint.id, row.at));
   // The digest outranks only what was already there when it arrived; a fresher hint of any kind wins.
   const freshest = Math.max(-Infinity, ...candidates.filter(row => !row.hint.id.startsWith('digest:')).map(row => row.at));
   const top = candidates

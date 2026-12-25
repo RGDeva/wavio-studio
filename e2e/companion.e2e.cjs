@@ -264,6 +264,22 @@ function problems(expected, report, bridgeToken) {
     if (again.hiddenAsDismissed) dismissWrong.push('Studio returned the dismissed hint instead of skipping it');
     const sentDismissed = (again.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed;
     if (sentDismissed !== shown.chip?.id) dismissWrong.push(`dismissed sent as ${JSON.stringify(sentDismissed)}`);
+    // Slice 29: the companion told Studio too (dismiss_hint, the hint's project and opaque id only), and Studio's desktop
+    // composer no longer shows that hint. Read in the renderer, the way a producer would see it.
+    const dismissPost = (dismissed.requests || []).find(request => request.path === '/v1/actions' && request.body?.tool === 'dismiss_hint');
+    const dismissArgs = dismissPost?.body?.arguments || {};
+    if (!dismissPost || dismissArgs.hintId !== shown.chip?.id || Object.keys(dismissArgs).sort().join(',') !== 'hintId,projectId') dismissWrong.push(`dismiss_hint posted ${JSON.stringify(dismissPost?.body ?? null)}`);
+    if (dismissed.studioDismissal !== 'dismissed') dismissWrong.push(`Studio's dismissal ${dismissed.studioDismissal} ${dismissed.studioDismissalError ?? ''}`);
+    let desktopAfter = '';
+    for (let waited = 0; waited <= 5000; waited += 500) {
+      desktopAfter = await win.locator(AGENT).textContent().catch(() => '') || '';
+      if (!desktopHint || !desktopAfter.includes(desktopHint)) break;
+      await win.waitForTimeout(500);
+    }
+    const desktopStillShows = !!desktopHint && desktopAfter.includes(desktopHint);
+    console.log('DESKTOP-HINT-AFTER-COMPANION-DISMISS', desktopStillShows ? `still shows "${desktopHint}"` : 'gone', `| studioDismissal ${dismissed.studioDismissal}`);
+    if (desktopStillShows) dismissWrong.push('the desktop composer still shows the hint the companion dismissed');
+    if (!/^No (?:other )?hint for Glass Harbor right now/.test(again.receiptSummary || '') && !again.chip) dismissWrong.push(`summary after dismissal "${again.receiptSummary}"`);
     if (dismissWrong.length) { failed.push('--dismiss-hint'); console.log('COMPANION-WRONG --dismiss-hint ::', dismissWrong.join('; ')); }
   }
   for (const expected of PHRASES) {
@@ -471,7 +487,15 @@ function problems(expected, report, bridgeToken) {
       if (dismissedIds.length && (!dismissedIds.every(id => sentIds.includes(id)) || sentIds[0] !== dismissedIds[dismissedIds.length - 1])) wrong.push(`dismissed sent as ${JSON.stringify(sentDismissed)}`);
       const bounceId = current.chip.id;
       dismissedIds.push(bounceId);
-      await askHint('--dismiss-hint');
+      // Slice 29: this one is dismissed on the desktop, not in the companion. The producer presses the composer's own
+      // Dismiss hint on the v7 bounce line; the companion never dismissed it, so only Studio can skip it from now on.
+      const desktopV7 = /New bounce in Glass Harbor: Glass Harbor Mix v7\.wav[,.]/;
+      const shownOnDesktop = await win.waitForFunction(([sel, source]) => new RegExp(source).test(document.querySelector(sel)?.textContent ?? ''),
+        [AGENT, desktopV7.source], { timeout: 20000 }).then(() => true, () => false);
+      console.log('DESKTOP-DISMISS v7 bounce hint', shownOnDesktop ? 'shown on the desktop; Dismiss hint pressed'
+        : `not shown on the desktop; it shows "${await win.locator(AGENT).textContent().catch(() => '')}"`);
+      if (!shownOnDesktop) wrong.push('the desktop composer did not show the v7 bounce hint to dismiss');
+      else await win.getByRole('button', { name: 'Dismiss hint', exact: true }).first().click();
       // The follow-up waits for Bounce Insight and one review-notes read (followupHint.ts NOTES_REUSE_MS), so ask a few times.
       let next = await askHint('--hint');
       for (let tries = 0; tries < 15 && !isV7Followup(next.chip) && !(next.chip && dismissedIds.includes(next.chip.id)); tries++) {
@@ -482,6 +506,25 @@ function problems(expected, report, bridgeToken) {
       if (next.receiptStatus !== 'verified' || next.valid !== true) wrong.push(`status ${next.receiptStatus}, valid ${next.valid}`);
       if (next.chip && dismissedIds.includes(next.chip.id)) wrong.push('a dismissed hint came back');
       if (!isV7Followup(next.chip) || next.chip.suggestedCommand !== "Draft a reply to Maya's note on Glass Harbor") wrong.push(`next hint is not the v7 follow-up: ${describe(next)}`);
+      // Studio skipped the bounce hint on its own: the companion's request did not carry it as dismissed.
+      const sentAfterDesktop = String((next.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed || '').split(',');
+      if (sentAfterDesktop.includes(bounceId)) wrong.push('the companion sent the desktop-dismissed id itself');
+      // And the v7 follow-up dismissed on the desktop too: the companion then shows the next hint, or none and says why.
+      if (isV7Followup(next.chip)) {
+        const followupId = next.chip.id;
+        dismissedIds.push(followupId);
+        const followupOnDesktop = await win.waitForFunction(sel => /Glass Harbor Mix v7\.wav after Maya's note at 1:12: /.test(document.querySelector(sel)?.textContent ?? ''),
+          AGENT, { timeout: 20000 }).then(() => true, () => false);
+        if (!followupOnDesktop) wrong.push('the desktop composer did not show the v7 follow-up to dismiss');
+        else await win.getByRole('button', { name: 'Dismiss hint', exact: true }).first().click();
+        const after = await askHint('--hint');
+        console.log(`DESKTOP-DISMISS v7 follow-up then COMPANION --hint => ${after.receiptStatus} | ${describe(after)}`);
+        if (after.receiptStatus !== 'verified' || after.valid !== true) wrong.push(`status ${after.receiptStatus}, valid ${after.valid}`);
+        if (after.chip && dismissedIds.includes(after.chip.id)) wrong.push(`a dismissed hint came back: ${describe(after)}`);
+        if (!after.chip && !/^No (?:other )?hint for Glass Harbor right now/.test(after.receiptSummary || '')) wrong.push(`no chip and summary "${after.receiptSummary}"`);
+        const sentAfter = String((after.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed || '').split(',');
+        if (sentAfter.includes(followupId)) wrong.push('the companion sent the desktop-dismissed follow-up id itself');
+      }
     }
     if (NO_PATH.test(JSON.stringify(reports.slice(-40)))) wrong.push('a path in the report');
     if (wrong.length) { failed.push('--hint after dismissing'); console.log('COMPANION-WRONG --hint after dismissing ::', wrong.join('; ')); }
@@ -503,6 +546,71 @@ function problems(expected, report, bridgeToken) {
     if (!/^No hint for Quiet Room right now\. /.test(empty.receiptSummary || '')) wrong.push(`summary "${empty.receiptSummary}"`);
     if (empty.chip !== null || empty.studioHint || empty.studioNextCommands) wrong.push('a hint or command came back');
     if (wrong.length) { failed.push('--hint (nothing to say)'); console.log('COMPANION-WRONG --hint (nothing to say) ::', wrong.join('; ')); }
+  }
+  // Slice 29 audit M1 and L1: a companion dismissal holds only for the event it covered, on the desktop too. A clean
+  // Quiet Room Mix v1.wav is bounced and the companion dismisses its hint (Studio records it, and the composer says
+  // quietly that a hint was dismissed in the companion). Then v1 is bounced again over the same file name and now clips:
+  // the desktop composer must show that bounce hint (before the fix it stayed hidden for the session) and the companion
+  // gets it as a new hint.
+  {
+    const bounces = path.join(home, 'Music', 'Quiet Room Project', 'Bounces');
+    fs.mkdirSync(bounces, { recursive: true });
+    const v1 = path.join(bounces, 'Quiet Room Mix v1.wav');
+    const askQuiet = async line => {
+      const report = JSON.parse(await companion.ask(line).catch(error => JSON.stringify({ phrase: line, receiptStatus: 'harness-error', presentationText: error.message })));
+      reports.push(report);
+      transcript.push(`COMPANION ${line} => ${report.receiptStatus} | ${report.presentationText || report.receiptSummary || ''}`,
+        JSON.stringify({ chip: report.chip, studioHint: report.studioHint, studioDismissal: report.studioDismissal, requests: report.requests }), '');
+      return report;
+    };
+    const isMeasuredV1 = chip => chip?.event === 'bounce_detected' && /^New bounce in Quiet Room: Quiet Room Mix v1\.wav, .* Details\?$/.test(chip.text);
+    const wrong = [];
+    fs.writeFileSync(v1, sineWav(440, 30, 0.2));
+    let clean = await askQuiet('--hint Quiet Room');
+    for (let waited = 0; waited < 90_000 && !isMeasuredV1(clean.chip); waited += 3000) {
+      await win.waitForTimeout(3000);
+      clean = await askQuiet('--hint Quiet Room');
+    }
+    console.log(`COMPANION --hint Quiet Room (clean v1) => ${clean.receiptStatus} | ${clean.chip ? clean.chip.text : clean.receiptSummary}`);
+    if (!isMeasuredV1(clean.chip) || /clipped run/.test(clean.chip.text)) wrong.push(`the clean v1 bounce hint never came up: ${clean.chip?.text ?? clean.receiptSummary}`);
+    else {
+      const dismissed = await askQuiet('--dismiss-hint');
+      console.log(`COMPANION --dismiss-hint (clean v1) => ${dismissed.receiptStatus} | studioDismissal ${dismissed.studioDismissal}`);
+      if (dismissed.dismissed !== clean.chip.id || dismissed.studioDismissal !== 'dismissed') wrong.push(`dismiss ${dismissed.receiptStatus}, Studio ${dismissed.studioDismissal} ${dismissed.studioDismissalError ?? ''}`);
+      const note = await win.waitForFunction(sel => /A hint for Quiet Room was dismissed in the Wavi Agent companion\./.test(document.querySelector(sel)?.textContent ?? ''),
+        AGENT, { timeout: 10000 }).then(() => true, () => false);
+      console.log('DESKTOP-COMPANION-NOTE', note ? 'A hint for Quiet Room was dismissed in the Wavi Agent companion.' : 'not shown');
+      if (!note) wrong.push('the desktop composer did not say a hint was dismissed in the companion');
+      // The re-bounce over the same file name, now clipping. Studio surfaces a path again only once the producer has
+      // pressed Ignore on the first one in the bounce inbox (watcher.ts keeps a pending or resolved candidate quiet), so
+      // that is done first, through the same call the inbox's Ignore button makes.
+      const ignored = await win.evaluate(async name => {
+        const pending = await window.waviAPI.bounces.getPending();
+        const row = (pending || []).find(candidate => candidate.file_name === name);
+        if (!row) return false;
+        await window.waviAPI.bounces.resolve(row.id, 'ignored');
+        return true;
+      }, 'Quiet Room Mix v1.wav').catch(() => false);
+      console.log('BOUNCE-INBOX Quiet Room Mix v1.wav', ignored ? 'ignored' : 'not pending');
+      if (!ignored) wrong.push('Quiet Room Mix v1.wav was not pending in the bounce inbox');
+      await win.waitForTimeout(1500);
+      fs.writeFileSync(v1, sineWav(440, 30, 3));
+      const clippingOnDesktop = await win.waitForFunction(sel => /New bounce in Quiet Room: Quiet Room Mix v1\.wav, [^?]*clipped run/.test(document.querySelector(sel)?.textContent ?? ''),
+        AGENT, { timeout: 90000 }).then(() => true, () => false);
+      const desktopText = (await win.locator(AGENT).textContent().catch(() => '') || '').match(/New bounce in Quiet Room: [^?]*\?/)?.[0] ?? 'none';
+      console.log('DESKTOP-HINT-AFTER-CLIPPING-REBOUNCE', clippingOnDesktop ? `shows "${desktopText}"` : `hidden (desktop shows ${desktopText})`);
+      if (!clippingOnDesktop) wrong.push('the desktop composer hid the clipping re-bounce after a companion dismissal');
+      let again = await askQuiet('--hint Quiet Room');
+      for (let tries = 0; tries < 10 && !(isMeasuredV1(again.chip) && /clipped run/.test(again.chip.text)); tries++) {
+        await win.waitForTimeout(3000);
+        again = await askQuiet('--hint Quiet Room');
+      }
+      console.log(`COMPANION --hint Quiet Room (clipping re-bounce) => ${again.receiptStatus} | ${again.chip ? `${again.chip.text} [${again.chip.id === clean.chip.id ? 'same id' : 'new id'}]` : again.receiptSummary}`);
+      if (!isMeasuredV1(again.chip) || !/clipped run/.test(again.chip.text) || again.chip.id === clean.chip.id) wrong.push(`the companion did not get the clipping re-bounce as a new hint: ${again.chip?.text ?? again.receiptSummary}`);
+      await win.screenshot({ path: path.join(out, 'companion-05-rebounce-desktop.png') });
+    }
+    if (NO_PATH.test(JSON.stringify(reports.slice(-30)))) wrong.push('a path in the report');
+    if (wrong.length) { failed.push('companion dismissal then clipping re-bounce'); console.log('COMPANION-WRONG companion dismissal then clipping re-bounce ::', wrong.join('; ')); }
   }
   await companion.close();
   fs.writeFileSync(path.join(out, 'companion-harness-stderr.txt'), companion.stderr());

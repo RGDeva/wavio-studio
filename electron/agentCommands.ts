@@ -25,6 +25,7 @@ import { sendReadiness, type PublishedAs, type SendReadinessDeps } from './insig
 import { planSendPackage, sendPackageReceipt, writeSendPackage, type ApprovedPackage, type PackageDisk } from './insights/sendPackage';
 import { projectChanges } from './insights/projectChanges';
 import { currentHint, parseDismissed } from './insights/currentHint';
+import { createDismissalLimit, createIssuedHints, dismissStudioHint, type DismissOutcome } from './insights/dismissHint';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -62,7 +63,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'send_readiness'
   | 'prepare_send_package'
   | 'project_changes'
-  | 'current_hint';
+  | 'current_hint'
+  | 'dismiss_hint';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -81,7 +83,12 @@ export type AgentCommandResult =
      * dismissals key on it), the event the hint came from, and when the composer stops offering it (ISO 8601). Never a
      * path or a checksum (insights/currentHint.ts).
      */
-    hint?: { id: string; event: string; expiresAt: string } } }
+    hint?: { id: string; event: string; expiresAt: string };
+    /**
+     * dismiss_hint only: which hint and what Studio did. `dismissed` when the desktop composer stops showing it now,
+     * `already_dismissed` and `nothing_to_dismiss` when nothing changed (insights/dismissHint.ts).
+     */
+    dismissal?: { id: string; outcome: DismissOutcome } } }
   | { status: 'preview'; approval: { token: string; summary: string;
     /** The tool the token confirms, when it is not the previewing tool itself (preview_session_report -> write_session_report). */
     confirmTool?: AgentCommand;
@@ -213,12 +220,22 @@ interface CommandDependencies {
    * (remoteIntentBridge createRendererHintReader). Untrusted; checked before anything is returned. Read-only.
    */
   currentHint?: (projectId: string, projectName: string, depth: number) => Promise<unknown>;
+  /**
+   * dismiss_hint (insights/dismissHint.ts): asks the window to record a hint current_hint issued in the composer's
+   * dismissal set (remoteIntentBridge createRendererHintDismisser). Window memory only; nothing written or sent.
+   */
+  dismissHint?: (request: { projectId: string; projectName: string; composerId: string; at: number }) => Promise<unknown>;
+  /**
+   * The sign-in generation, without the access token that `session` includes, or null when signed out. current_hint's
+   * ids are kept by it so a token refresh does not forget them; without it they are kept by `session`.
+   */
+  hintSession?: () => string | null;
   now?: () => number;
 }
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
 /** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
-const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply', 'send_readiness', 'project_changes', 'current_hint']);
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply', 'send_readiness', 'project_changes', 'current_hint', 'dismiss_hint']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -253,6 +270,16 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     return approval;
   };
   const now = deps.now ?? Date.now;
+  /** The hints current_hint gave the companion, so dismiss_hint can find the composer's hint behind an opaque id. */
+  const issuedHints = createIssuedHints(now);
+  /** How many companion dismissals reached the desktop, per session and project (dismissHint.ts COMPANION_DISMISSALS_MAX). */
+  const dismissalLimit = createDismissalLimit(now);
+  /**
+   * The session current_hint's ids belong to: the sign-in generation when main gives it, so a routine access-token
+   * refresh (which changes `session`) does not make dismiss_hint forget a hint it just issued. Sign-out and account
+   * switches still change it.
+   */
+  const hintSession = () => deps.hintSession?.() ?? deps.session();
   /** send_readiness as the executor runs it, shared by prepare_send_package so the package's checklist is the same answer. */
   const runSendReadiness = (args: Record<string, unknown>, projectId: string, projectName: string, session: string, remote: boolean,
     onRender?: Parameters<typeof sendReadiness>[1]['onRender']) => {
@@ -440,10 +467,26 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         read: depth => read(projectId, project.name, depth),
         matchIntent: deps.matchIntent,
         current: () => deps.session() === session,
+        remember: (id, issued) => {
+          const issuedIn = hintSession();
+          if (issuedIn) issuedHints.remember(id, { session: issuedIn, projectId, projectName: project.name, ...issued });
+        },
       }, { projectId, projectName: project.name, dismissed: parseDismissed(args.dismissed) });
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
         ...nextCommands(result.next), ...(result.hint ? { hint: result.hint } : {}) } };
+    }
+    if (tool === 'dismiss_hint') {
+      // Changes only which hints Studio's window shows (the composer's in-memory dismissals), the state its own x
+      // button changes: no file, no network, nothing visible to anyone else, so no preview. Desktop and companion only.
+      if (context.remote) return { status: 'denied', reason: 'Studio’s hints show in Wavi Studio and the Wavi Agent companion, so they are dismissed there.' };
+      const issuedIn = hintSession();
+      if (!issuedIn) return { status: 'denied', reason: 'The Studio session changed.' };
+      const result = await dismissStudioHint({
+        issued: issuedHints, session: issuedIn, limit: dismissalLimit, dismiss: deps.dismissHint, current: () => hintSession() === issuedIn,
+      }, { projectId, projectName: project.name, hintId: args.hintId as string });
+      if ('status' in result) return result;
+      return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, dismissal: result.dismissal } };
     }
     if (INTELLIGENCE_TOOLS.has(tool)) {
       const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>

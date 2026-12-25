@@ -16,7 +16,7 @@
  * package writer. What is a fixture: the index rows (Studio's SQLite rows, kept in memory), the published review
  * notes, the publish records, the Studio window's hint history, and four integrations that need the network, a DAW or
  * the database (Project Links, the FL Studio package builder, Ableton's set check and the recent-projects query).
- * Receipts that went through one of those, or through the window's hint code run here (currentHint), say so in
+ * Receipts that went through one of those, or through the window's hint code run here (currentHint, dismissHint), say so in
  * `stubbedDependency`.
  */
 // Receipts print local clock times; the contract is written in UTC whatever the machine's zone is.
@@ -40,7 +40,8 @@ import { findRoomContribution } from '../electron/roomContributionLookup.ts';
 import type { MixFileRow } from '../electron/mixCheck/mixCheck.ts';
 import type { LibraryFile } from '../electron/sampleScout/sampleScout.ts';
 import { matchAgentIntent } from '../src/lib/agentIntent.ts';
-import { answerCompanionHint } from '../src/lib/companionHint.ts';
+import { answerCompanionHint, answerDismissHint, deriveCompanionHint } from '../src/lib/companionHint.ts';
+import { clearHintDismissals, dismissHint as dismissOnDesktop } from '../src/lib/hintDismissalStore.ts';
 import { FOLLOWUP_INSIGHT_TYPE, recordEvent } from '../src/lib/proactiveHints.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -182,6 +183,7 @@ async function generateIn(base: string): Promise<Generated> {
 
   // The Studio window's hint history: the follow-up hint main sent after Mix v5 was measured (followupHint.ts), 5 s
   // before the clock. current_hint runs the window's real hint code (companionHint.ts) over it; only the event is a fixture.
+  let windowSilent = false;
   const windowHintEvents = recordEvent([], { type: FOLLOWUP_INSIGHT_TYPE, projectId: 'p1', filePath: v5, fileName: 'Glass Harbor Mix v5.wav',
     key: 'c1:5a5a5a5a5a5a', author: 'Maya', versionNumber: 4, noteSeconds: 12, loudnessDeltaLu: -3.04, truePeakDeltaDb: -2.9, caveats: [] }, NOW - 5000);
 
@@ -245,6 +247,12 @@ async function generateIn(base: string): Promise<Generated> {
       ? [{ versionNumber: 4, fileName: published.fileName, publishedAt: published.publishedAt }] : []) },
     // Stub: main.ts asks the Studio window (remoteIntentBridge createRendererHintReader); this runs the window's answer here.
     currentHint: async (projectId, projectName, depth) => answerCompanionHint(windowHintEvents, { projectId, projectName, depth }, NOW),
+    // Stub: main.ts asks the Studio window (remoteIntentBridge createRendererHintDismisser); this runs the window's answer
+    // here, recording in the window's real dismissal store. `windowSilent` stands for a window that does not answer.
+    dismissHint: async request => {
+      if (windowSilent) throw new Error('The Studio window did not answer in time.');
+      return answerDismissHint(windowHintEvents, request, NOW);
+    },
   });
   // Only what every Studio has: shows the "unavailable" and "unsupported" answers of tools whose integration is off.
   // Not used for list_recent_projects or find_room_contribution: main.ts always wires both, and their "unsupported"
@@ -378,6 +386,22 @@ async function generateIn(base: string): Promise<Generated> {
   await run('current_hint.after_dismissal', 'current_hint', { ...p1, dismissed: shownHint.receipt.hint.id }, { stub: 'currentHint' });
   await run('current_hint.none', 'current_hint', p2, { stub: 'currentHint' });
   await run('current_hint.unavailable', 'current_hint', p1, { executor: 'bare' });
+  // The companion dismisses the hint it was shown, and Studio's desktop composer stops showing it: dismissed, then the
+  // same again (nothing changed), an id Studio never issued, the right id for another project, and a window that does
+  // not answer. After it, current_hint with no companion dismissals says the hint was dismissed in the companion; once the
+  // producer has dismissed it with the desktop composer's own button instead, it says Wavi Studio.
+  windowSilent = true;
+  await run('dismiss_hint.unavailable', 'dismiss_hint', { ...p1, hintId: shownHint.receipt.hint.id }, { stub: 'dismissHint' });
+  windowSilent = false;
+  await run('dismiss_hint.dismissed', 'dismiss_hint', { ...p1, hintId: shownHint.receipt.hint.id }, { stub: 'dismissHint' });
+  await run('dismiss_hint.already_dismissed', 'dismiss_hint', { ...p1, hintId: shownHint.receipt.hint.id }, { stub: 'dismissHint' });
+  await run('dismiss_hint.unknown_id', 'dismiss_hint', { ...p1, hintId: 'hint_0000000000000000' });
+  await run('dismiss_hint.other_project', 'dismiss_hint', { ...p2, hintId: shownHint.receipt.hint.id });
+  await run('current_hint.dismissed_in_companion', 'current_hint', p1, { stub: 'currentHint' });
+  clearHintDismissals();
+  const onDesktop = deriveCompanionHint(windowHintEvents, { id: 'p1', project_name: 'Glass Harbor' }, NOW, text => { const intent = matchAgentIntent(text); return !!intent && 'tool' in intent; });
+  if (onDesktop) dismissOnDesktop(onDesktop.id, onDesktop.at);
+  await run('current_hint.dismissed_in_studio', 'current_hint', p1, { stub: 'currentHint' });
   const maya = await run('prepare_send_package.maya_preview', 'prepare_send_package', { ...p1, author: 'Maya', version: '5' });
   await run('prepare_send_package.wrong_project_token', 'prepare_send_package', { ...p2, approvalToken: maya.approval.token });
   await run('prepare_send_package.maya_confirmed', 'prepare_send_package', { ...p1, approvalToken: maya.approval.token });
