@@ -145,6 +145,12 @@ describe('the test suite itself is not weakened by the packaging fix', () => {
     // A glob entry must still resolve to real test files, or coverage silently
     // disappears without any list entry looking wrong.
     for (const g of globs) {
+      // A poolMatchGlobs entry such as '**/electron/x.test.ts' names one file anywhere in the tree (vitest matches
+      // pool globs against absolute paths); it must still name a real file.
+      if (g.startsWith('**/') && !g.slice(3).includes('*')) {
+        expect(fs.existsSync(path.join(ROOT, g.slice(3))), g).toBe(true);
+        continue;
+      }
       const dir = path.join(ROOT, g.slice(0, g.indexOf('/**')));
       expect(fs.existsSync(dir), g).toBe(true);
       const found: string[] = [];

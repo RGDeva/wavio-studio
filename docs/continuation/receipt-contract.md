@@ -40,6 +40,11 @@ the same on any machine and time zone; it takes about 10 seconds.
 
 `electron/agentReceiptsContract.test.ts` (vitest, forks pool so it can pin TZ) fails when:
 
+(The forks pin is `poolMatchGlobs: [['**/electron/agentReceiptsContract.test.ts', 'forks']]`. Vitest matches the glob
+against the absolute file path, so the first version, a bare relative path, never matched: the test ran in a worker
+thread, could not pin TZ, and failed outside UTC. With the `**/` it passes in any zone; checked with
+`TZ=Asia/Kolkata npx vitest run electron/agentReceiptsContract.test.ts`.)
+
 1. **The file is stale.** A receipt's wording, fields or status changed. The error shows the first differing lines.
    If the change is intended, regenerate, commit the file, then copy it to wavi-agent
    (`WaviAgentTests/Fixtures/studio-agent-receipts.json`) and run `StudioReceiptContractTests` there before merging.

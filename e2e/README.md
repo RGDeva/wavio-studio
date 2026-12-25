@@ -80,3 +80,52 @@ xvfb-run -a node e2e/remote.e2e.cjs "$PWD" /tmp/wavi-remote-e2e
 Output: `remote-transcript.txt` (PASS/FAIL per assertion and the raw command JSON the phone
 read back), `remote-NN-*.png`, `app.log`. Exits 1 on any failed assertion. After “What did Wavi notice?”, the phone queues `send_readiness`; the run requires a verified checklist for the newest Glass Harbor mix (levels, published, “Wavi didn't send or publish anything.”) and checks that the receipt carries names only: no home folder path, no checksum and no play command. Earlier, after the typed share request, the phone types “Prepare the mix for Maya”: the run requires `requires_desktop` for `prepare_send_package` with `waiting_on_desktop`, no token and no path in the receipt, and no `Wavi Outbox` on disk; then it chooses the request under From your phone in the composer, requires the package preview (Awaiting approval) with still nothing on disk, clicks Approve and requires the verified “Prepared ... for Maya in Wavi Outbox. Nothing was sent.” with one package folder. The phone side is
 served on `POST /__e2e/phone`, a test-only path: the real phone endpoints live in the web repo.
+
+## Companion run
+
+`e2e/companion.e2e.cjs` runs the Mac companion's Studio path against this real Studio window. It uses
+the same fixture and launch (`e2e/lib.cjs`), indexes Glass Harbor, drops the v2 and v3 bounces, adds
+Maya's note on v3, publishes through Studio's own IPC (v4, as in the assistant run), adds Maya's note
+at 1:12 on that version and bounces `Glass Harbor Mix v5.wav`. Then it starts the companion harness
+(wavi-agent `Tools/StudioLiveHarness`, the app's own `WaviAgentCommand.route`, `WaviStudioBridge` and
+`WaviStudioResultPresentation` compiled for Linux) and speaks to it one phrase at a time.
+
+Pairing is what the product does: Studio writes a random token to `~/.wavi/bridge-token` (mode 600)
+at startup and the companion reads it; there is no approval to click. The run starts the harness with
+this run's `HOME` and, because Foundation on Linux ignores `HOME`, passes the same file through the
+harness's test-only `WAVI_BRIDGE_TOKEN_PATH`. The local action server is the real one on
+`127.0.0.1:47821`, so nothing else may hold that port during the run: the run checks first and stops with
+`COMPANION-FAILED port 47821 in use (...)` before launching anything (for example when a real Wavi Studio is
+open). It deletes `<out>/home/.wavi/bridge-token` when it finishes.
+
+```sh
+# in wavi-agent: cd Tools/StudioLiveHarness && swift build --product StudioLiveHarness
+WAVI_COMPANION_HARNESS=/path/to/wavi-agent/Tools/StudioLiveHarness/.build/debug/StudioLiveHarness \
+  xvfb-run -a node e2e/companion.e2e.cjs "$PWD" /tmp/wavi-companion-e2e
+```
+
+Without `WAVI_COMPANION_HARNESS` the run prints `COMPANION-SKIPPED ...` and exits 0 before launching
+anything, so CI without Swift stays green. Restart `mock-api.cjs` before each run.
+
+Phrases, in one companion session: “What changed in Glass Harbor?” (no Studio route on either side, so
+the companion would ask the assistant and sends Studio nothing), “Check my mix”, “What should I fix
+next?”, “Did I address Maya's note?”, “Draft a reply to Maya's note”, “Is Glass Harbor ready to send to
+Maya?”, “Prepare Glass Harbor for Maya” (the approval notice, nothing on disk yet, and the harness's
+`approvalDocument`, what the panel's “Show what Studio would write” holds, must carry the folder, Reply draft.txt
+starting “Hey Maya,” and Send checklist.txt), then “Confirm send
+package” (the companion's confirmation is the approval: Studio shows no Approve of its own for a bridge
+request, printed as `COMPANION-DESKTOP-APPROVAL`; the run then requires the three files in
+`Wavi Outbox/<date> Maya/` and a copy whose sha256 matches), “Draft a reply to her note” (“her” must bind
+to the Maya Studio verified), “Send v5 to Maya” (clarify, nothing sent), “Is Moonlight Parade ready to send
+to Maya?” (not found before any action is posted) and a second “Confirm send package” (nothing pending,
+no second folder). Last, a 12-minute 24-bit stereo `Glass Harbor Mix v6.wav` (about 190 MB;
+`E2E_LONG_RENDER_SECONDS` to change, `E2E_SKIP_LONG_RENDER=1` to skip) and “Check my mix” again: it must
+come back verified, not as a timeout.
+
+Each phrase prints `COMPANION <phrase> => <status> | <first line the panel shows>` and, when it reached
+Studio, `COMPANION-TIMING <phrase> <ms>`. A phrase fails when its status, panel text, tool, verified
+collaborator or pronoun binding differs from what is expected, when the companion's own `isValid` rejects
+Studio's raw receipt, when a path or the bridge token shows up, or when an approval token is not masked;
+the run then ends with `COMPANION-FAILED <phrases>` and exits 1, else `COMPANION-PASSED`. Output:
+`companion-transcript.txt`, `companion.jsonl` (every harness report), `companion-0N-*.png`,
+`companion-harness-stderr.txt`, `app.log`.

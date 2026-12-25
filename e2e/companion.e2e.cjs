@@ -1,0 +1,291 @@
+// The companion against a live Studio: launches the real built Studio signed in against
+// e2e/mock-api.cjs with the Glass Harbor fixture, publishes it (v4), adds Maya's note on that
+// version and bounces Mix v5, then runs the companion's Linux harness (wavi-agent
+// Tools/StudioLiveHarness, path in WAVI_COMPANION_HARNESS) over spoken phrases. The harness uses
+// the companion's real routing, bridge and presentation code against Studio's real local action
+// server, so a capability, argument or receipt mismatch between the two apps fails here.
+// See e2e/README.md and docs/continuation/companion-live-e2e.md.
+const path = require('path'), fs = require('fs'), crypto = require('crypto'), net = require('net');
+const { spawn } = require('child_process');
+const readline = require('readline');
+const { MOCK_PORT, AGENT, sineWav, buildFixture, launchApp, addFolders, dropBounces } = require('./lib.cjs');
+
+const NO_PATH = /\/Users\/|[\\/]home[\\/]/;
+// Studio's bridge and the companion both use this fixed port (electron/bridgeServer.ts BRIDGE_PORT).
+const BRIDGE_PORT = 47821;
+// Each phrase with what the companion must show. `status` is the harness's receiptStatus (Studio's
+// status as the companion accepted it, or how the companion answered without Studio); `text` matches
+// the first line of what the panel shows; `valid` requires the companion's own isValid to accept
+// Studio's raw receipt. Phrases run in this order in one companion session, so "her" can bind to
+// the Maya that Studio verified earlier.
+const PHRASES = [
+  // Neither Studio's matcher nor the companion's routes a bare "what changed in <project>" (Studio
+  // routes "What changed since v2?" and "What changed in the mix since v2?"), so the companion hands
+  // it to the assistant and sends nothing to Studio.
+  { phrase: 'What changed in Glass Harbor?', status: 'assistant', text: /^\(harness\) Not a Studio command/, studio: false },
+  { phrase: 'Check my mix', status: 'verified', tool: 'check_mix', valid: true, text: /^Picked Glass Harbor Mix v5\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ },
+  { phrase: 'What should I fix next?', status: 'verified', tool: 'next_fixes', valid: true, text: /^\d+ things? to fix in Glass Harbor\b.*Maya's note on published v4 \(1:12/ },
+  { phrase: "Did I address Maya's note?", status: 'verified', tool: 'note_followup', valid: true, collaborator: 'Maya',
+    text: /^Maya's note on published v4 at 1:12: “vocal too loud in the chorus”\. Around 1:12 \(1:00 to 1:24\), Glass Harbor Mix v5\.wav is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v4\b.*Wavi can.t hear individual instruments; listen to confirm\./, notText: /\bresolved\b|\bfixed\b/i },
+  { phrase: "Draft a reply to Maya's note", status: 'verified', tool: 'draft_note_reply', valid: true, collaborator: 'Maya',
+    text: /Hey Maya,.*\d+\.\d LU quieter than v4.*Draft only\. Wavi didn.t send it\./, notText: /\bfix(?:ed|es)?\b|resolved/i },
+  { phrase: 'Is Glass Harbor ready to send to Maya?', status: 'verified', tool: 'send_readiness', valid: true, collaborator: 'Maya',
+    text: /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check| looks ready to send to Maya)/ },
+  // `document` matches what the panel's "Show what Studio would write" holds before Confirm: the reply draft and checklist.
+  { phrase: 'Prepare Glass Harbor for Maya', status: 'preview', tool: 'prepare_send_package', valid: true, awaiting: 'Confirm send package',
+    document: /^folder \| Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/\n[\s\S]*\nReply draft\.txt \| \d+ bytes:\nHey Maya, [\s\S]*\nSend checklist\.txt \| \d+ bytes:\n/,
+    text: /^Prepare Glass Harbor Mix v5\.wav for Maya in Glass Harbor.s project folder\? Studio would create Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/ with 3 files: .*Nothing is sent or uploaded\. Click or say ‘Confirm send package’\.$/ },
+  { phrase: 'Confirm send package', status: 'verified', tool: 'prepare_send_package', valid: true, collaborator: 'Maya',
+    text: /^Prepared Glass Harbor Mix v5\.wav for Maya in Wavi Outbox\. Nothing was sent\./ },
+  { phrase: 'Draft a reply to her note', status: 'verified', tool: 'draft_note_reply', valid: true, collaborator: 'Maya', boundAuthor: 'Maya',
+    text: /Hey Maya,.*Draft only\. Wavi didn.t send it\./ },
+  { phrase: 'Send v5 to Maya', status: 'clarify', studio: false,
+    text: /^Wavi can.t send mixes yet\. Ask “Is v5 ready to send to Maya\?”, or “Prepare v5 for Maya” to put a copy in Wavi Outbox\.$/ },
+  { phrase: 'Is Moonlight Parade ready to send to Maya?', status: 'error:not_found', noAction: true,
+    text: /^Unavailable: No accessible Studio project named “Moonlight Parade”\. Use the Studio commands field in the Wavi Agent menu\.$/ },
+];
+
+/** One companion session: phrases go in on stdin, one JSON report per phrase comes back. */
+function startHarness(binary, env) {
+  const child = spawn(binary, [], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const lines = readline.createInterface({ input: child.stdout });
+  const waiting = [], queued = [];
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += String(d); });
+  lines.on('line', line => { const next = waiting.shift(); if (next) next(line); else queued.push(line); });
+  const exited = new Promise(resolve => child.on('exit', code => resolve(code)));
+  return {
+    ask(phrase, timeoutMs = 240_000) {
+      child.stdin.write(phrase + '\n');
+      if (queued.length) return Promise.resolve(queued.shift());
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error(`no harness answer for "${phrase}" in ${timeoutMs / 1000} s`)), timeoutMs);
+        waiting.push(line => { clearTimeout(timer); resolve(line); });
+        exited.then(code => { clearTimeout(timer); reject(new Error(`harness exited (${code}) before answering "${phrase}": ${stderr.slice(-400)}`)); });
+      });
+    },
+    async close() { child.stdin.end(); await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 5000))]); child.kill(); },
+    stderr: () => stderr,
+  };
+}
+
+/** Rejects when something (usually a running Wavi Studio) already listens on the bridge port. */
+function bridgePortFree() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', error => reject(error));
+    probe.listen(BRIDGE_PORT, '127.0.0.1', () => probe.close(() => resolve()));
+  });
+}
+
+/** What is wrong with one report against its expectation; empty when it matches. */
+function problems(expected, report, bridgeToken) {
+  const wrong = [];
+  const firstLine = String(report.presentationText || '').split('\n')[0];
+  if (report.receiptStatus !== expected.status) wrong.push(`status ${report.receiptStatus}, expected ${expected.status}`);
+  if (!expected.text.test(firstLine)) wrong.push(`text "${firstLine.slice(0, 200)}"`);
+  if (expected.notText && expected.notText.test(report.presentationText || '')) wrong.push('text makes a claim Wavi must not make');
+  if (NO_PATH.test(report.presentationText || '')) wrong.push('text shows a path');
+  if (expected.tool && report.receiptTool !== expected.tool) wrong.push(`tool ${report.receiptTool}, expected ${expected.tool}`);
+  if (expected.valid && report.valid !== true) wrong.push(`companion isValid ${report.valid}`);
+  if (expected.collaborator && report.receiptCollaborator !== expected.collaborator) wrong.push(`collaborator ${report.receiptCollaborator}`);
+  if (expected.boundAuthor && report.route?.boundAuthor !== expected.boundAuthor) wrong.push(`"her" bound to ${report.route?.boundAuthor}`);
+  if (expected.awaiting && report.awaitingConfirmation !== expected.awaiting) wrong.push(`awaiting ${report.awaitingConfirmation}`);
+  if (expected.document && !expected.document.test(report.approvalDocument || '')) wrong.push(`approval document "${String(report.approvalDocument || '').slice(0, 120)}"`);
+  if (NO_PATH.test(report.approvalDocument || '')) wrong.push('approval document shows a path');
+  const requests = report.requests || [];
+  if (expected.studio === false && requests.length) wrong.push(`sent ${requests.length} request(s) to Studio`);
+  if (expected.noAction && requests.some(request => request.path === '/v1/actions')) wrong.push('posted an action for a project Studio does not have');
+  // Nothing the harness reports may carry the bridge token, and an approval token is masked.
+  if (bridgeToken && JSON.stringify(report).includes(bridgeToken)) wrong.push('the bridge token in the report');
+  const approvalTokens = requests.map(request => request.body?.arguments?.approvalToken).filter(value => value !== undefined);
+  if (approvalTokens.some(value => value !== '<redacted>')) wrong.push('an unmasked approval token in the report');
+  return wrong;
+}
+
+(async () => {
+  const appDir = process.argv[2], out = process.argv[3];
+  const binary = process.env.WAVI_COMPANION_HARNESS;
+  if (!binary) {
+    console.log('COMPANION-SKIPPED WAVI_COMPANION_HARNESS is not set; build wavi-agent Tools/StudioLiveHarness and point it at the binary');
+    return;
+  }
+  if (!fs.existsSync(binary)) throw new Error(`COMPANION-FAILED harness binary not found at ${binary}`);
+  // With another Studio on the port, this run's Studio starts without its bridge and the harness would talk to the
+  // other one with the wrong token (401, "error:unauthorized"). Say what is wrong before launching anything.
+  await bridgePortFree().catch(error => {
+    throw new Error(`COMPANION-FAILED port ${BRIDGE_PORT} in use (${error.code || error.message}): quit Wavi Studio, or whatever listens on 127.0.0.1:${BRIDGE_PORT}, and run again`);
+  });
+  fs.mkdirSync(out, { recursive: true });
+  const { home, project, library } = buildFixture(appDir, out);
+  const { app, win, logs } = await launchApp(appDir, out, home);
+  const transcript = [], reports = [];
+  const tokenPath = path.join(home, '.wavi', 'bridge-token');
+  const finish = async () => {
+    fs.writeFileSync(path.join(out, 'companion-transcript.txt'), transcript.join('\n') + '\n');
+    fs.writeFileSync(path.join(out, 'companion.jsonl'), reports.map(report => JSON.stringify(report)).join('\n') + '\n');
+    fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+    await app.close().catch(() => undefined);
+    // The token belonged to this run's Studio and is dead once it quits; leave no copy of it in the output dir.
+    fs.rmSync(tokenPath, { force: true });
+  };
+  const fail = async message => { console.log(message.split(':')[0]); await finish(); throw new Error(message); };
+  const harness = async (route, body) => {
+    const res = await fetch(`http://127.0.0.1:${MOCK_PORT}${route}`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wv_e2e_local_only' }, body: JSON.stringify(body) });
+    return { status: res.status, data: await res.json().catch(() => ({})) };
+  };
+
+  await win.screenshot({ path: path.join(out, 'companion-01-signed-in.png') });
+  await addFolders(win, [project, library]);
+  await win.waitForTimeout(8000);
+  await dropBounces(win, project);
+  // Maya's earlier note on v3, as in the assistant run, so Studio's publish below becomes v4.
+  console.log('NOTE-V3', (await harness('/__e2e/notes', { action: 'add', projectName: 'Glass Harbor', versionNumber: 3, author: 'Maya',
+    text: 'vocal too loud in the chorus', timestampSeconds: 72 })).status);
+
+  // Publish through Studio's own IPC exactly as the assistant run does (e2e/assistant.e2e.cjs, note follow-up).
+  await harness('/__e2e/sync', { action: 'enable' });
+  fs.writeFileSync(path.join(project, 'bounce.wav'), sineWav(440, 90, 0.5));
+  const projectId = await win.evaluate(async () => (await window.waviAPI.projects.getAll()).find(p => /Glass Harbor/.test(p.project_name))?.id ?? '');
+  let published = null, lastError = '';
+  for (let waited = 0; projectId && !published && waited < 330_000; waited += 5000) {
+    const state = await win.evaluate(async id => {
+      await window.waviAPI.project.saveCheckpoint(id).catch(() => undefined);
+      await window.waviAPI.sync.prioritizeProject(id, { force: true }).catch(() => undefined);
+      const files = await window.waviAPI.files.getByProject(id);
+      const preview = files.find(f => f.file_name === 'bounce.wav');
+      const row = await window.waviAPI.projects.getById(id);
+      return { preview: preview?.sync_status === 'synced' && !!preview.cloud_asset_id, project: !!row?.project_asset_id };
+    }, projectId).catch(e => ({ error: e.message }));
+    if (state.preview && state.project) {
+      const result = await win.evaluate(id => window.waviAPI.project.publishVersion({ localProjectId: id }), projectId).catch(e => ({ error: e.message }));
+      if (result?.versionId) published = result;
+      else lastError = result?.error ?? 'no version';
+    } else lastError = JSON.stringify(state);
+    if (!published) await win.waitForTimeout(5000);
+  }
+  console.log('PUBLISHED', published ? `v${published.versionNumber} ${published.fileCount} files` : `none (${lastError})`);
+  if (!published) await fail(`COMPANION-FAILED: Glass Harbor could not be published through Studio (${lastError})`);
+  console.log('NOTE-PUBLISHED', (await harness('/__e2e/notes', { action: 'add', projectName: 'Glass Harbor', versionId: published.versionId, author: 'Maya',
+    text: 'vocal too loud in the chorus', timestampSeconds: 72 })).status);
+  fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v5.wav'), sineWav(440, 90, 0.2));
+  let indexed = false;
+  for (let waited = 0; !indexed && waited < 90_000; waited += 2000) {
+    indexed = await win.evaluate(async id => (await window.waviAPI.files.getByProject(id)).some(f => f.file_name === 'Glass Harbor Mix v5.wav'), projectId).catch(() => false);
+    if (!indexed) await win.waitForTimeout(2000);
+  }
+  // Let Bounce Insight measure Mix v5 so the fix list and the follow-up read a settled index.
+  const measured = await win.waitForFunction(sel => /Mix v5\.wav, .*LUFS|after Maya's note at/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 60000 })
+    .then(() => 'measured', () => 'no hint');
+  console.log('BOUNCE-V5', indexed ? 'indexed' : 'not indexed', measured);
+  if (!indexed) await fail('COMPANION-FAILED: Studio never indexed Glass Harbor Mix v5.wav');
+  await win.screenshot({ path: path.join(out, 'companion-02-ready.png') });
+
+  // Pairing as the product does it: Studio writes a random token to ~/.wavi/bridge-token (chmod 600) when
+  // it starts, and the companion reads that file; there is no approval step to drive. The harness runs as
+  // the producer's process would, with this run's HOME. Foundation on Linux resolves the home folder from
+  // the account database rather than HOME, so the token path is passed with the harness's test-only override.
+  if (logs.join('').includes(`Port ${BRIDGE_PORT} in use`)) await fail(`COMPANION-FAILED: port ${BRIDGE_PORT} in use, so this Studio started without its bridge; quit the other Wavi Studio and run again`);
+  if (!fs.existsSync(tokenPath)) await fail('COMPANION-FAILED: Studio did not write ~/.wavi/bridge-token');
+  const tokenMode = (fs.statSync(tokenPath).mode & 0o777).toString(8);
+  console.log('PAIRING', `token file written by Studio, mode ${tokenMode}`);
+  const bridgeToken = fs.readFileSync(tokenPath, 'utf8').trim();
+  const companion = startHarness(binary, { ...process.env, HOME: home, WAVI_BRIDGE_TOKEN_PATH: tokenPath });
+
+  const outbox = path.join(project, 'Wavi Outbox');
+  const failed = [];
+  for (const expected of PHRASES) {
+    if (expected.phrase === 'Confirm send package') {
+      // The preview wrote nothing, and the desktop shows no approval of its own for a companion request:
+      // the companion's confirmation, carrying Studio's one-time token, is the approval.
+      if (fs.existsSync(outbox)) { failed.push('Prepare Glass Harbor for Maya'); console.log('COMPANION-OUTBOX-EARLY Wavi Outbox existed before the companion confirmed'); }
+      const desktopApprove = await win.getByRole('button', { name: 'Approve', exact: true }).count().catch(() => 0);
+      console.log('COMPANION-DESKTOP-APPROVAL', desktopApprove ? `${desktopApprove} Approve button(s) in Studio` : 'none in Studio; the companion confirms');
+      await win.screenshot({ path: path.join(out, 'companion-03-preview-desktop.png') });
+    }
+    let report;
+    try {
+      report = JSON.parse(await companion.ask(expected.phrase));
+    } catch (error) {
+      report = { phrase: expected.phrase, receiptStatus: 'harness-error', presentationText: String(error.message) };
+    }
+    reports.push(report);
+    const firstLine = String(report.presentationText || '').split('\n')[0];
+    const line = `COMPANION ${expected.phrase} => ${report.receiptStatus} | ${firstLine}`;
+    console.log(line);
+    transcript.push(line, JSON.stringify({ route: report.route, requests: report.requests, valid: report.valid, next: report.next }), '');
+    const action = (report.requests || []).filter(request => request.path === '/v1/actions').pop();
+    if (action) console.log('COMPANION-TIMING', expected.phrase, `${action.elapsedMs} ms`);
+    const wrong = problems(expected, report, bridgeToken);
+    if (wrong.length) { failed.push(expected.phrase); console.log('COMPANION-WRONG', expected.phrase, '::', wrong.join('; ')); }
+    if (expected.phrase === 'Confirm send package') {
+      const folders = fs.existsSync(outbox) ? fs.readdirSync(outbox) : [];
+      const folder = folders.length === 1 ? path.join(outbox, folders[0]) : null;
+      const onDisk = folder ? fs.readdirSync(folder).sort() : [];
+      for (const name of onDisk) console.log('COMPANION-FILE', `${folders[0]}/${name}`, fs.statSync(path.join(folder, name)).size);
+      const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      const source = path.join(project, 'Bounces', 'Glass Harbor Mix v5.wav');
+      const copy = folder ? path.join(folder, 'Glass Harbor Mix v5.wav') : '';
+      const same = !!folder && fs.existsSync(copy) && sha(copy) === sha(source);
+      console.log('COMPANION-SHA256', same ? `match ${sha(source).slice(0, 12)}` : 'MISMATCH');
+      const reply = folder && fs.existsSync(path.join(folder, 'Reply draft.txt')) ? fs.readFileSync(path.join(folder, 'Reply draft.txt'), 'utf8') : '';
+      if (!same || JSON.stringify(onDisk) !== JSON.stringify(['Glass Harbor Mix v5.wav', 'Reply draft.txt', 'Send checklist.txt'])
+        || !/^Hey Maya, /.test(reply) || /\bfix(?:ed|es)?\b|resolved/i.test(reply)) {
+        if (!failed.includes(expected.phrase)) failed.push(expected.phrase);
+        console.log('COMPANION-WRONG', expected.phrase, ':: files on disk', JSON.stringify(onDisk));
+      }
+      await win.screenshot({ path: path.join(out, 'companion-04-after-confirm.png') });
+    }
+  }
+  // A second confirmation must not write a second folder: the token was spent.
+  const again = JSON.parse(await companion.ask('Confirm send package').catch(error => JSON.stringify({ receiptStatus: 'harness-error', presentationText: error.message })));
+  reports.push(again);
+  const againLine = String(again.presentationText || '').split('\n')[0];
+  console.log(`COMPANION Confirm send package (again) => ${again.receiptStatus} | ${againLine}`);
+  transcript.push(`COMPANION Confirm send package (again) => ${again.receiptStatus} | ${againLine}`);
+  const foldersAfter = fs.existsSync(outbox) ? fs.readdirSync(outbox) : [];
+  if (again.receiptStatus !== 'no_pending_approval' || foldersAfter.length !== 1 || (again.requests || []).length) {
+    failed.push('Confirm send package (again)');
+    console.log('COMPANION-WRONG Confirm send package (again) ::', again.receiptStatus, JSON.stringify(foldersAfter));
+  }
+  // A long render: twelve minutes (E2E_LONG_RENDER_SECONDS to change) of 24-bit stereo, about 190 MB, the size of an extended mix or a DJ set.
+  // Measuring it takes seconds, so this is where a companion timeout shorter than Studio's measuring time
+  // would show up as "start Wavi Studio" while Studio is running. Skip with E2E_SKIP_LONG_RENDER=1.
+  if (!process.env.E2E_SKIP_LONG_RENDER) {
+    const longRender = path.join(project, 'Bounces', 'Glass Harbor Mix v6.wav');
+    const rate = 44100, seconds = Number(process.env.E2E_LONG_RENDER_SECONDS) || 720, channels = 2, frames = rate * seconds, data = Buffer.alloc(frames * channels * 3);
+    for (let frame = 0; frame < frames; frame++) {
+      const sample = Math.round(Math.sin(2 * Math.PI * 440 * frame / rate) * 0.25 * 8388607);
+      for (let channel = 0; channel < channels; channel++) data.writeIntLE(sample, (frame * channels + channel) * 3, 3);
+    }
+    const header = Buffer.alloc(44);
+    header.write('RIFF', 0); header.writeUInt32LE(36 + data.length, 4); header.write('WAVE', 8); header.write('fmt ', 12);
+    header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(channels, 22); header.writeUInt32LE(rate, 24);
+    header.writeUInt32LE(rate * channels * 3, 28); header.writeUInt16LE(channels * 3, 32); header.writeUInt16LE(24, 34); header.write('data', 36); header.writeUInt32LE(data.length, 40);
+    fs.writeFileSync(longRender, Buffer.concat([header, data]));
+    let longIndexed = false;
+    for (let waited = 0; !longIndexed && waited < 120_000; waited += 2000) {
+      longIndexed = await win.evaluate(async id => (await window.waviAPI.files.getByProject(id)).some(f => f.file_name === 'Glass Harbor Mix v6.wav'), projectId).catch(() => false);
+      if (!longIndexed) await win.waitForTimeout(2000);
+    }
+    console.log('LONG-RENDER', longIndexed ? 'indexed' : 'not indexed', `${(data.length / 1e6).toFixed(0)} MB`);
+    const expected = { phrase: 'Check my mix', status: 'verified', tool: 'check_mix', valid: true,
+      text: /^Picked Glass Harbor Mix v6\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ };
+    const report = JSON.parse(await companion.ask(expected.phrase).catch(error => JSON.stringify({ receiptStatus: 'harness-error', presentationText: error.message })));
+    reports.push(report);
+    const firstLine = String(report.presentationText || '').split('\n')[0];
+    const line = `COMPANION Check my mix (long render) => ${report.receiptStatus} | ${firstLine}`;
+    console.log(line);
+    transcript.push(line, JSON.stringify({ route: report.route, requests: report.requests, valid: report.valid }), '');
+    const action = (report.requests || []).filter(request => request.path === '/v1/actions').pop();
+    if (action) console.log('COMPANION-TIMING', 'Check my mix (long render)', `${action.elapsedMs} ms`);
+    const wrong = longIndexed ? problems(expected, report, bridgeToken) : ['Studio never indexed the render'];
+    if (wrong.length) { failed.push('Check my mix (long render)'); console.log('COMPANION-WRONG', 'Check my mix (long render)', '::', wrong.join('; ')); }
+  }
+  await companion.close();
+  fs.writeFileSync(path.join(out, 'companion-harness-stderr.txt'), companion.stderr());
+  await finish();
+  if (failed.length) throw new Error(`COMPANION-FAILED ${failed.join(' | ')}`);
+  console.log('COMPANION-PASSED', `${reports.length} phrases`);
+})().catch(e => { console.error('E2E-FAIL', e.message); if (!/^COMPANION-FAILED/.test(e.message)) console.log('COMPANION-FAILED', e.message); process.exit(1); });
