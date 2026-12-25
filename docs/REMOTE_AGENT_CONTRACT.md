@@ -79,7 +79,8 @@ Payload:
   at most seven open items by name only; it measures nothing and says when the notes could not be read.
   `note_followup` ("Did I address Maya's note?") measures the file Studio published the noted version
   from against a newer local render around the note's moment and answers with file names and numbers
-  only, no paths; the phone never gets its desktop-only "Play from m:ss in <project>" next command.
+  only, no paths and no checksum prefixes; the phone never gets a next command (the desktop's
+  "Play from m:ss in <project>" plays on the computer).
 - Refused with `requires_desktop` (never executed): `create_private_link`,
   `prepare_fl_studio_package`, `open_in_ableton`, `find_room_contribution`, `play_section`, `run_workflow`,
   `export_plugin_recipe`, `write_session_report`. The first, second, `export_plugin_recipe` and

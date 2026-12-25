@@ -35,6 +35,21 @@ describe('note follow-up intent', () => {
     expect(matchAgentIntent('Did I address my note?')).not.toMatchObject({ tool: 'note_followup' });
   });
 
+  it('does not take a time, "the X" or a part of the song for a collaborator', () => {
+    for (const phrase of ["Did I address yesterday's note?", "What changed since yesterday's note?", "What changed since last week's note?",
+      "Did I fix today's note?", 'Did I fix tonight’s note?', "Did I address this morning's note?", "Did I fix the kick's note?",
+      "Did I address the label's note?", "Did I fix the mix's note", "Did I fix vocal's note?", "Did I fix the vocals' note?",
+      "Have I addressed the drums' comment?", "Did I fix kick's note?", "Did I address the song's feedback?"]) {
+      expect(matchNoteFollowupIntent(phrase), phrase).toBeNull();
+      expect(matchAgentIntent(phrase), phrase).not.toMatchObject({ tool: 'note_followup' });
+    }
+  });
+
+  it('keeps an apostrophe inside a name', () => {
+    expect(matchAgentIntent("Did I address Maya O'Brien's note?")).toEqual({ tool: 'note_followup', fields: { author: "Maya O'Brien" } });
+    expect(matchAgentIntent('What changed since Maya O’Brien’s note on Glass Harbor?')).toEqual({ tool: 'note_followup', project: 'Glass Harbor', fields: { author: 'Maya O’Brien' } });
+  });
+
   it('leaves neighbouring phrases on their own routes', () => {
     expect(matchAgentIntent('What did Maya say?')).toEqual({ tool: 'collaborator_activity', fields: { author: 'Maya' } });
     expect(matchAgentIntent('What did Maya change?')).toEqual({ tool: 'collaborator_activity', fields: { author: 'Maya' } });

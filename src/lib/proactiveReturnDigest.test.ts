@@ -51,6 +51,23 @@ describe('return digest hint', () => {
     expect(hint(feed([[digest(), T], [clipped, T + 1]]))?.id).toBe('takes:p1:lead vox:k');
   });
 
+  it('gives way to any hint that arrives after it: a note 30 s later shows the note, for this project or another', () => {
+    const note = (projectId: string) => ({ type: NOTE_INSIGHT_TYPE, projectId, key: 'n1', author: 'Maya', versionId: 'pv-3', versionNumber: 3, count: 1,
+      notes: [{ seconds: 72, text: 'vocal too loud in the chorus' }] });
+    for (const projectId of ['p1', 'p2']) {
+      const shown = hint(feed([[digest(), T], [note(projectId), T + 30_000]]), { now: T + 30_000 + SETTLE_MS });
+      expect(shown?.id).toMatch(/^notes:/);
+      expect(shown?.projectId).toBe(projectId);
+    }
+    // A lower-ranked kind counts too: whatever is newest is what the producer has not seen.
+    const clipped = { type: TAKE_INSIGHT_TYPE, projectId: 'p1', source: 'Lead Vox', key: 'k', takes: [{ name: 'Lead Vox take 5', problems: ['Too quiet'] }] };
+    expect(hint(feed([[digest(), T], [clipped, T + 30_000]]), { now: T + 30_000 + SETTLE_MS })?.id).toBe('takes:p1:lead vox:k');
+    // Dismissing the newer hint brings the digest back.
+    const events = feed([[digest(), T], [note('p1'), T + 30_000]]);
+    const noteId = hint(events, { now: T + 30_000 + SETTLE_MS })!.id;
+    expect(hint(events, { now: T + 30_000 + SETTLE_MS, dismissed: new Set([noteId]) })?.id).toBe('digest:p1');
+  });
+
   it('stays dismissed once dismissed, and quiet while the producer is typing or busy', () => {
     const events = feed([[digest(), T]]);
     expect(hint(events, { dismissed: new Set(['digest:p1']) })).toBeNull();

@@ -59,7 +59,7 @@ import { proactiveSampleSuggestion, sessionContextFromManifest } from './sampleS
 import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion, recordPublish, getPublishRecord } from './db';
-import { publishRecordFor, type PublishedPreview } from './insights/publishRecord';
+import { confirmedPublishRecord, type PublishedPreview } from './insights/publishRecord';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, importDiscoveredFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, describeWatchedFolders, FolderClassification } from './discovery';
@@ -1983,6 +1983,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
     preview: previewCandidate ? {
       fileId: previewCandidate.id ?? null, fileName: previewCandidate.file_name,
       relativePath: safeRelativePath(previewCandidate.file_path, projectRoot + path.sep), checksum: previewCandidate.checksum ?? null,
+      filePath: previewCandidate.file_path,
     } : null,
     body: {
       projectId: project.cloud_id,
@@ -2024,7 +2025,7 @@ async function doPublishVersion(opts: { localProjectId: string }) {
 
   const result = await desktopApiPost(token, 'publish-project-version', built.body);
   if (getDecryptedToken() === token && result.versionId && !result.error) {
-    rememberPublish(opts.localProjectId, built.preview, result);
+    await rememberPublish(opts.localProjectId, built.preview, result, token);
     sendVersionCreated(opts.localProjectId, typeof result.versionId === 'string' ? result.versionId : undefined);
   }
   return result;
@@ -2049,11 +2050,18 @@ function publishedRenderFor(projectId: string, versionId: string) {
 
 /**
  * Records which local file a confirmed publish was made from (insights/publishRecord.ts), for the
- * signed-in account only. Best effort: a failed write costs note_followup its comparison, never the publish.
+ * signed-in account only, and only while the preview still hashes to the sha256 the manifest sent.
+ * Best effort: a failed write costs note_followup its comparison, never the publish.
  */
-function rememberPublish(localProjectId: string, preview: PublishedPreview | null, result: unknown) {
-  const record = publishRecordFor({ accountId: currentAccountId, projectId: localProjectId, preview, result, now: Date.now() });
-  if (!record) return;
+async function rememberPublish(localProjectId: string, preview: PublishedPreview | null, result: unknown, token: string) {
+  const accountId = currentAccountId;
+  let record: Awaited<ReturnType<typeof confirmedPublishRecord>> = null;
+  try {
+    record = await confirmedPublishRecord({ accountId, projectId: localProjectId, preview, result, now: Date.now(),
+      hash: filePath => fileChecksum(filePath).catch(() => null) });
+  } catch (e) { mainLog(`[publish] record check failed: ${(e as Error)?.message}`); }
+  // The hash took time: the account must still be the one that published.
+  if (!record || getDecryptedToken() !== token || currentAccountId !== accountId) return;
   try { recordPublish(record); } catch (e) { mainLog(`[publish] record failed: ${(e as Error)?.message}`); }
 }
 
@@ -2110,7 +2118,7 @@ async function createLocalProjectLink(opts: {
     versionId = (published as any).versionId;
     if (!versionId) return { error: 'Published version was not confirmed' };
     previewName = built.previewName;
-    if (getDecryptedToken() === token) rememberPublish(opts.projectId, built.preview, published);
+    if (getDecryptedToken() === token) await rememberPublish(opts.projectId, built.preview, published, token);
   }
   if (getDecryptedToken() !== token) return { error: 'Session changed while publishing.', reason: 'stale-session' };
   if (!opts.projectVersionId) sendVersionCreated(opts.projectId, versionId);
@@ -2524,6 +2532,7 @@ const publishedReviewVersions = (projectId: string) =>
   noteInsight.observe(projectId, reviewNotes.publishedNotes(projectId), answer => Array.isArray(answer) ? answer : null);
 // Return digest: one quiet hint when the producer comes back to a project with open fixes. It reads
 // the fix list exactly as next_fixes does (insight log plus the notes read above) and measures nothing.
+// That notes read is a real request, so returnDigest.ts keeps the window poll's 20 s per-project floor.
 const returnDigest = createReturnDigest({
   now: () => Date.now(),
   session: agentSession,

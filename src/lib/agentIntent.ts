@@ -577,7 +577,16 @@ export function matchNextFixesIntent(command: string): { tool: 'next_fixes'; pro
 // author or a pronoun and the word note, comment or feedback, so "What did Maya say?" and "What did
 // Maya change?" stay collaborator_activity, "Show the open notes" stays list_unresolved_comments and
 // "What should I fix next?" stays next_fixes. Mirrored in the companion's WaviAgentCommand.swift.
-const FOLLOWUP_NAME = String.raw`(\p{L}[\p{L}\p{M}.-]*(?: \p{L}[\p{L}\p{M}.-]*)?)`;
+// Apostrophes inside a name ("Maya O'Brien's note"), as the workflow matcher allows.
+const FOLLOWUP_NAME = String.raw`(\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?)`;
+// Possessives that are not a person: pronouns, times ("yesterday's note", "last week's note"), "the X"
+// forms and the parts of a song or mix ("the kick's note", "vocal's note"). Same list in WaviAgentCommand.swift.
+const FOLLOWUP_NOT_A_PERSON = [
+  /^(?:i|we|you|me|us|my|our|your|his|her|their|it|its|this|that|the|a|an)$/i,
+  /^(?:yesterday|today|tonight|tomorrow|tonite)$/i,
+  /^(?:the|this|that|last|next|my|our|your|a|an) \S+$/i,
+  /^(?:kick|snare|bass|vocals?|vox|drums?|synths?|pads?|leads?|hats?|hi-?hats?|mix|song|track|master)$/i,
+];
 const FOLLOWUP_NOTE = String.raw`(?:last |latest |newest |most recent )?(?:review )?(?:note|comment|feedback)`;
 const FOLLOWUP_PROJECT = String.raw`(?: (?:on|in|for) (.+?))?`;
 const FOLLOWUP_PATTERNS = [
@@ -596,8 +605,8 @@ export function matchNoteFollowupIntent(command: string): { tool: 'note_followup
     const m = pattern.exec(command);
     if (!m) continue;
     const author = m[1].trim();
-    // "Did I fix my note" or "this note" names nobody; "the mix's note" is not a collaborator.
-    if (/^(?:i|we|you|my|our|your|the|this|that|it|the mix|the song|the track)$/i.test(author)) return null;
+    // "Did I fix my note" names nobody; "yesterday's note" and "the kick's note" are not a collaborator's.
+    if (FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(author))) return null;
     const target = m[2]?.trim();
     if (!target || /^(?:this|the|my|current) (?:project|song|track|mix|session)$/i.test(target)) return { tool: 'note_followup', author };
     return { tool: 'note_followup', author, project: target };

@@ -79,8 +79,8 @@ should I do with Maya's note?" stays a clarify. "Address Maya's notes" stays the
   stretch, which makes a negligible difference over 24 s.
 - The Play next command opens the newest published version's player, not the local bounce. It is a way to
   re-listen to the moment, not to the new mix.
-- The newer render must be a different file of the same kind, modified or measured after the publish time on
-  this computer's clock.
+- The newer render must be a different full mix or master of the same kind whose own modified time is after the
+  publish time (and after the published file's modified time) on this computer's clock.
 
 ## Tests
 
@@ -106,3 +106,45 @@ should I do with Maya's note?" stays a clarify. "Address Maya's notes" stays the
    account".
 7. From the phone (Studio Remote), send the same sentence. Expect the same measured answer with no Play command.
 8. Sign out and sign in as another account, then ask again. Expect the no-record refusal.
+
+## Audit fixes (slices 16 and 17)
+
+What the audit of the return digest and note_followup found, fixed with a regression test each (every new
+test failed on the previous code and passes now):
+
+- M1: "Play from m:ss" is offered only for a note on the newest published version (play_section plays that
+  one, the nextFixes.ts rule). A note on an older version gets "What did <author> say?" when it routes
+  exactly to collaborator_activity, otherwise no next command.
+- M2: a return digest no longer outranks a hint that arrived after it. Any newer hint (any kind, any
+  project) replaces it in deriveHint (src/lib/proactiveHints.ts); dismissing that hint brings the digest
+  back while it has not expired. The priority comment now says this instead of "never hides a fresh one".
+- M3: no publish record for a publish answer with `skipped: true` or `created: false`.
+- M4: when sample rate, bit depth or channels differ, the summary and evidence carry Mix Version Compare's
+  "Format changed from ... to ..." (formatLabel is now exported from mixVersions.ts and shared), and for
+  mono against stereo: "<mono> is mono and <stereo> is stereo, so the loudness difference may be from the
+  channel change: the same audio measures about 3 LU quieter as mono than as stereo."
+- M5: a candidate needs its indexed modified time after the publish and after the published file's own
+  modified time. A Bounce Insight measurement after the publish only annotates a file that already passes.
+- L1: candidates must be full mixes or masters by the indexed classifier role (classifier.ts, falling back to
+  the name, and accepting role-less names with bounce/render/mixdown/premaster). Kick.wav, Lead Vox.wav and
+  takes are left out wherever they were exported.
+- L2: renders that differ in length by more than 1 s add "The renders differ in length by N s (m:ss and
+  m:ss), so the section around the note may not line up."
+- L3: newer renders that can't be read or hashed are named: "Glass Harbor Mix v6.wav couldn't be read, so
+  Wavi compared Glass Harbor Mix v5.wav." plus a `skipped | ... | couldn't be read` evidence line, and in the
+  not_found reason when none could be read.
+- L4: rememberPublish (main.ts) now goes through confirmedPublishRecord, which re-hashes the preview file
+  and records only when it equals the manifest checksum (and the account is unchanged after the hash).
+- L5: the return digest reads a project's fix list (and so the review notes) at most once per
+  DIGEST_READ_FLOOR_MS (20 s, equal to REVIEW_POLL_BASE_MS, asserted in the test). Comments and the contract
+  no longer say it makes no request of its own.
+- L6: Studio Remote receipts carry no sha256 prefixes; the desktop keeps them.
+- L7: matchNoteFollowupIntent rejects pronouns, time words (yesterday, today, tonight, last week, this
+  morning ...), "the X" forms and song or mix parts (kick, snare, bass, vocal(s), drum(s), synth, pad, lead,
+  hat(s), mix, song, track, master), and accepts apostrophes inside a name ("Maya O'Brien's note"). Mirrored
+  in the companion's WaviAgentCommand.swift with Swift tests and four corpus rows.
+
+Limitations kept: the role check depends on the classifier's name patterns, so a full mix named only after
+an instrument ("Bass Heavy Mix" is still a mix; "Bassline.wav" is not) follows the classifier. The digest's
+20 s floor is its own; the window poll keeps its separate schedule, so one digest read can still land right
+after a poll read.

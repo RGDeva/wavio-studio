@@ -13,19 +13,26 @@
  *     insights/publishRecord.ts), used only while it still hashes to the sha256 Studio published.
  *     The server's notes carry no audio identity, so without that record Wavi does not know which
  *     file the collaborator heard, and says so instead of guessing from names or dates.
- *   - The newer render is a render of the same project that Bounce Insight measured, or that Studio
- *     indexed, after the publish. Same kind as the published file (a mix for a mix, a master for a
- *     master), hashed too, and skipped when it is byte-identical to the published audio.
+ *   - The newer render is a full mix or master of the same project whose own modified time is after
+ *     the publish (and after the published file's own modified time). Bounce Insight measuring a file
+ *     later does not make it newer: a render bounced before the publish and measured after it is still
+ *     the older one. Stems and single tracks exported next to the mixes are left out by the classifier
+ *     role, not the folder. Same kind as the published file (a mix for a mix, a master for a master),
+ *     hashed too, and skipped when it is byte-identical to the published audio. A newer render that
+ *     can't be read is named in the receipt, never skipped quietly.
  *   - Both are measured by Mix Check's own analyser over the note's time plus or minus 12 seconds,
  *     clamped to both files (analysis.ts startSeconds and endSeconds).
  *
  * The receipt states measurements only. It never says the note is resolved, and never says a vocal
  * or any instrument changed: Wavi measures the whole mix, so it says that and asks the producer to
- * listen. File names only, never paths.
+ * listen. A format change (mono and stereo above all, which alone moves loudness by about 3 LU) and a
+ * length change (the same time may be a different part of the song) are said next to the numbers.
+ * File names only, never paths, and on the phone no checksum prefixes either.
  */
 import type { MixAnalysis, MixAnalysisFailure } from '../mixCheck/analysis';
 import { renderReason, type MixFileRow } from '../mixCheck/mixCheck';
-import { LOUDNESS_SAME_LU, TRUE_PEAK_SAME_DB } from '../mixCheck/mixVersions';
+import { DURATION_SAME_SECONDS, LOUDNESS_SAME_LU, TRUE_PEAK_SAME_DB, formatLabel } from '../mixCheck/mixVersions';
+import { classifyFile } from '../classifier';
 import { noteClock, shortText } from '../collabNotes/noteInsight';
 import type { ReviewNote, ReviewVersion } from '../reviewNotes';
 import { intentRoutesExactly, type ExactRoute } from '../agentRoute';
@@ -81,6 +88,19 @@ const SHA256 = /^[a-f0-9]{64}$/;
 const MEASURABLE = /\.(wav|wave|aiff?|aifc)$/i;
 const baseName = (value: string) => value.trim().split(/[\\/]/).filter(Boolean).pop() ?? '';
 const versionLabel = (versionNumber: number) => `published v${versionNumber}`;
+/** Names that say "a whole render" without the classifier calling them a mix or master ("bounce 2.wav"). */
+const RENDER_WORD = /(?:^|[^\p{L}\p{N}])(?:bounce|bounced|render|rendered|premaster|mixdown)(?:$|[^\p{L}\p{N}])/iu;
+
+/**
+ * A full mix or master by the classifier role Studio indexed (files.role, classifier.ts), falling back
+ * to the classifier on the name when the row has no role. A stem, a single track ("Kick.wav",
+ * "Lead Vox.wav"), a take, a sample or a reference is not, wherever it was exported to.
+ */
+export function isFullRender(file: Pick<MixFileRow, 'file_name' | 'role'>): boolean {
+  const role = file.role && file.role !== 'unknown' ? file.role : classifyFile(file.file_name);
+  if (role === 'mix' || role === 'master') return true;
+  return role === 'unknown' && RENDER_WORD.test(file.file_name.replace(/\.[^.]+$/, ''));
+}
 
 export type SelectedNote = { note: ReviewNote; version: ReviewVersion; author: string };
 
@@ -113,36 +133,36 @@ export function selectNote(versions: ReviewVersion[], author?: string): Selected
   return open[0];
 }
 
-export type RenderCandidate = { file: MixFileRow; at: number; source: 'bounce_insight' | 'index' };
+/** `at` is the time the receipt shows (Bounce Insight's measurement when it measured the file); `modifiedAt` orders and qualifies. */
+export type RenderCandidate = { file: MixFileRow; at: number; modifiedAt: number; source: 'bounce_insight' | 'index' };
 
 /**
- * Renders of the project newer than the publish, newest first: Bounce Insight's entries measured
- * after it (named by file name, so a name that matches no single indexed file is skipped) and indexed
- * renders modified after it. Same kind as the published file; never the published file itself.
+ * Renders of the project newer than the publish, newest first by their own modified time. A file
+ * counts only when the index says it was modified after the publish and after the published file
+ * itself; Bounce Insight measuring it later only annotates it (named by file name, so a name that
+ * matches no single indexed file adds nothing). Full mixes and masters only, the same kind as the
+ * published file, never the published file itself.
  */
 export function newerRenders(input: { snapshot: InsightSnapshot; files: MixFileRow[]; published: PublishedRender }): RenderCandidate[] {
   const { snapshot, files, published } = input;
-  const since = time(published.publishedAt) ?? Infinity;
+  const publishedRow = files.find(file => file.file_path === published.filePath);
+  const since = Math.max(time(published.publishedAt) ?? Infinity, time(publishedRow?.modified_at) ?? -Infinity);
   const master = isMasterName(published.fileName);
   const usable = files.filter(file => file.local_status !== 'missing' && MEASURABLE.test(file.file_name)
-    && file.file_path !== published.filePath && renderReason(file) !== null && isMasterName(file.file_name) === master);
-  const found = new Map<string, RenderCandidate>();
-  const add = (candidate: RenderCandidate) => {
-    const known = found.get(candidate.file.id);
-    if (!known || known.at < candidate.at) found.set(candidate.file.id, candidate);
-  };
-  for (const entry of snapshot.entries) {
-    if (entry.kind !== 'bounce') continue;
-    const at = time(entry.measuredAt);
-    if (at === null || at <= since) continue;
-    const named = usable.filter(file => file.file_name === baseName(entry.fileName));
-    if (named.length === 1) add({ file: named[0], at, source: 'bounce_insight' });
-  }
+    && file.file_path !== published.filePath && renderReason(file) !== null && isFullRender(file) && isMasterName(file.file_name) === master);
+  const found: RenderCandidate[] = [];
   for (const file of usable) {
-    const at = time(file.modified_at);
-    if (at !== null && at > since) add({ file, at, source: 'index' });
+    const modifiedAt = time(file.modified_at);
+    if (modifiedAt === null || modifiedAt <= since) continue;
+    const named = usable.filter(other => other.file_name === file.file_name);
+    const measured = named.length === 1 ? snapshot.entries
+      .filter(entry => entry.kind === 'bounce' && baseName(entry.fileName) === file.file_name)
+      .map(entry => time(entry.measuredAt))
+      .filter((at): at is number => at !== null && at > since)
+      .sort((a, b) => b - a)[0] : undefined;
+    found.push(measured === undefined ? { file, at: modifiedAt, modifiedAt, source: 'index' } : { file, at: measured, modifiedAt, source: 'bounce_insight' });
   }
-  return [...found.values()].sort((a, b) => b.at - a.at || a.file.file_name.localeCompare(b.file.file_name));
+  return found.sort((a, b) => b.modifiedAt - a.modifiedAt || a.file.file_name.localeCompare(b.file.file_name));
 }
 
 /** The note's moment plus or minus NOTE_WINDOW_SECONDS, clamped to both files. */
@@ -184,10 +204,17 @@ export function followupReceipt(input: {
   older: MixAnalysis;
   newerAnalysis: MixAnalysis;
   skippedSame: string[];
+  /** Newer renders passed over because they could not be read or hashed, newest first. */
+  unreadable?: string[];
+  /** Whole-file lengths from the headers, published first. */
+  lengths?: [number, number];
+  /** Studio Remote: the phone gets no checksum prefixes of local files. */
+  remote?: boolean;
   next?: string;
   now: number;
 }): { summary: string; evidence: string[] } {
   const { selected, published, newer, window, older, newerAnalysis, next, now } = input;
+  const unreadable = input.unreadable ?? [];
   const label = versionLabel(selected.version.versionNumber);
   const moment = noteClock(selected.note.timestampSeconds);
   const span = `${noteClock(window.startSeconds)} to ${noteClock(window.endSeconds)}`;
@@ -199,17 +226,43 @@ export function followupReceipt(input: {
     : `${newer.fileName}'s loudness could not be compared with ${olderName} (${newerAnalysis.loudness.unavailableReason ?? older.loudness.unavailableReason ?? 'too quiet to gate'})${peak ? `; ${peak}` : ''}`;
   const clampedNote = window.clamped ? ', clamped to the files' : '';
   const stop = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
+  // Caveats said next to the numbers, so a change that is not the mix is never read as one.
+  const caveats: string[] = [];
+  const evidenceCaveats: string[] = [];
+  const olderFormat = formatLabel(older), newerFormat = formatLabel(newerAnalysis);
+  if (olderFormat !== newerFormat) {
+    // Mix Version Compare's own sentence (mixVersions.ts detailSentences).
+    caveats.push(`Format changed from ${olderFormat} to ${newerFormat}.`);
+    evidenceCaveats.push(`format | ${published.fileName} ${olderFormat} | ${newer.fileName} ${newerFormat}`);
+    if ((older.format.channels === 1) !== (newerAnalysis.format.channels === 1)) {
+      const [mono, stereo] = older.format.channels === 1 ? [published.fileName, newer.fileName] : [newer.fileName, published.fileName];
+      caveats.push(`${mono} is mono and ${stereo} is stereo, so the loudness difference may be from the channel change: the same audio measures about 3 LU quieter as mono than as stereo.`);
+      evidenceCaveats.push(`channels | ${mono} mono, ${stereo} stereo | a mono file measures about 3 LU below the same audio in stereo (BS.1770), so loudness differences may be from the channel change`);
+    }
+  }
+  if (input.lengths && Math.abs(input.lengths[0] - input.lengths[1]) > DURATION_SAME_SECONDS) {
+    const [olderLength, newerLength] = input.lengths;
+    const by = one(Math.abs(olderLength - newerLength));
+    caveats.push(`The renders differ in length by ${by} s (${noteClock(olderLength)} and ${noteClock(newerLength)}), so the section around the note may not line up.`);
+    evidenceCaveats.push(`length | ${published.fileName} ${noteClock(olderLength)}, ${newer.fileName} ${noteClock(newerLength)} | differ by ${by} s (flagged above ${DURATION_SAME_SECONDS} s), so the same time may be a different part of the song`);
+  }
+  if (unreadable.length) {
+    caveats.push(`${unreadable.join(', ')} couldn\u2019t be read, so Wavi compared ${newer.fileName}.`);
+  }
   const summary = `${selected.author}'s note on ${label} at ${moment}: \u201c${shortText(selected.note.text)}\u201d. `
-    + `Around ${moment} (${span}${clampedNote}), ${measured}. ${CANT_HEAR}${next ? ` Next: ${stop(next)}` : ''}`;
+    + `Around ${moment} (${span}${clampedNote}), ${measured}. ${caveats.length ? `${caveats.join(' ')} ` : ''}${CANT_HEAR}${next ? ` Next: ${stop(next)}` : ''}`;
+  const sha = (checksum: string) => (input.remote ? '' : `sha256 ${checksum.slice(0, 12)} `);
   const section = (analysis: MixAnalysis) => `${lufs(analysis.loudness.integratedLufs)} integrated over the stretch, short-term max ${lufs(analysis.loudness.shortTermMaxLufs)}, true peak ${dbtp(analysis.peaks.truePeakDbtp)}`;
   const state = selected.note.resolved === false ? 'not marked resolved in the published review notes' : 'the published review notes do not say whether it is resolved';
   return {
     summary,
     evidence: [
       `note | ${selected.author} | ${label} | ${moment} \u201c${shortText(selected.note.text)}\u201d | ${state}`,
-      `published render | ${published.fileName} | sha256 ${published.checksum.slice(0, 12)} matches what Studio published as v${selected.version.versionNumber} at ${clock(published.publishedAt, now)}`,
-      `newer render | ${newer.fileName} | sha256 ${newer.checksum.slice(0, 12)} | ${newer.source === 'bounce_insight' ? 'measured by Bounce Insight' : 'modified'} at ${clock(newer.at, now)}`,
+      `published render | ${published.fileName} | ${sha(published.checksum)}matches what Studio published as v${selected.version.versionNumber} at ${clock(published.publishedAt, now)}`,
+      `newer render | ${newer.fileName} | ${input.remote ? '' : `sha256 ${newer.checksum.slice(0, 12)} | `}${newer.source === 'bounce_insight' ? 'measured by Bounce Insight' : 'modified'} at ${clock(newer.at, now)}`,
       ...(input.skippedSame.length ? [`skipped | ${input.skippedSame.join(', ')} | byte-identical to the published render`] : []),
+      ...(unreadable.length ? [`skipped | ${unreadable.join(', ')} | couldn\u2019t be read`] : []),
+      ...evidenceCaveats,
       `stretch | ${span} (${one(window.endSeconds - window.startSeconds)} s) | the note's moment plus or minus ${NOTE_WINDOW_SECONDS} s${window.clamped ? ', clamped to both files' : ''}`,
       `${published.fileName} | ${span} | ${section(older)}`,
       `${newer.fileName} | ${span} | ${section(newerAnalysis)}`,
@@ -221,6 +274,10 @@ export function followupReceipt(input: {
 const playCommand = (position: string, projectName: string): { command: string; route: ExactRoute } => ({
   command: `Play from ${position} in ${projectName}`,
   route: { tool: 'play_section', fields: { position }, project: { name: projectName } },
+});
+const authorCommand = (author: string): { command: string; route: ExactRoute } => ({
+  command: `What did ${author} say?`,
+  route: { tool: 'collaborator_activity', fields: { author }, project: { name: undefined } },
 });
 
 /** The whole answer. Failures say what Wavi could not do and what would make it work. */
@@ -253,18 +310,21 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: { projectName:
 
   const candidates = newerRenders({ snapshot: deps.insights(), files: deps.projectFiles(), published });
   const skippedSame: string[] = [];
+  const unreadable: string[] = [];
   let newer: { candidate: RenderCandidate; checksum: string } | null = null;
   for (const candidate of candidates) {
     const checksum = await deps.hash(candidate.file.file_path);
     if (!deps.current()) return changed;
-    if (!checksum || !SHA256.test(checksum)) continue;
+    // Named in the receipt: a newer bounce still being written or locked is not passed over quietly.
+    if (!checksum || !SHA256.test(checksum)) { unreadable.push(candidate.file.file_name); continue; }
     if (checksum === published.checksum) { skippedSame.push(candidate.file.file_name); continue; }
     newer = { candidate, checksum };
     break;
   }
   if (!newer) {
     const same = skippedSame.length ? ` ${skippedSame.join(', ')} ${skippedSame.length === 1 ? 'is' : 'are'} byte-identical to it.` : '';
-    return { status: 'not_found', reason: `No ${isMasterName(published.fileName) ? 'master' : 'mix'} of ${projectName} newer than ${label} (published ${clock(published.publishedAt, deps.now())}) to compare.${same} Bounce the new mix into the project folder under a new name and ask again.` };
+    const unread = unreadable.length ? ` ${unreadable.join(', ')} couldn\u2019t be read.` : '';
+    return { status: 'not_found', reason: `No ${isMasterName(published.fileName) ? 'master' : 'mix'} of ${projectName} newer than ${label} (published ${clock(published.publishedAt, deps.now())}) to compare.${same}${unread} Bounce the new mix into the project folder under a new name and ask again.` };
   }
 
   const newerPath = newer.candidate.file.file_path;
@@ -292,10 +352,14 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: { projectName:
     return { status: 'unavailable', reason: 'A render changed on disk while Wavi measured it. Ask again once the bounce has finished.' };
   }
 
-  // Playback runs on the computer (play_section is desktop-only), so the phone gets no play command.
+  // Playback runs on the computer (play_section is desktop-only), so the phone gets no next command.
+  // play_section with a position plays the newest published version, so it is offered only for a note
+  // on that version (the nextFixes.ts rule); a note on an older version gets the collaborator's notes.
   let next: string | undefined;
-  if (!remote && deps.matchIntent && !/["\u201c\u201d]/.test(projectName)) {
-    const candidate = playCommand(noteClock(selected.note.timestampSeconds), projectName);
+  const latest = Math.max(0, ...notes.versions.map(version => version.versionNumber));
+  const onLatest = selected.version.versionNumber === latest;
+  if (!remote && deps.matchIntent && (!onLatest || !/["\u201c\u201d]/.test(projectName))) {
+    const candidate = onLatest ? playCommand(noteClock(selected.note.timestampSeconds), projectName) : authorCommand(name);
     try {
       if (intentRoutesExactly(await deps.matchIntent(candidate.command), candidate.route)) next = candidate.command;
     } catch { /* no confirmed route, no command */ }
@@ -304,7 +368,8 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: { projectName:
   const result = followupReceipt({
     projectName, selected, published,
     newer: { fileName: newer.candidate.file.file_name, checksum: newer.checksum, at: newer.candidate.at, source: newer.candidate.source },
-    window, older: olderAnalysis, newerAnalysis, skippedSame, next, now: deps.now(),
+    window, older: olderAnalysis, newerAnalysis, skippedSame, unreadable, remote,
+    lengths: [olderLength.durationSeconds, newerLength.durationSeconds], next, now: deps.now(),
   });
   return { ...result, collaborator: name };
 }

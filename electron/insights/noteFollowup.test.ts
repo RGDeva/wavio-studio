@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { analyzeMixFile, probeMixFile } from '../mixCheck/analysis';
 import { createInsightLog } from './insightLog';
-import { CANT_HEAR, followupReceipt, loudnessWords, newerRenders, noteFollowup, noteWindow, selectNote, truePeakWords, type NoteFollowupDeps, type PublishedRender } from './noteFollowup';
-import { publishRecordFor } from './publishRecord';
+import { CANT_HEAR, followupReceipt, isFullRender, loudnessWords, newerRenders, noteFollowup, noteWindow, selectNote, truePeakWords, type NoteFollowupDeps, type PublishedRender } from './noteFollowup';
+import { confirmedPublishRecord, publishRecordFor } from './publishRecord';
 import { createAgentCommandExecutor } from '../agentCommands';
 import type { MixAnalysis } from '../mixCheck/analysis';
 import type { MixFileRow } from '../mixCheck/mixCheck';
@@ -278,5 +283,138 @@ describe('publishRecordFor', () => {
     expect(publishRecordFor({ ...base, preview: { ...preview, relativePath: '../elsewhere/bounce.wav' }, result: { versionId: 'pv-9' } })).toBeNull();
     expect(publishRecordFor({ ...base, preview: { ...preview, relativePath: '/Users/sam/bounce.wav' }, result: { versionId: 'pv-9' } })).toBeNull();
     expect(publishRecordFor({ ...base, preview: { ...preview, relativePath: null }, result: { versionId: 'pv-9' } })).toBeNull();
+  });
+});
+
+describe('slice 16/17 audit fixes', () => {
+  const ask = (overrides: Partial<NoteFollowupDeps> = {}, notes?: ReviewVersion[], remote = false) =>
+    noteFollowup(deps(overrides, notes), { projectName: 'Glass Harbor', author: 'Maya', remote });
+  const summaryOf = (result: Awaited<ReturnType<typeof noteFollowup>>) => ('summary' in result ? result.summary : `refused: ${result.reason}`);
+
+  it('M1: a note on an older published version gets the collaborator\u2019s notes, not a play command for the newest version', async () => {
+    const olderNote = versions([[3, [note('c1', 'Maya', 72, at(12, 30), 'vocal too loud in the chorus')]], [4, []]]);
+    const result = await ask({ published: versionId => (versionId === 'pv-3' ? { ...PUBLISHED, versionNumber: 3 } : null) }, olderNote);
+    expect(summaryOf(result)).toContain('Maya\'s note on published v3 at 1:12');
+    expect(summaryOf(result)).not.toContain('Play from');
+    expect(summaryOf(result)).toMatch(/Next: What did Maya say\?$/);
+    // Nothing when that command does not route exactly.
+    const drifted = await ask({ published: versionId => (versionId === 'pv-3' ? { ...PUBLISHED, versionNumber: 3 } : null), matchIntent: async () => null }, olderNote);
+    expect(summaryOf(drifted)).not.toContain('Next:');
+    // The newest version's note still gets Play.
+    expect(summaryOf(await ask())).toMatch(/Next: Play from 1:12 in Glass Harbor\.$/);
+  });
+
+  it('M4: mono against stereo of identical audio says the format changed and that the loudness gap may be the channel change', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nf-format-'));
+    try {
+      const sine = (channels: number, seconds: number) => {
+        const rate = 8000, frames = seconds * rate, data = Buffer.alloc(frames * 2 * channels);
+        for (let i = 0; i < frames; i++) {
+          const value = Math.round(Math.sin(2 * Math.PI * 440 * i / rate) * 32767 * 0.5);
+          for (let c = 0; c < channels; c++) data.writeInt16LE(value, (i * channels + c) * 2);
+        }
+        const h = Buffer.alloc(44);
+        h.write('RIFF', 0); h.writeUInt32LE(36 + data.length, 4); h.write('WAVE', 8); h.write('fmt ', 12); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20);
+        h.writeUInt16LE(channels, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2 * channels, 28); h.writeUInt16LE(2 * channels, 32); h.writeUInt16LE(16, 34);
+        h.write('data', 36); h.writeUInt32LE(data.length, 40);
+        return Buffer.concat([h, data]);
+      };
+      mkdirSync(join(dir, 'Bounces'));
+      const older = join(dir, 'bounce.wav'), newer = join(dir, 'Bounces', 'Glass Harbor Mix v5.wav');
+      writeFileSync(older, sine(1, 90));
+      writeFileSync(newer, sine(2, 90));
+      const sha = async (filePath: string) => createHash('sha256').update(readFileSync(filePath)).digest('hex');
+      const published = { ...PUBLISHED, checksum: await sha(older), filePath: older };
+      const files = [{ id: 'b', file_name: 'bounce.wav', file_path: older, modified_at: at(12, 50) }, { id: 'v5', file_name: 'Glass Harbor Mix v5.wav', file_path: newer, modified_at: at(14, 10) }];
+      const result = await ask({ published: () => published, projectFiles: () => files, hash: sha, probe: probeMixFile, measure: analyzeMixFile });
+      const summary = summaryOf(result);
+      expect(summary).toContain('Glass Harbor Mix v5.wav is 3.0 LU louder than bounce.wav');
+      expect(summary).toContain('Format changed from 8000 Hz 16-bit mono to 8000 Hz 16-bit stereo.');
+      expect(summary).toContain('bounce.wav is mono and Glass Harbor Mix v5.wav is stereo, so the loudness difference may be from the channel change');
+      expect('evidence' in result && result.evidence).toEqual(expect.arrayContaining([expect.stringMatching(/^format \| bounce\.wav 8000 Hz 16-bit mono \| Glass Harbor Mix v5\.wav 8000 Hz 16-bit stereo$/)]));
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('M4: a sample rate or bit depth change alone gets the format sentence and no channel caveat', () => {
+    const selected = selectNote(versions([[4, [note('c1', 'Maya', 72, at(13, 30), 'vocal too loud')]]]), 'Maya');
+    if (!('note' in selected)) throw new Error('no note');
+    const hiRes = analysis(-16, -2);
+    hiRes.format = { ...hiRes.format, sampleRate: 48000, bitDepth: 24 };
+    const result = followupReceipt({ projectName: 'Glass Harbor', selected, published: PUBLISHED,
+      newer: { fileName: 'Glass Harbor Mix v5.wav', checksum: NEW_SUM, at: Date.parse(at(14, 12)), source: 'index' },
+      window: { startSeconds: 60, endSeconds: 84, clamped: false }, older: analysis(-14.2, -1.1), newerAnalysis: hiRes, skippedSame: [], now: NOW });
+    expect(result.summary).toContain('Format changed from 44100 Hz 16-bit mono to 48000 Hz 24-bit mono.');
+    expect(result.summary).not.toContain('channel change');
+  });
+
+  it('M5: a render bounced before the publish and measured by Bounce Insight after it is not newer', () => {
+    const log = createInsightLog({ now: () => NOW });
+    log.record({ type: 'bounce_insight', projectId: 'p1', fileName: 'Glass Harbor Mix v3.wav', integratedLufs: -10, truePeakDbtp: 0, clipRuns: 0, measuredAt: at(13, 5) });
+    expect(newerRenders({ snapshot: log.snapshot('p1'), files: [row('Glass Harbor Mix v3.wav', at(11, 0))], published: PUBLISHED })).toEqual([]);
+    // After the published file's own modified time too, when that is later than the publish record.
+    const touched = [{ ...FILES[0], modified_at: at(14, 30) }, row('Glass Harbor Mix v5.wav', at(14, 10))];
+    expect(newerRenders({ snapshot: log.snapshot('p1'), files: touched, published: PUBLISHED })).toEqual([]);
+    // A render modified after the publish still counts, and Bounce Insight's time annotates it.
+    log.record({ type: 'bounce_insight', projectId: 'p1', fileName: 'Glass Harbor Mix v5.wav', integratedLufs: -16, truePeakDbtp: -2, clipRuns: 0, measuredAt: at(14, 12) });
+    expect(newerRenders({ snapshot: log.snapshot('p1'), files: FILES, published: PUBLISHED }).map(item => [item.file.file_name, item.source, item.at]))
+      .toEqual([['Glass Harbor Mix v5.wav', 'bounce_insight', Date.parse(at(14, 12))]]);
+  });
+
+  it('L1: single tracks exported into Exports or Bounces are not renders of the project', () => {
+    const files = [row('Kick.wav', at(14, 31), 'Exports'), row('Lead Vox.wav', at(14, 30)), row('Glass Harbor 2.wav', at(14, 32), 'Exports')];
+    expect(newerRenders({ snapshot: createInsightLog().snapshot('p1'), files, published: PUBLISHED })).toEqual([]);
+    expect(newerRenders({ snapshot: createInsightLog().snapshot('p1'), files: [...files, row('Glass Harbor Mix v5.wav', at(14, 10))], published: PUBLISHED })
+      .map(item => item.file.file_name)).toEqual(['Glass Harbor Mix v5.wav']);
+    expect(isFullRender({ file_name: 'Kick.wav', role: 'stem' })).toBe(false);
+    expect(isFullRender({ file_name: 'Lead Vox take 5.wav', role: null })).toBe(false);
+    expect(isFullRender({ file_name: 'bounce 2.wav', role: 'unknown' })).toBe(true);
+    expect(isFullRender({ file_name: 'Glass Harbor.wav', role: 'mix' })).toBe(true);
+  });
+
+  it('L2: renders that differ in length by more than a second say the section may not line up', async () => {
+    const result = await ask({ probe: async filePath => ({ durationSeconds: filePath.endsWith('bounce.wav') ? 90 : 80 }) });
+    expect(summaryOf(result)).toContain('The renders differ in length by 10.0 s (1:30 and 1:20), so the section around the note may not line up.');
+    const close = await ask({ probe: async filePath => ({ durationSeconds: filePath.endsWith('bounce.wav') ? 90 : 89.5 }) });
+    expect(summaryOf(close)).not.toContain('differ in length');
+  });
+
+  it('L3: a newest render that cannot be read is named, with the one compared instead', async () => {
+    const files = [...FILES, row('Glass Harbor Mix v6.wav', at(14, 40))];
+    const result = await ask({ projectFiles: () => files, hash: async filePath => (filePath.endsWith('bounce.wav') ? OLD_SUM : filePath.endsWith('v6.wav') ? null : NEW_SUM) });
+    expect(summaryOf(result)).toContain('Glass Harbor Mix v6.wav couldn\u2019t be read, so Wavi compared Glass Harbor Mix v5.wav.');
+    expect('evidence' in result && result.evidence).toContain('skipped | Glass Harbor Mix v6.wav | couldn\u2019t be read');
+    const none = await ask({ projectFiles: () => files, hash: async filePath => (filePath.endsWith('bounce.wav') ? OLD_SUM : null) });
+    expect(none).toMatchObject({ status: 'not_found', reason: expect.stringContaining('Glass Harbor Mix v6.wav, Glass Harbor Mix v5.wav couldn\u2019t be read.') });
+  });
+
+  it('L6: the phone gets no checksum prefixes; the desktop keeps them', async () => {
+    const phone = await ask({}, undefined, true);
+    expect(JSON.stringify(phone)).not.toMatch(/sha256|aaaaaaaaaaaa|bbbbbbbbbbbb/);
+    expect('evidence' in phone && phone.evidence).toContain(`published render | bounce.wav | matches what Studio published as v4 at 1:00 PM`);
+    const desktop = await ask();
+    expect('evidence' in desktop && desktop.evidence.join('\n')).toContain('sha256 aaaaaaaaaaaa matches what Studio published as v4');
+    expect('evidence' in desktop && desktop.evidence.join('\n')).toContain('sha256 bbbbbbbbbbbb');
+  });
+});
+
+describe('publish record audit fixes', () => {
+  const preview = { fileId: 'f1', fileName: 'bounce.wav', relativePath: 'bounce.wav', checksum: OLD_SUM, filePath: `${HOME}/bounce.wav` };
+  const base = { accountId: 'did:privy:abc', projectId: 'p1', preview, now: NOW };
+
+  it('M3: records nothing for an "already up to date" answer or one that did not create a version', () => {
+    expect(publishRecordFor({ ...base, result: { versionId: 'pv-3', versionNumber: 3, skipped: true } })).toBeNull();
+    expect(publishRecordFor({ ...base, result: { versionId: 'pv-3', versionNumber: 3, created: false } })).toBeNull();
+    expect(publishRecordFor({ ...base, result: { versionId: 'pv-4', versionNumber: 4, created: true } })).not.toBeNull();
+  });
+
+  it('L4: records only while the preview on disk still hashes to the checksum the manifest sent', async () => {
+    const result = { versionId: 'pv-4', versionNumber: 4, created: true };
+    expect(await confirmedPublishRecord({ ...base, result, hash: async () => OLD_SUM })).toMatchObject({ version_id: 'pv-4', preview_checksum: OLD_SUM });
+    // Same size and modified time, different bytes: the index kept the old upload, so nothing is recorded.
+    expect(await confirmedPublishRecord({ ...base, result, hash: async () => NEW_SUM })).toBeNull();
+    expect(await confirmedPublishRecord({ ...base, result, hash: async () => null })).toBeNull();
+    expect(await confirmedPublishRecord({ ...base, result, hash: async () => { throw new Error('EACCES'); } })).toBeNull();
+    expect(await confirmedPublishRecord({ ...base, preview: { ...preview, filePath: null }, result, hash: async () => OLD_SUM })).toBeNull();
+    expect(await confirmedPublishRecord({ ...base, result: { ...result, skipped: true }, hash: async () => OLD_SUM })).toBeNull();
   });
 });
