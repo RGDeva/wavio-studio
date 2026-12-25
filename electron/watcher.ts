@@ -600,7 +600,7 @@ export class WatcherManager {
           metadata: { filePath, role: effectiveRole, candidateId: effectiveCandidateId, folderLabel },
         });
 
-        this.onEvent({ type: 'bounce_detected', filePath, projectId, role: effectiveRole, candidateId: effectiveCandidateId, timestamp: now });
+        this.onEvent({ type: 'bounce_detected', filePath, projectId, role: effectiveRole, candidateId: effectiveCandidateId, timestamp: now, ...(fromScan ? { fromScan: true } : {}) });
       }).catch(() => {
         // Checksum failed — still surface the detection
         const existing = getBounceCandidateByPath(filePath);
@@ -615,7 +615,7 @@ export class WatcherManager {
             role: effectiveRole,
             detected_at: now,
           });
-          this.onEvent({ type: 'bounce_detected', filePath, projectId, role: effectiveRole, candidateId, timestamp: now });
+          this.onEvent({ type: 'bounce_detected', filePath, projectId, role: effectiveRole, candidateId, timestamp: now, ...(fromScan ? { fromScan: true } : {}) });
         }
       });
     } else {

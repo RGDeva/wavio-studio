@@ -4,7 +4,7 @@ import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
-import { BOUNCE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
+import { BOUNCE_INSIGHT_TYPE, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
 import { AgentSuggestionLine } from './AgentSuggestionLine';
 import { pinAfterEdit, pinnedVersion, type SectionPin } from '../lib/noteHintPin';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
@@ -87,10 +87,10 @@ export function AgentComposer() {
     // One listener does both jobs: the preload's off() cannot remove a wrapped listener,
     // so adding a second one here would leak another handler on every remount.
     const watcherEvent = (payload: unknown) => {
-      // Bounce, stem, take, sample and note insights and the return digest only report findings; they cannot change which projects exist.
+      // Bounce, stem, take, sample and note insights, follow-ups and the return digest only report findings; they cannot change which projects exist.
       const type = (payload as { type?: unknown } | null)?.type;
       if (type !== BOUNCE_INSIGHT_TYPE && type !== STEM_INSIGHT_TYPE && type !== TAKE_INSIGHT_TYPE && type !== SAMPLE_INSIGHT_TYPE && type !== NOTE_INSIGHT_TYPE
-        && type !== RETURN_DIGEST_TYPE) void refresh();
+        && type !== RETURN_DIGEST_TYPE && type !== FOLLOWUP_INSIGHT_TYPE) void refresh();
       if (!mounted) return;
       const now = Date.now();
       setHintEvents(rows => recordEvent(rows, payload, now));

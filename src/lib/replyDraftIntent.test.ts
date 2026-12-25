@@ -14,6 +14,16 @@ describe('draft_note_reply intent', () => {
     ["Draft a quick reply to Maya Chen's latest note", 'Maya Chen'],
     ["Draft a reply to Maya O'Brien's note", "Maya O'Brien"],
     ['Compose a response to Maya', 'Maya'],
+    ['Write back to Maya tomorrow', 'Maya'],
+    ['Write back to Maya tonight.', 'Maya'],
+    ['Draft a reply to Maya today', 'Maya'],
+    ['Draft a reply to Maya later', 'Maya'],
+    ['Write back to Maya now', 'Maya'],
+    ['Write back to Maya this week', 'Maya'],
+    ['Write back to Maya this weekend', 'Maya'],
+    ['Write back to Maya Chen tomorrow', 'Maya Chen'],
+    ["Draft a reply to Maya's note tomorrow", 'Maya'],
+    ['Help me reply to Maya Tonight', 'Maya'],
   ])('routes %s to draft_note_reply with the author', (utterance, author) => {
     expect(matchAgentIntent(utterance)).toEqual({ tool: 'draft_note_reply', fields: { author } });
   });
@@ -23,6 +33,18 @@ describe('draft_note_reply intent', () => {
     expect(matchAgentIntent("Draft a reply to Maya's note on Glass Harbor?")).toEqual({ tool: 'draft_note_reply', project: 'Glass Harbor', fields: { author: 'Maya' } });
     expect(matchAgentIntent('Write back to Maya Chen in Glass Harbor')).toEqual({ tool: 'draft_note_reply', project: 'Glass Harbor', fields: { author: 'Maya Chen' } });
     expect(matchAgentIntent("Draft a reply to Maya's note on this song")).toEqual({ tool: 'draft_note_reply', fields: { author: 'Maya' } });
+  });
+
+  it('strips a time word only after the author or the note, never a whole name or a project', () => {
+    expect(matchReplyDraftIntent('Write back to Maya tomorrow')).toEqual({ tool: 'draft_note_reply', author: 'Maya' });
+    // A time after the project is left as said; the project resolver handles it.
+    expect(matchAgentIntent('Help me reply to Maya on Glass Harbor tonight')).toEqual({ tool: 'draft_note_reply', project: 'Glass Harbor tonight', fields: { author: 'Maya' } });
+    // A one-word name is never stripped to nothing.
+    expect(matchReplyDraftIntent('Write back to Now')).toEqual({ tool: 'draft_note_reply', author: 'Now' });
+    expect(matchReplyDraftIntent('Write back to Maya on Later')).toEqual({ tool: 'draft_note_reply', author: 'Maya', project: 'Later' });
+    expect(matchAgentIntent('Write back to her tomorrow')).toEqual({ tool: 'draft_note_reply', context: 'collaborator' });
+    expect(matchAgentIntent('Draft a reply to the note tonight')).toMatchObject({ clarify: expect.any(String) });
+    expect(matchReplyDraftIntent('Write back to me tomorrow')).toBeNull();
   });
 
   it('binds a pronoun to the last verified collaborator, as note_followup does', () => {

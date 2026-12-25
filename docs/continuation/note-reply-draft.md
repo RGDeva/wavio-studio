@@ -16,8 +16,8 @@ voice, from measured facts only. It writes nothing and sends nothing.
   is unchanged.
 - Measured draft, for example:
   "Hey Maya, thanks for the note at 1:12 on v4. In Glass Harbor Mix v5, that section (1:00 to 1:24)
-  measures 8.0 LU quieter than v4. Can you give it a listen when I send it over? Does that fix “vocal too
-  loud in the chorus” for you?"
+  measures 8.0 LU quieter than v4. Can you give it a listen when I send it over? What do you think about
+  “vocal too loud in the chorus” now?" (neutral question since the audit fix M2, see below)
   Loudness first; true peak only when loudness is unavailable; under 0.5 LU or 0.5 dB reads "about as
   loud as" or "about the same". It never says which instrument changed or that the note is fixed. The only
   words about the music that are not measurements are the collaborator's note, quoted, never paraphrased.
@@ -27,9 +27,10 @@ voice, from measured facts only. It writes nothing and sends nothing.
   and note_followup's reason in the evidence as `no comparison | ...`.
 - Refusals before a note is chosen (notes unreadable, no published versions, no open note from that author,
   two matching collaborators) and a changed session come back exactly as note_followup returns them.
-- note_followup's caveats (format change, mono and stereo, length, unreadable renders) never go in the draft;
-  each is an evidence line `caveat (not in the draft) | ...` and the summary adds "Check the caveats in the
-  evidence before you send it; the draft leaves them out."
+- note_followup's caveat sentences (format change, mono and stereo, length, unreadable renders) never go in
+  the draft; each is an evidence line `caveat (not in the draft) | ...` and the summary adds "Check the
+  caveats in the evidence before you send it; the draft leaves them out." Since audit fix L1, mono and stereo
+  or a length difference also keep the number out of the draft (see below).
 - Summary ends "Draft only. Wavi didn’t send it." Evidence ends with a `not sent` line.
 - Desktop: the receipt carries `draft`; the composer shows a "Copy draft" button (pointer cursor, aria-label
   "Copy draft reply") that writes it with `navigator.clipboard.writeText`, as the share sheet copies links,
@@ -129,8 +130,36 @@ path or checksum. Clicks Copy draft and reads Electron's clipboard: `REPLY-COPIE
    no sha256.
 4. Click Copy draft; paste into Notes: exactly the draft. "Copied" shows next to the button.
 5. Ask "What did Maya say?" then "Write back to her": same draft for Maya.
-6. Bounce a stereo version against a mono published file: draft has no format words; evidence shows
-   `caveat (not in the draft)` lines and the summary asks to check them.
+6. Bounce a stereo version against a mono published file: the draft has no number and no format words
+   ("I have a newer render, <name>, and I’ll send it over."); the summary says the renders are mono and
+   stereo so the number is left out; evidence shows the measured line and `caveat (not in the draft)` lines.
+   Repeat with a render 5 s longer than the published one: same, "differ in length".
+9. "Write back to Maya tomorrow": a draft for Maya (not "Maya tomorrow has no open note").
 7. Overwrite `bounce.wav` after publishing and ask again: acknowledgement draft, `no comparison` evidence.
 8. From the phone (Studio Remote), "Draft a reply to Maya's note": the draft is in the summary, no copy
    action, no paths. Confirm in the web player that no reply was posted.
+
+## Audit fixes (slice 18/19 audit)
+
+- M2: the measured draft ends with a neutral question that quotes the note, "What do you think about
+  “vocal too loud in the chorus” now?", whatever was measured. It no longer asks "Does that fix ... for you?":
+  the measurement can go the wrong way (louder after "too loud") or show no change, and Wavi does not know
+  what the producer changed. Test: louder, about the same, quieter and true-peak-only drafts never match
+  `/\bfix(ed|es)?\b/i`. The e2e REPLY-DRAFT check now requires the neutral question and no "fix".
+- L1: when note_followup reports a caveat that makes the number unreliable as a statement about the mix,
+  the draft states no number. Counted: one render mono and the other stereo (alone about 3 LU), and renders
+  that differ in length (the stretch may be different music). Not counted: a format change of sample rate
+  or bit depth alone (BS.1770 loudness does not depend on either) and an unreadable other render (the
+  compared pair is still the measured pair); those keep the number with the caveat in the evidence. The
+  draft is then "Thanks Maya, got your note at 1:12 on v4 (“...”). I have a newer render, Glass Harbor
+  Mix v5, and I’ll send it over."; the summary names why the number is left out; the evidence keeps the
+  measured line, every caveat and `not in the draft | the measured difference (...)`.
+- L3: `selectNote` (noteFollowup.ts) lets an author named exactly as asked win over one whose name only
+  starts with it, so "Maya" with open notes from Maya and Maya Chen is Maya's note (note_followup and
+  draft_note_reply alike). "Maya" with Maya Chen and Maya Ortiz stays ambiguous. The follow-up hint also
+  checks that its Details command selects the same note.
+- L6: `matchReplyDraftIntent` strips a trailing time phrase right after the author or the note words:
+  `/ (?:today|tonight|tomorrow|later|now|this (?:week|weekend))$/iu`. It is tried on the command first; the
+  stripped match is used only when it has no project clause and does not end in "on", "in" or "for";
+  otherwise the command is matched as said ("on Glass Harbor tonight" keeps the project as said, "Write
+  back to Now" stays author Now). Not mirrored in Swift in this branch.

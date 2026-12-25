@@ -43,7 +43,7 @@ export type ReturnDigestEvent = {
 };
 
 /** Watcher events the composer turns into a proactive hint (src/lib/proactiveHints.ts candidateFor). */
-const HINT_TYPES = new Set(['bounce_insight', 'stem_insight', 'take_insight', 'sample_insight', 'note_insight', 'bounce_detected', 'version_created']);
+const HINT_TYPES = new Set(['bounce_insight', 'stem_insight', 'take_insight', 'sample_insight', 'note_insight', 'followup_insight', 'bounce_detected', 'version_created']);
 
 /** The project a hint-bearing watcher event is about, or null when the event raises no hint. */
 export function hintProject(event: unknown): string | null {

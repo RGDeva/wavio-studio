@@ -262,7 +262,11 @@ export function createTakeInsight(deps: TakeInsightDeps): TakeInsight {
       const candidate = takeCandidate(event);
       if (!candidate) return;
       const filePath = (event as { filePath: string }).filePath;
-      if ((event as { fromScan?: unknown }).fromScan === true) {
+      // Only a scanned recording (dependency_found) counts as already on disk. bounce_detected carries
+      // fromScan too, for the follow-up hint, but the watcher sends one bounce_detected per path and a
+      // project-save rescan can replace the live one while it is still stabilizing, so a take bounced
+      // into an export folder keeps the behaviour it had before fromScan existed: always looked at.
+      if ((event as { type?: unknown }).type === 'dependency_found' && (event as { fromScan?: unknown }).fromScan === true) {
         // Already on disk when the folder was scanned: never a "just landed" take. A project save
         // rescans its folder, so a scan can also report a take that already had its live event:
         // the live event wins.

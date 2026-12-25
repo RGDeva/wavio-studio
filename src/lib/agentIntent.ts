@@ -630,12 +630,23 @@ const REPLY_PATTERNS = [
 const REPLY_PRONOUN = new RegExp(String.raw`^${REPLY_LEAD} (?:her|him|them|their|his)(?: ${FOLLOWUP_NOTE})?$`, 'iu');
 const REPLY_NO_AUTHOR = new RegExp(String.raw`^${REPLY_LEAD} (?:the|this|that|a|my) ${FOLLOWUP_NOTE}$`, 'iu');
 
+// When the reply is for: "Write back to Maya tomorrow" is Maya, not "Maya tomorrow". Stripped only when
+// it comes right after the author or the note words; after "on Glass Harbor" it stays part of the
+// project as said. Same word list in WaviAgentCommand.swift.
+const REPLY_TIME = / (?:today|tonight|tomorrow|later|now|this (?:week|weekend))$/iu;
+
 /** Reply draft: the author as said and, when one is named, the raw project; or a question when nobody is named. */
 export function matchReplyDraftIntent(command: string): { tool: 'draft_note_reply'; author?: string; project?: string; pronoun?: true } | { clarify: string } | null {
-  if (REPLY_PRONOUN.test(command)) return { tool: 'draft_note_reply', pronoun: true };
-  if (REPLY_NO_AUTHOR.test(command)) return { clarify: 'Whose note? For example “Draft a reply to Maya’s note”.' };
+  const untimed = command.replace(REPLY_TIME, '');
+  if (REPLY_PRONOUN.test(command) || REPLY_PRONOUN.test(untimed)) return { tool: 'draft_note_reply', pronoun: true };
+  if (REPLY_NO_AUTHOR.test(command) || REPLY_NO_AUTHOR.test(untimed)) return { clarify: 'Whose note? For example “Draft a reply to Maya’s note”.' };
   let m: RegExpExecArray | null = null;
-  for (const pattern of REPLY_PATTERNS) if ((m = pattern.exec(command))) break;
+  if (untimed !== command) {
+    for (const pattern of REPLY_PATTERNS) if ((m = pattern.exec(untimed))) break;
+    // A time after a project ("on Glass Harbor tonight", or a project named "Later") is left to the plain match below.
+    if (m && (m[2] !== undefined || / (?:on|in|for)$/iu.test(untimed))) m = null;
+  }
+  if (!m) for (const pattern of REPLY_PATTERNS) if ((m = pattern.exec(command))) break;
   if (!m) return null;
   const author = m[1].trim();
   // "Write back to me", "Draft a reply to the label" or "to yesterday's note" names no collaborator, and
