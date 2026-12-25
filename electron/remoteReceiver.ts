@@ -111,6 +111,7 @@ const REQUIRES_DESKTOP: Readonly<Record<string, string>> = {
   run_workflow: 'Workflows that write or share need approval on your computer. Ask for a workflow proposal instead.',
   export_plugin_recipe: 'Saving a plugin chain recipe writes a file in your project folder, so Studio previews it and you approve it there.',
   write_session_report: 'Saving session notes writes a file in your project folder, so Studio previews it and you approve it there.',
+  prepare_send_package: 'Preparing a send package copies the mix into your project folder, so Studio previews it and you approve it there. Nothing is sent.',
 };
 
 /** Workflows the phone may run outright. Every one of their steps must also be a remote read-only tool. */

@@ -12,6 +12,8 @@ export const PUBLISH_EXCLUDE = [
   /\.DS_Store$/i, /Thumbs\.db$/i, /desktop\.ini$/i,
   /\._[^/]+$/, /\.lck$/i, /\.lock$/i, /~\$/,
   /Ableton Temp Files/i, /^Backups$/i,
+  // Copies prepare_send_package made for a collaborator; the original render is already in the pack.
+  /^Wavi Outbox$/i,
   /\.db$/, /\.log$/, /node_modules/,
 ];
 

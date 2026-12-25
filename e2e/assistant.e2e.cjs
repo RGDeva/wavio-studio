@@ -415,6 +415,64 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
         await fail(`SEND-CHECK-MISSING: no verified send check for Glass Harbor Mix v5.wav, got "${checked.slice(0, 400)}"`);
       }
     }
+    // Send package: "Prepare Glass Harbor for Maya" previews exactly what it would write, nothing is written
+    // until the producer clicks Approve, then the copy, the reply draft and the checklist land in Wavi Outbox.
+    // Wavi sends nothing. The copy must hash like the original, and Studio must not take it for a new bounce.
+    if (!process.env.E2E_SKIP_SEND_PACKAGE) {
+      const crypto = require('crypto');
+      const sha = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+      const outbox = path.join(project, 'Wavi Outbox');
+      const hintTexts = async () => (await win.locator(`${AGENT} button`).allInnerTexts().catch(() => [])).map(text => text.replace(/\s+/g, ' ').trim());
+      const hintsBefore = new Set(await hintTexts());
+      await win.fill('#wavi-agent-input', 'Prepare Glass Harbor for Maya');
+      await win.click('button[aria-label="Run command"]');
+      await win.waitForFunction(sel => /^(Awaiting approval|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/
+        .test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? ''), AGENT, { timeout: 120000 }).catch(() => undefined);
+      const previewed = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      console.log('SEND-PACKAGE-PREVIEW', previewed.slice(0, 700));
+      await win.locator(AGENT).screenshot({ path: path.join(out, '15-send-package-preview.png') });
+      const PREVIEW = /^Awaiting approval \u00b7 Prepare Glass Harbor Mix v5\.wav for Maya in Glass Harbor.s project folder\? Studio would create Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/ with 3 files: Glass Harbor Mix v5\.wav \(a copy of the newest full render, [\d.]+ (?:MB|KB); the original is not moved or changed\), Reply draft\.txt, Send checklist\.txt\. .*Nothing is sent or uploaded\.$/;
+      if (!PREVIEW.test(previewed) || /\/Users\/|[\\/]home[\\/]/.test(previewed)) await fail(`SEND-PACKAGE-MISSING: no approval preview listing the folder and the 3 files, got "${previewed.slice(0, 400)}"`);
+      // Nothing is on disk before Approve.
+      if (fs.existsSync(outbox)) await fail('SEND-PACKAGE-MISSING: Wavi Outbox existed before the producer approved');
+      await win.getByRole('button', { name: 'Approve', exact: true }).click();
+      await win.waitForFunction(sel => /^Verified\b.*Nothing was sent/.test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? '')
+        || /^(Not found|Not available|Failed|Unsupported)\b/.test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? ''), AGENT, { timeout: 60000 }).catch(() => undefined);
+      const packaged = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      console.log('SEND-PACKAGE', packaged.slice(0, 700));
+      await win.locator(AGENT).screenshot({ path: path.join(out, '16-send-package.png') });
+      const folders = fs.existsSync(outbox) ? fs.readdirSync(outbox) : [];
+      const folder = folders.length === 1 ? path.join(outbox, folders[0]) : null;
+      const onDisk = folder ? fs.readdirSync(folder).sort() : [];
+      for (const name of onDisk) console.log('SEND-PACKAGE-FILE', `${folders[0]}/${name}`, fs.statSync(path.join(folder, name)).size);
+      const source = path.join(project, 'Bounces', 'Glass Harbor Mix v5.wav');
+      const copy = folder ? path.join(folder, 'Glass Harbor Mix v5.wav') : '';
+      const same = !!folder && fs.existsSync(copy) && sha(copy) === sha(source);
+      console.log('SEND-PACKAGE-SHA256', same ? `match ${sha(source).slice(0, 12)}` : 'MISMATCH');
+      const reply = folder && fs.existsSync(path.join(folder, 'Reply draft.txt')) ? fs.readFileSync(path.join(folder, 'Reply draft.txt'), 'utf8') : '';
+      const checklist = folder && fs.existsSync(path.join(folder, 'Send checklist.txt')) ? fs.readFileSync(path.join(folder, 'Send checklist.txt'), 'utf8') : '';
+      if (!/^Verified \u00b7 Prepared Glass Harbor Mix v5\.wav for Maya in Wavi Outbox\. Nothing was sent\./.test(packaged) || !same
+        || JSON.stringify(onDisk) !== JSON.stringify(['Glass Harbor Mix v5.wav', 'Reply draft.txt', 'Send checklist.txt'])
+        || !/^Hey Maya, /.test(reply) || /\bfix(?:ed|es)?\b|resolved/i.test(reply)
+        || !/Maya's notes: to check\./.test(checklist) || !/Nothing was sent or uploaded\./.test(checklist)
+        || /\/Users\/|[\\/]home[\\/]/.test(packaged)) {
+        await fail(`SEND-PACKAGE-MISSING: expected a verified package with 3 files and a matching copy, got "${packaged.slice(0, 300)}" files ${JSON.stringify(onDisk)}`);
+      }
+      // The copy is not a new render: give the watcher time to settle (stabilisation plus awaitWriteFinish),
+      // then Studio must not have indexed it or raised a bounce or follow-up hint for it.
+      await win.waitForTimeout(15000);
+      const indexedCopies = await win.evaluate(async () => {
+        const all = await window.waviAPI.projects.getAll();
+        const rows = (await Promise.all(all.map(p => window.waviAPI.files.getByProject(p.id)))).flat();
+        return rows.filter(row => /Wavi Outbox/.test(row.file_path ?? '')).map(row => row.file_name);
+      }).catch(() => ['(could not read the index)']);
+      const newHints = (await hintTexts()).filter(text => !hintsBefore.has(text) && /Mix v5|LUFS|bounce|after Maya's note|stems?|takes?/i.test(text));
+      const logged = logs.join('').split('\n').filter(line => /Wavi Outbox/.test(line));
+      if (indexedCopies.length || newHints.length || logged.length) {
+        await fail(`SEND-PACKAGE-MISSING: the outbox copy was treated as a new render (indexed ${JSON.stringify(indexedCopies)}, hints ${JSON.stringify(newHints)}, log ${JSON.stringify(logged.slice(0, 3))})`);
+      }
+      console.log('SEND-PACKAGE-NO-HINT', 'outbox copy not indexed, no new bounce, follow-up, stem or take hint');
+    }
   }
   fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
   fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));

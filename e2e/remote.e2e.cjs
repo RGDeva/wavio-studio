@@ -195,6 +195,34 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     const linkText = await run('free text: share', said('Create a private link with stems'), sessionId, 'agent_text');
     check(receiptOf(linkText).status === 'requires_desktop' && receiptOf(linkText).tool === 'create_private_link',
       'a typed request to share comes back requires_desktop', receiptOf(linkText).reason);
+    // "Prepare the mix for Maya" from the phone: a send package writes into the project folder, so it waits for
+    // the computer. The phone gets no preview and no token, and nothing is written until Approve on the desktop.
+    const outboxDir = path.join(project, 'Wavi Outbox');
+    const packageText = await run('free text: send package', said('Prepare the mix for Maya'), sessionId, 'agent_text');
+    check(receiptOf(packageText).status === 'requires_desktop' && receiptOf(packageText).tool === 'prepare_send_package'
+      && receiptOf(packageText).waiting_on_desktop === true,
+      'a typed "Prepare the mix for Maya" waits for desktop approval (requires_desktop, waiting_on_desktop)', receiptOf(packageText).reason ?? packageText.raw.slice(0, 300));
+    check(!/approvalToken|confirmTool|"token"/i.test(packageText.raw) && !packageText.raw.includes(home),
+      'the send package receipt carries no approval token and no path', packageText.raw.slice(0, 300));
+    check(!fs.existsSync(outboxDir), 'asking from the phone wrote nothing to disk');
+    {
+      const fromPhoneList = win.getByRole('group', { name: 'From your phone' });
+      const item = fromPhoneList.getByRole('button', { name: /Prepare the send package for Maya/ }).first();
+      await item.waitFor({ timeout: 10000 }).catch(() => undefined);
+      await item.click({ timeout: 5000 }).catch(() => undefined);
+      const AGENT_LINE = 'section[aria-label="Wavi Agent"] [aria-live="polite"]';
+      await win.waitForFunction(sel => /^(Awaiting approval|Not found|Not available|Failed)\b/.test(document.querySelector(sel)?.textContent ?? ''), AGENT_LINE, { timeout: 90000 }).catch(() => undefined);
+      const pending = (await win.locator(AGENT_LINE).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      check(/^Awaiting approval \u00b7 Prepare Glass Harbor .+ for Maya in Glass Harbor.s project folder\? Studio would create Wavi Outbox\//.test(pending) && !fs.existsSync(outboxDir),
+        'choosing the phone request on the computer shows the package preview and still writes nothing', pending.slice(0, 300));
+      await shot('send-package-from-phone');
+      await win.getByRole('button', { name: 'Approve', exact: true }).click({ timeout: 5000 }).catch(() => undefined);
+      await win.waitForFunction(sel => /^(Verified|Not found|Not available|Failed)\b/.test(document.querySelector(sel)?.textContent ?? ''), AGENT_LINE, { timeout: 60000 }).catch(() => undefined);
+      const done = (await win.locator(AGENT_LINE).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      const packaged = fs.existsSync(outboxDir) ? fs.readdirSync(outboxDir) : [];
+      check(/^Verified \u00b7 Prepared .+ for Maya in Wavi Outbox\. Nothing was sent\./.test(done) && packaged.length === 1,
+        'after Approve on the computer the package is written, and only then', `${done.slice(0, 200)} | ${JSON.stringify(packaged)}`);
+    }
     const vagueText = await run('free text: not understood', said('make it slap harder'), sessionId, 'agent_text');
     check(receiptOf(vagueText).status === 'not_understood' && (receiptOf(vagueText).examples?.length ?? 0) > 0,
       'a sentence Studio does not recognize is not_understood with examples, nothing ran', receiptOf(vagueText).examples?.join(' | '));

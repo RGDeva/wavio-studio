@@ -32,9 +32,9 @@ describe('send_readiness intent', () => {
   });
 
   it('never routes the action "Send v5 to Maya" as if Wavi would send: it asks the readiness question instead', () => {
-    expect(matchAgentIntent('Send v5 to Maya')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs v5 ready to send to Maya?\u201d' });
-    expect(matchAgentIntent('Send this mix to Maya.')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs this mix ready to send to Maya?\u201d' });
-    expect(matchSendReadinessIntent('Send it to Maya')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs it ready to send to Maya?\u201d' });
+    expect(matchAgentIntent('Send v5 to Maya')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs v5 ready to send to Maya?\u201d, or \u201cPrepare v5 for Maya\u201d to put a copy in Wavi Outbox.' });
+    expect(matchAgentIntent('Send this mix to Maya.')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs this mix ready to send to Maya?\u201d, or \u201cPrepare this mix for Maya\u201d to put a copy in Wavi Outbox.' });
+    expect(matchSendReadinessIntent('Send it to Maya')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs it ready to send to Maya?\u201d, or \u201cPrepare it for Maya\u201d to put a copy in Wavi Outbox.' });
   });
 
   it('leaves delivery destinations, platforms, stems and release to the tools that answer them', () => {

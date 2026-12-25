@@ -39,7 +39,9 @@ const NO_ENDPOINT = 'Wavi has no way to reply to a published review note; copy t
 const NOT_CLAIMED = 'Wavi measures the whole mix, so the draft does not say which instrument changed or that the note is fixed.';
 
 type Failure = { status: 'not_found' | 'unavailable' | 'ambiguous' | 'denied'; reason: string; evidence?: string[] };
-export type ReplyDraft = { summary: string; evidence: string[]; draft: string; collaborator: string };
+export type ReplyDraft = { summary: string; evidence: string[]; draft: string; collaborator: string;
+  /** The newer render the draft talks about, when it measured one, so a send package never pairs it with another file. */
+  measuredFileName?: string };
 
 const one = (value: number) => (Math.round(value * 10) / 10).toFixed(1);
 /** The first word of the display name: "Hey Maya", not "Hey Maya Chen". */
@@ -111,6 +113,7 @@ export function measuredReceipt(facts: FollowupFacts, draft: string, withheld: s
     summary,
     draft,
     collaborator: facts.author,
+    measuredFileName: facts.newerFileName,
     evidence: [
       `note | ${facts.author} | published v${facts.versionNumber} | ${noteClock(facts.noteSeconds)} ${quoted(facts.noteText)}`,
       `measured | ${facts.newerFileName} against ${facts.publishedFileName}, the file Studio published as v${facts.versionNumber} | ${span} | ${loud}, ${peak}`,

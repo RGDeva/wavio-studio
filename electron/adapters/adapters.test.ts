@@ -117,7 +117,8 @@ describe('pack exclusion (safeRelativePath)', () => {
     expect(PUBLISH_EXCLUDE.map((r) => r.source)).toEqual([
       '\\.DS_Store$', 'Thumbs\\.db$', 'desktop\\.ini$',
       '\\._[^/]+$', '\\.lck$', '\\.lock$', '~\\$',
-      'Ableton Temp Files', '^Backups$', '\\.db$', '\\.log$', 'node_modules',
+      // Wavi Outbox holds local send packages (a render copy and a private reply draft); never published.
+      'Ableton Temp Files', '^Backups$', '^Wavi Outbox$', '\\.db$', '\\.log$', 'node_modules',
     ]);
   });
 });

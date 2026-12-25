@@ -209,7 +209,14 @@ const groupText = (group: NoteGroup, versionNumber: number) => {
 /** The whole answer. Refusals say what Wavi could not do and what would help. */
 export async function sendReadiness(deps: SendReadinessDeps, input: {
   projectName: string; author?: string; version?: number; remote: boolean;
-}): Promise<{ summary: string; evidence: string[]; items: ReadinessItem[]; ready: boolean; collaborator?: string } | Failure> {
+  /**
+   * The render the checklist is about and the sha256 read before measuring (null when unreadable), for
+   * prepare_send_package. A callback, as note_followup's onSelected, so the answer itself never carries a path.
+   */
+  onRender?: (render: { filePath: string; fileName: string; checksum: string | null }) => void;
+}): Promise<{ summary: string; evidence: string[]; items: ReadinessItem[]; ready: boolean; collaborator?: string;
+  /** The headline, one line per item and the honesty lines, exactly as the summary words them. */
+  checklist: string[] } | Failure> {
   const { projectName, remote } = input;
   const author = input.author?.trim() || undefined;
   const changed: Failure = { status: 'denied', reason: 'The Studio session changed.' };
@@ -388,5 +395,6 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
     `not sent | ${NOT_SENT}`,
     ...next.map(command => `next | ${command}`),
   ];
-  return { summary, evidence, items, ready, ...(collaborator ? { collaborator } : {}) };
+  input.onRender?.({ filePath: render.file_path, fileName, checksum: readable ? checksum : null });
+  return { summary, evidence, items, ready, ...(collaborator ? { collaborator } : {}), checklist: [head, ...lines, NOT_CLAIMED, NOT_SENT] };
 }

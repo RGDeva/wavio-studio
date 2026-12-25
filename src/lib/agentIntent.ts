@@ -691,7 +691,7 @@ export function matchSendReadinessIntent(command: string): { tool: 'send_readine
   if (action) {
     const who = action[2].trim();
     if (PRONOUNS.test(who) || FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(who)) || resolveTarget(who) || deliveryPreset(who)) return null;
-    return { clarify: `Wavi can’t send mixes yet. Ask “Is ${action[1].trim()} ready to send to ${who}?”` };
+    return { clarify: `Wavi can’t send mixes yet. Ask “Is ${action[1].trim()} ready to send to ${who}?”, or “Prepare ${action[1].trim()} for ${who}” to put a copy in Wavi Outbox.` };
   }
   let m: RegExpExecArray | null = null;
   for (const pattern of SEND_PATTERNS) if ((m = pattern.exec(command))) break;
@@ -709,6 +709,49 @@ export function matchSendReadinessIntent(command: string): { tool: 'send_readine
   if (resolveTarget(recipient) || deliveryPreset(recipient) || /^(?:me|myself|us|everyone|everybody|all|you)$/i.test(recipient)) return null;
   const author = FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(recipient)) ? undefined : recipient;
   return { tool: 'send_readiness', ...(version ? { version } : {}), ...(project ? { project } : {}), ...(author ? { author } : {}) };
+}
+
+// ── Send package ──
+// "Prepare v5 for Maya", "Get Glass Harbor ready to send to Maya", "Package the mix for Maya", "Put together a
+// send for Maya": the local half of sending. After the producer approves the preview, Studio copies the newest
+// full render, the reply draft and the send checklist into "Wavi Outbox" in the project folder. It sends nothing.
+// Matched after send readiness, and the workflows, the FL Studio package and Delivery Check keep their phrases:
+// a platform, a delivery destination, a mix engineer, a DAW or a release is never the recipient here.
+// Mirrored in the companion's WaviAgentCommand.swift.
+const PACKAGE_RECIPIENT = String.raw`(\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?)`;
+const PACKAGE_SEND = String.raw`(?:a |the |my )?send(?: package| folder)?`;
+const PACKAGE_PATTERNS = [
+  // A send with no subject: "Put together a send for Maya", "Prepare a send package".
+  new RegExp(String.raw`^(?:prepare|prep|put together|make|build|assemble) ${PACKAGE_SEND}()()(?: for ${PACKAGE_RECIPIENT})?$`, 'iu'),
+  new RegExp(String.raw`^(?:prepare|prep) ${SEND_SUBJECT} (?:to send )?(?:for|to send to) ${PACKAGE_RECIPIENT}$`, 'iu'),
+  new RegExp(String.raw`^get ${SEND_SUBJECT} ready (?:to send )?(?:for|to) ${PACKAGE_RECIPIENT}$`, 'iu'),
+  new RegExp(String.raw`^package (?:up )?${SEND_SUBJECT} (?:to send )?(?:for|to send to) ${PACKAGE_RECIPIENT}$`, 'iu'),
+];
+// Things a producer prepares that are not a render: other tools' work, or no project at all.
+const NOT_A_SEND_SUBJECT = /\b(?:notes?|reports?|session|stems?|hand-?off|handover|links?|recipes?|chains?|samples?|plugins?|checklists?|comments?|release)\b/i;
+
+/**
+ * Send package: the version, the raw project and the recipient as said, or a pronoun recipient. Null when the
+ * sentence is not one, or names a platform, a delivery destination, a mix engineer or a DAW as the recipient.
+ */
+export function matchSendPackageIntent(command: string): { tool: 'prepare_send_package'; version?: string; project?: string; author?: string; pronoun?: true } | null {
+  // A trailing time word is not part of the recipient's name ("Prepare v5 for Maya tomorrow").
+  command = command.replace(/ (?:now|today|tonight|tomorrow)$/i, '');
+  let m: RegExpExecArray | null = null;
+  for (const pattern of PACKAGE_PATTERNS) if ((m = pattern.exec(command))) break;
+  if (!m) return null;
+  const version = m[1] ? String(Number(m[1])) : undefined;
+  const named = m[2]?.trim();
+  const recipient = m[3]?.trim();
+  const project = named && /^(?:this|the|my|current) project$/i.test(named) ? undefined : named;
+  if (project && (/^(?:the|my|our|this|that|a|an|these|those|all|every|everything|stems?|it all)\b/i.test(project) || NOT_A_SEND_SUBJECT.test(project))) return null;
+  const fields = { ...(version ? { version } : {}), ...(project ? { project } : {}) };
+  if (!recipient) return { tool: 'prepare_send_package', ...fields };
+  if (/^(?:her|him|them)$/i.test(recipient)) return { tool: 'prepare_send_package', ...fields, pronoun: true };
+  if (PRONOUNS.test(recipient) || resolveTarget(recipient) || deliveryPreset(recipient)
+      || /\b(?:mix(?:ing)? engineer|mixer|engineer|mastering|master(?:ing)? engineer|release|collaborator|producer|me|myself|us|everyone|everybody|all|you)\b/i.test(recipient)
+      || dawIdFromName(recipient.replace(/^(?:an?|the) /i, '')) || FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(recipient))) return null;
+  return { tool: 'prepare_send_package', ...fields, author: recipient };
 }
 
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
@@ -784,6 +827,14 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
     const fields = { ...(send.author ? { author: send.author } : {}), ...(send.version ? { version: send.version } : {}) };
     return { tool: 'send_readiness', ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
       ...(send.pronoun ? { context: 'collaborator' as const } : {}) };
+  }
+  // ── Send package: previewed first; after Approve, a copy and two text files in Wavi Outbox; sends nothing ──
+  const sendPackage = matchSendPackageIntent(command);
+  if (sendPackage) {
+    const named = sendPackage.project ? project(sendPackage.project)?.replace(/[?!]+$/, '') : undefined;
+    const fields = { ...(sendPackage.author ? { author: sendPackage.author } : {}), ...(sendPackage.version ? { version: sendPackage.version } : {}) };
+    return { tool: 'prepare_send_package', ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
+      ...(sendPackage.pronoun ? { context: 'collaborator' as const } : {}) };
   }
   // ── Plugin chain recipes: export previews first; checking is read-only ──
   if ((m = /^(?:share|export|save) (?:the |my |this )?(.+?) (?:plugin |fx |effects? )?chain$/i.exec(command))
