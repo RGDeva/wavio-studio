@@ -54,22 +54,23 @@ other than the phone's selected project.
 
 ## Other scoped routes: names they still cannot reach
 
-Checked with a probe over 17 names in both matchers (Studio without and with the list, Swift with the list; they agree
-everywhere). Only the measuring phrases read the list. Quotes are not understood by these routes.
+Updated by slice 31 (`known-names-all-routes.md`): these routes now read quotes and the listed names too. Probe: 17
+names, each route, with and without the list, plain and quoted. Every quoted name is reachable in every route below.
 
-| Route (example) | Names it cannot reach |
+| Route (example) | Names it cannot reach (unquoted, listed) |
 |---|---|
-| project_changes ("What changed in X?") | any name with mix, master, bounce, render, mixdown, premaster, stem(s), take(s), version(s), since, between, v<N> (Master Plan, Mix Tape, Stems Night, Version Seven, Take Five, Between Us); starting with this/that/the/my/our/your/a/an/it/its/his/her/their (The Wall, My Song); a DAW or platform name (Ableton) |
-| recent_insights ("What's new in X?") | same as project_changes (same `changesTarget`) |
-| next_fixes ("What should I fix next in X?") | starting with this/that/the/my/our/a/an/it (The Wall); "my song" and the like read as the selected project (My Song); a DAW, platform or audio file name (Ableton) |
-| send_readiness ("Is X ready to send to Maya?") | starting with the/my/our/this/that/a/an/these/those/all/every/stems (The Wall, Stems Night); "My Song" reads as the selected project |
-| prepare_send_package ("Prepare X for Maya") | as send_readiness, plus any name with notes, reports, session, stems, handoff, links, recipes, chains, samples, plugins, checklists, comments, release (Spotify Session) |
-| note_followup, draft_note_reply ("... Maya's note on X") | "My Song", "the track" and the like read as the selected project; every other name tested is kept |
-| find_latest_version | every name tested |
+| project_changes ("What changed in X?") | names starting with this/that/it ("This Song", "It") |
+| recent_insights ("What's new in X?") | same as project_changes |
+| next_fixes ("What should I fix next in X?") | "This Song" and "It" (the selected project or nothing) |
+| send_readiness ("Is X ready to send to Maya?") | "This Song", "It" (the selected project), "Everything" (nothing), "V5" (a version) |
+| prepare_send_package ("Prepare X for Maya") | as send_readiness; a the/my name ("The Wall", "My Song") asks first: the project or the selected one |
+| note_followup, draft_note_reply ("... Maya's note on X") | "This Song" (the selected project) |
+| find_latest_version | every name tested (unchanged) |
 | current_hint | no phrase routes to it; its suggested command is re-checked through the matcher, now with the listed names (companion: with the hint's own project) |
 
-Making those reachable is the same move (quotes, then listed names, before each route's word rules); not done here to
-keep the slice to the measuring phrases the design named.
+Before slice 31 the list was: any name with a measuring, version or session word (Master Plan, Mix Tape, Stems Night,
+Version Seven, Take Five, Between Us, Spotify Session), any the/my name (The Wall, My Song), a DAW or platform name
+(Ableton), and no quotes anywhere.
 
 ## Tests and results
 

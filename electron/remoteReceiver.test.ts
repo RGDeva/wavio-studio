@@ -749,6 +749,27 @@ describe('remote agent_text: a typed sentence read by the desktop matcher', () =
       await receiver.pollAndExecute();
       expect(acks[1].receipt.status).toBe('verified');
     });
+
+    // Slice 31: the other scoped routes read listed names too, through the same single selected name.
+    it('answers a hidden duplicate in the other scoped routes exactly as a name that does not exist', async () => {
+      for (const [hiddenSentence, missingSentence] of [['What changed in Night Drive?', 'What changed in Nowhere Song?'],
+        ['Is Night Drive ready to send to Maya?', 'Is Nowhere Song ready to send to Maya?']]) {
+        const hidden = await ask(hiddenSentence);
+        const missing = await ask(missingSentence);
+        expect(JSON.stringify(hidden.receipt)).not.toMatch(/More than one project|Night Drive/);
+        expect(JSON.stringify(hidden.receipt).replace(/Night Drive/g, 'X')).toBe(JSON.stringify(missing.receipt).replace(/Nowhere Song/g, 'X'));
+        expect(hidden.agentCommand).not.toHaveBeenCalled();
+      }
+    });
+
+    it('reads a listed name the other routes refused before when it is the selected project', async () => {
+      const agentCommand = vi.fn().mockResolvedValue(verified);
+      const { receiver, acks } = remote({ ...text('What changed in Master Plan?'), agentCommand, matchIntent: windowMatcher,
+        projects: [{ ...local, project_name: 'Master Plan' }] });
+      await receiver.pollAndExecute();
+      expect(acks[1].receipt.status).toBe('verified');
+      expect(agentCommand).toHaveBeenCalledWith('project_changes', expect.objectContaining({ projectId: 'local' }), { remote: true });
+    });
   });
 
   it('answers not_understood with example sentences and never guesses', async () => {
