@@ -212,7 +212,7 @@ export function followupReceipt(input: {
   remote?: boolean;
   next?: string;
   now: number;
-}): { summary: string; evidence: string[] } {
+}): { summary: string; evidence: string[]; caveats: string[] } {
   const { selected, published, newer, window, older, newerAnalysis, next, now } = input;
   const unreadable = input.unreadable ?? [];
   const label = versionLabel(selected.version.versionNumber);
@@ -256,6 +256,7 @@ export function followupReceipt(input: {
   const state = selected.note.resolved === false ? 'not marked resolved in the published review notes' : 'the published review notes do not say whether it is resolved';
   return {
     summary,
+    caveats,
     evidence: [
       `note | ${selected.author} | ${label} | ${moment} \u201c${shortText(selected.note.text)}\u201d | ${state}`,
       `published render | ${published.fileName} | ${sha(published.checksum)}matches what Studio published as v${selected.version.versionNumber} at ${clock(published.publishedAt, now)}`,
@@ -271,6 +272,24 @@ export function followupReceipt(input: {
   };
 }
 
+/**
+ * The measured facts behind a verified follow-up, for draft_note_reply (insights/noteReplyDraft.ts), which
+ * words a reply from these and nothing else. Deltas are newer minus published; null when unavailable.
+ */
+export type FollowupFacts = {
+  author: string;
+  versionNumber: number;
+  noteSeconds: number;
+  noteText: string;
+  window: { startSeconds: number; endSeconds: number };
+  publishedFileName: string;
+  newerFileName: string;
+  loudnessDeltaLu: number | null;
+  truePeakDeltaDb: number | null;
+  /** The receipt's caveat sentences (format, channels, length, unreadable renders), word for word. */
+  caveats: string[];
+};
+
 const playCommand = (position: string, projectName: string): { command: string; route: ExactRoute } => ({
   command: `Play from ${position} in ${projectName}`,
   route: { tool: 'play_section', fields: { position }, project: { name: projectName } },
@@ -281,7 +300,11 @@ const authorCommand = (author: string): { command: string; route: ExactRoute } =
 });
 
 /** The whole answer. Failures say what Wavi could not do and what would make it work. */
-export async function noteFollowup(deps: NoteFollowupDeps, input: { projectName: string; author?: string; remote: boolean }): Promise<{ summary: string; evidence: string[]; collaborator: string } | Failure> {
+export async function noteFollowup(deps: NoteFollowupDeps, input: {
+  projectName: string; author?: string; remote: boolean;
+  /** Told the note once one is chosen, so a caller that is refused a comparison still knows which note it was. */
+  onSelected?: (selected: SelectedNote) => void;
+}): Promise<{ summary: string; evidence: string[]; collaborator: string; facts: FollowupFacts } | Failure> {
   const { projectName, remote } = input;
   const author = input.author?.trim() || undefined;
   const changed: Failure = { status: 'denied', reason: 'The Studio session changed.' };
@@ -293,6 +316,7 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: { projectName:
   if ('status' in selected) {
     return selected.reason ? selected : { status: 'not_found', reason: `${author ? `${author} has` : 'Collaborators have'} no open note on ${projectName} that Wavi can see. Notes marked resolved and your own notes are left out, and when the server doesn\u2019t say whether a note is resolved, only notes on the newest published version count.` };
   }
+  input.onSelected?.(selected);
   const label = versionLabel(selected.version.versionNumber);
   const name = selected.author;
   const published = deps.published(selected.version.versionId);
@@ -371,5 +395,14 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: { projectName:
     window, older: olderAnalysis, newerAnalysis, skippedSame, unreadable, remote,
     lengths: [olderLength.durationSeconds, newerLength.durationSeconds], next, now: deps.now(),
   });
-  return { ...result, collaborator: name };
+  const facts: FollowupFacts = {
+    author: name, versionNumber: selected.version.versionNumber, noteSeconds: selected.note.timestampSeconds, noteText: selected.note.text,
+    window: stretch, publishedFileName: published.fileName, newerFileName: newer.candidate.file.file_name,
+    loudnessDeltaLu: newerAnalysis.loudness.integratedLufs === null || olderAnalysis.loudness.integratedLufs === null
+      ? null : newerAnalysis.loudness.integratedLufs - olderAnalysis.loudness.integratedLufs,
+    truePeakDeltaDb: newerAnalysis.peaks.truePeakDbtp === null || olderAnalysis.peaks.truePeakDbtp === null
+      ? null : newerAnalysis.peaks.truePeakDbtp - olderAnalysis.peaks.truePeakDbtp,
+    caveats: result.caveats,
+  };
+  return { summary: result.summary, evidence: result.evidence, collaborator: name, facts };
 }
