@@ -1,0 +1,3605 @@
+{
+  "capabilities": {
+    "host": {
+      "dawSeek": {
+        "available": false,
+        "reason": "The Ableton Live Remote Script is not connected."
+      },
+      "player": "wavi_project_link",
+      "projects": [
+        {
+          "id": "p1",
+          "name": "Glass Harbor"
+        },
+        {
+          "id": "p2",
+          "name": "Empty Room"
+        }
+      ],
+      "selectedProjectId": null
+    },
+    "tools": [
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "query": {
+                  "maxLength": 500,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "query"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "commentId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "commentId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "author": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "author"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "permissions": [
+          "read_project",
+          "read_review_notes",
+          "open_player"
+        ],
+        "resultStatuses": [
+          "opened_player",
+          "ambiguous",
+          "not_found",
+          "denied",
+          "unavailable"
+        ],
+        "tool": "navigate_to_comment"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "permissions": [
+          "read_project",
+          "open_player"
+        ],
+        "resultStatuses": [
+          "opened_player",
+          "ambiguous",
+          "not_found",
+          "denied",
+          "unavailable"
+        ],
+        "tool": "play_latest_mix"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "inputs": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "projectId": {
+                      "maxLength": 128,
+                      "pattern": "\\S",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "projectId"
+                  ],
+                  "type": "object"
+                },
+                "skillId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "inputs",
+                "skillId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "inputs": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "projectId": {
+                      "maxLength": 128,
+                      "pattern": "\\S",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "projectId"
+                  ],
+                  "type": "object"
+                },
+                "skillName": {
+                  "maxLength": 80,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "inputs",
+                "skillName"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "inputs": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "projectId": {
+                      "maxLength": 128,
+                      "pattern": "\\S",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "projectId"
+                  ],
+                  "type": "object"
+                },
+                "previewId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "inputs",
+                "previewId"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "preview",
+          "executed",
+          "not_found",
+          "denied",
+          "expired"
+        ],
+        "tool": "run_saved_skill"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "previewId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "preview",
+          "executed",
+          "not_found",
+          "denied",
+          "expired",
+          "ambiguous"
+        ],
+        "tool": "show_export_checklist"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "find_latest_version"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "role": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "role"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "find_stem"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "track": {
+              "maxLength": 120,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "author",
+            "track"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_room_contribution",
+          "cache_verified_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "find_room_contribution"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file",
+          "read_installed_plugin_names",
+          "read_review_notes"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "project_summary"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file",
+          "read_installed_plugin_names"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "missing_dependencies"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "targetDaw": {
+              "maxLength": 32,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "cross_daw_blockers"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "author"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_review_notes"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "collaborator_activity"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowComment": {
+                  "maxLength": 5,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "allowDownload": {
+                  "maxLength": 5,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "allowStream": {
+                  "maxLength": 5,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "expiresAt": {
+                  "maxLength": 40,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "approvalToken": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "approvalToken"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "publish_scoped_version",
+          "create_project_link"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "preview",
+          "expired"
+        ],
+        "tool": "create_private_link"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "commentId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "commentId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "author": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "commentId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "author"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "position": {
+                  "maxLength": 32,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "versionId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "position"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "open_player"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "opened_player"
+        ],
+        "tool": "play_section"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "firstVersionId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "secondVersionId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "firstVersionId",
+                "secondVersionId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "since": {
+                  "maxLength": 40,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "since"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "available": true,
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "diff_versions"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "approvalToken": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "write_package"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "preview",
+          "expired"
+        ],
+        "tool": "prepare_fl_studio_package"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "linkId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_link_analytics"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "link_listener_analytics"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "role": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "role"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "list_stems"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "open_daw"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "failed",
+          "unsupported"
+        ],
+        "tool": "open_in_ableton"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "unsupported"
+        ],
+        "tool": "list_unresolved_comments"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "required": [],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "list_recent_projects"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "linkId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_link_analytics"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "unsupported"
+        ],
+        "tool": "download_activity"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "maxLength": 2,
+              "pattern": "^[1-9][0-9]?$",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "role": {
+              "maxLength": 40,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file",
+          "read_sample_library"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "find_samples"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "track": {
+                  "maxLength": 120,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "track"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "approvalToken": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "approvalToken"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file",
+          "write_project_folder"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "failed",
+          "unsupported",
+          "preview",
+          "expired"
+        ],
+        "tool": "export_plugin_recipe"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "maxLength": 1024,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "targetDaw": {
+                  "maxLength": 32,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "path",
+                "targetDaw"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "targetDaw": {
+                  "maxLength": 32,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "track": {
+                  "maxLength": 120,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "track",
+                "targetDaw"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file",
+          "read_recipe_file",
+          "read_installed_plugin_names"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "unsupported"
+        ],
+        "tool": "check_plugin_recipe"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "maxLength": 1024,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "target": {
+              "maxLength": 40,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "unsupported"
+        ],
+        "tool": "check_mix"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "maxLength": 1024,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "reference": {
+              "maxLength": 1024,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "reference"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_indexed_audio",
+          "read_sample_library"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "unsupported"
+        ],
+        "tool": "compare_mix_to_reference"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "since": {
+              "maxLength": 40,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "source": {
+              "maxLength": 80,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "unsupported"
+        ],
+        "tool": "review_takes"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "from": {
+              "maxLength": 200,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "to": {
+              "maxLength": 200,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "unsupported"
+        ],
+        "tool": "compare_mix_versions"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "file": {
+              "maxLength": 1024,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "preset": {
+              "maxLength": 40,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "unsupported"
+        ],
+        "tool": "check_delivery"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "folder": {
+              "maxLength": 1024,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "unsupported"
+        ],
+        "tool": "check_stems"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "reader": {
+              "maxLength": 40,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "since": {
+              "maxLength": 40,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file",
+          "read_installed_plugin_names",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "preview"
+        ],
+        "tool": "preview_session_report"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "approvalToken": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "approvalToken"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "write_project_folder"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "failed",
+          "expired"
+        ],
+        "tool": "write_session_report"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "limit": {
+              "maxLength": 2,
+              "pattern": "^[1-9][0-9]?$",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_studio_insights"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "recent_insights"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_studio_insights",
+          "read_review_notes"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "next_fixes"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_review_notes",
+          "read_studio_insights",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "note_followup"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_review_notes",
+          "read_studio_insights",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "draft_note_reply"
+      },
+      {
+        "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "version": {
+              "maxLength": 3,
+              "pattern": "^[0-9]{1,3}$",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_review_notes",
+          "read_studio_insights",
+          "read_indexed_audio"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "send_readiness"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "author": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "version": {
+                  "maxLength": 3,
+                  "pattern": "^[0-9]{1,3}$",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "approvalToken": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "approvalToken"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_review_notes",
+          "read_studio_insights",
+          "read_indexed_audio",
+          "write_project_folder"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified",
+          "failed",
+          "preview",
+          "expired"
+        ],
+        "tool": "prepare_send_package"
+      },
+      {
+        "argumentSchema": {
+          "oneOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "author": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "reader": {
+                  "maxLength": 40,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "targetDaw": {
+                  "maxLength": 32,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "workflow": {
+                  "maxLength": 40,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "workflow"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "properties": {
+                "approvalToken": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "decision": {
+                  "maxLength": 10,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "projectId": {
+                  "maxLength": 128,
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "runId": {
+                  "maxLength": 64,
+                  "pattern": "\\S",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "projectId",
+                "runId",
+                "decision"
+              ],
+              "type": "object"
+            }
+          ]
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_project_file",
+          "read_installed_plugin_names",
+          "read_review_notes",
+          "open_player",
+          "write_package",
+          "publish_scoped_version",
+          "create_project_link",
+          "read_indexed_audio",
+          "write_project_folder"
+        ],
+        "resultStatuses": [
+          "workflow",
+          "denied",
+          "not_found",
+          "expired",
+          "unavailable"
+        ],
+        "tool": "run_workflow"
+      }
+    ],
+    "version": 1
+  },
+  "clock": "2026-12-25T15:00:00.000Z",
+  "fixtureIds": [
+    "0f6b2c9e-1111-4222-8333-444455556666"
+  ],
+  "fixtureRoot": "/WAVI_FIXTURE",
+  "generator": "scripts/agent-receipts.mts (npx tsx scripts/agent-receipts.mts)",
+  "receipts": [
+    {
+      "arguments": {
+        "preset": "mastering",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "check_delivery.mastering",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "picked | the newest of 2 indexed renders; name says “mix”; modified 2026-12-25T14:10:00.000Z",
+            "preset | mastering_handoff: common mastering engineer guidance for a premaster",
+            "check | file format | pass | measured WAV | threshold WAV or AIFF",
+            "check | sample rate | pass | measured 44.1 kHz | threshold 44.1 kHz or higher",
+            "check | bit depth | warn | measured 16-bit | threshold 24-bit or 32-bit float preferred",
+            "check | headroom | pass | measured sample peak -9.1 dBFS (more than 6 dB, which is fine) | threshold sample peak ideally -3 to -6 dBFS; warn above -1 dBFS",
+            "check | limiting signs | warn | measured PLR 0.9 dB at -10.0 LUFS integrated | threshold measured only: PLR below 8 dB with integrated above -11 LUFS",
+            "check | clipping | pass | measured 0 runs of 3 or more full-scale samples (longest 0) | threshold no runs of 3 or more full-scale samples",
+            "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+            "check | tail | warn | measured last 50 ms peaks at -9.1 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS; trailing silence 10 s or less",
+            "check | dither | unknown | measured not measured (cannot be measured reliably from the file; confirm with whoever rendered it) | threshold state it in the handoff",
+            "file | /WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "integrated | -10.02 LUFS (ITU-R BS.1770-4, gated)",
+            "short-term max | -10.02 LUFS (3 s)",
+            "momentary max | -10.02 LUFS (400 ms)",
+            "loudness range | 0.00 LU (EBU Tech 3342)",
+            "sample peak | -9.12 dBFS",
+            "true peak | -9.12 dBTP (4x oversampled)",
+            "clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "dc offset | L 0.00000, R 0.00000",
+            "stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "bands | low end (below 120 Hz) -21.1 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) -28.5 dB, upper mids (2 to 6 kHz) -75.3 dB, highs (above 6 kHz) -88.7 dB (share of total energy, mid signal)",
+            "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak -9.1 dBFS, RMS -12.1 dBFS"
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Picked Glass Harbor Mix v5.wav: the newest of 2 indexed renders (name says “mix”), modified Dec 25, 2026, 2:10 PM. Checked for mastering handoff. None of the 9 checks fail. 3 warnings: 16-bit (24-bit or 32-bit float preferred), limiting signs (PLR 0.9 dB at -10.0 LUFS; engineers usually want the mix before the limiter) and possibly truncated tail (last 50 ms at -9.1 dBFS; fine if the song ends on a hard stop). 1 unknown: dither (cannot be measured reliably from the file; confirm with whoever rendered it). Checked against common delivery guidance, not a specific distributor's contract.",
+          "tool": "check_delivery"
+        },
+        "status": "verified"
+      },
+      "tool": "check_delivery"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "check_delivery.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No render found in this project. Mix Check looks for indexed audio named mix, mixdown, master, bounce or final (or in a Bounces folder). Bounce the mix into the project folder, or name the file to check.",
+        "status": "not_found"
+      },
+      "tool": "check_delivery"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "check_delivery.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "picked | the newest of 2 indexed renders; name says “mix”; modified 2026-12-25T14:10:00.000Z",
+            "preset | distribution: common distributor guidance for a release master",
+            "check | file format | pass | measured WAV | threshold WAV or AIFF",
+            "check | sample rate | pass | measured 44.1 kHz | threshold 44.1 kHz or higher",
+            "check | bit depth | warn | measured 16-bit | threshold 16-bit or more, 24-bit preferred",
+            "check | channels | pass | measured stereo | threshold stereo (2 channels)",
+            "check | clipping | pass | measured 0 runs of 3 or more full-scale samples (longest 0) | threshold no runs of 3 or more full-scale samples",
+            "check | true peak | pass | measured -9.1 dBTP (4x oversampled) | threshold -1.0 dBTP or lower (recommended)",
+            "check | leading silence | pass | measured 0.00 s | threshold 2 s or less below -60 dBFS",
+            "check | tail | warn | measured last 50 ms peaks at -9.1 dBFS; trailing silence 0.00 s | threshold last 50 ms peaks at or below -20 dBFS",
+            "check | DC offset | pass | measured L 0.0000, R 0.0000 | threshold under 0.001 (warn) and 0.01 (fail), mean sample value",
+            "file | /WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "integrated | -10.02 LUFS (ITU-R BS.1770-4, gated)",
+            "short-term max | -10.02 LUFS (3 s)",
+            "momentary max | -10.02 LUFS (400 ms)",
+            "loudness range | 0.00 LU (EBU Tech 3342)",
+            "sample peak | -9.12 dBFS",
+            "true peak | -9.12 dBTP (4x oversampled)",
+            "clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "dc offset | L 0.00000, R 0.00000",
+            "stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "bands | low end (below 120 Hz) -21.1 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) -28.5 dB, upper mids (2 to 6 kHz) -75.3 dB, highs (above 6 kHz) -88.7 dB (share of total energy, mid signal)",
+            "edges | leading silence 0.00 s, trailing silence 0.00 s (below -60 dBFS); last 50 ms peak -9.1 dBFS, RMS -12.1 dBFS"
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Picked Glass Harbor Mix v5.wav: the newest of 2 indexed renders (name says “mix”), modified Dec 25, 2026, 2:10 PM. Checked for distribution. None of the 9 checks fail. 2 warnings: 16-bit (24-bit preferred) and possibly truncated tail (last 50 ms at -9.1 dBFS; fine if the song ends on a hard stop). Checked against common delivery guidance, not a specific distributor's contract.",
+          "tool": "check_delivery"
+        },
+        "status": "verified"
+      },
+      "tool": "check_delivery"
+    },
+    {
+      "arguments": {
+        "preset": "apple",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "check_delivery.unknown_preset",
+      "outcome": "refused",
+      "result": {
+        "reason": "Wavi does not have a delivery preset called “apple”. It knows distribution, label (the same checks as distribution) and mastering handoff.",
+        "status": "not_found"
+      },
+      "tool": "check_delivery"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "check_mix.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No render found in this project. Mix Check looks for indexed audio named mix, mixdown, master, bounce or final (or in a Bounces folder). Bounce the mix into the project folder, or name the file to check.",
+        "status": "not_found"
+      },
+      "tool": "check_mix"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "check_mix.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "picked | the newest of 2 indexed renders; name says “mix”; modified 2026-12-25T14:10:00.000Z",
+            "file | /WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "integrated | -10.02 LUFS (ITU-R BS.1770-4, gated)",
+            "short-term max | -10.02 LUFS (3 s)",
+            "momentary max | -10.02 LUFS (400 ms)",
+            "loudness range | 0.00 LU (EBU Tech 3342)",
+            "sample peak | -9.12 dBFS",
+            "true peak | -9.12 dBTP (4x oversampled)",
+            "clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "dc offset | L 0.00000, R 0.00000",
+            "stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "bands | low end (below 120 Hz) -21.1 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) -28.5 dB, upper mids (2 to 6 kHz) -75.3 dB, highs (above 6 kHz) -88.7 dB (share of total energy, mid signal)",
+            "target | Spotify: -14 LUFS, -1 dBTP. Reference, not a rule. Source: Spotify for Artists, \"Loudness normalization\": plays tracks at about -14 LUFS integrated by default and recommends a true peak below -1 dBTP (-2 dBTP for masters louder than -14 LUFS). Listeners can pick Loud (-11 LUFS) or Quiet (-19 LUFS), or switch normalisation off.",
+            "playback gain | -4.0 dB on Spotify"
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Picked Glass Harbor Mix v5.wav: the newest of 2 indexed renders (name says “mix”), modified Dec 25, 2026, 2:10 PM. It measures -10.0 LUFS integrated, true peak -9.1 dBTP, loudness range 0.0 LU. Spotify will turn this down about 4.0 dB (-10.0 LUFS measured, -14.0 LUFS reference). Left and right are effectively identical: this is mono in a stereo file. These are measurements against published references; Wavi does not judge how the mix sounds.",
+          "tool": "check_mix"
+        },
+        "status": "verified"
+      },
+      "tool": "check_mix"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "target": "spotify"
+      },
+      "confirming": false,
+      "id": "check_mix.target",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "picked | the newest of 2 indexed renders; name says “mix”; modified 2026-12-25T14:10:00.000Z",
+            "file | /WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "integrated | -10.02 LUFS (ITU-R BS.1770-4, gated)",
+            "short-term max | -10.02 LUFS (3 s)",
+            "momentary max | -10.02 LUFS (400 ms)",
+            "loudness range | 0.00 LU (EBU Tech 3342)",
+            "sample peak | -9.12 dBFS",
+            "true peak | -9.12 dBTP (4x oversampled)",
+            "clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "dc offset | L 0.00000, R 0.00000",
+            "stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "bands | low end (below 120 Hz) -21.1 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) -28.5 dB, upper mids (2 to 6 kHz) -75.3 dB, highs (above 6 kHz) -88.7 dB (share of total energy, mid signal)",
+            "target | Spotify: -14 LUFS, -1 dBTP. Reference, not a rule. Source: Spotify for Artists, \"Loudness normalization\": plays tracks at about -14 LUFS integrated by default and recommends a true peak below -1 dBTP (-2 dBTP for masters louder than -14 LUFS). Listeners can pick Loud (-11 LUFS) or Quiet (-19 LUFS), or switch normalisation off.",
+            "playback gain | -4.0 dB on Spotify"
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Picked Glass Harbor Mix v5.wav: the newest of 2 indexed renders (name says “mix”), modified Dec 25, 2026, 2:10 PM. It measures -10.0 LUFS integrated, true peak -9.1 dBTP, loudness range 0.0 LU. Spotify will turn this down about 4.0 dB (-10.0 LUFS measured, -14.0 LUFS reference). True peak is -9.1 dBTP, within the -1.0 dBTP Spotify recommends. Left and right are effectively identical: this is mono in a stereo file. These are measurements against published references; Wavi does not judge how the mix sounds.",
+          "tool": "check_mix"
+        },
+        "status": "verified"
+      },
+      "tool": "check_mix"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "check_mix.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Mix Check is unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "check_mix"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "targetDaw": "reaper",
+        "track": "Lead Vox"
+      },
+      "confirming": false,
+      "id": "check_plugin_recipe.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "track:Lead Vox",
+            "target:reaper",
+            "1:daw_native_not_portable",
+            "2:unknown",
+            "3:daw_native_not_portable"
+          ],
+          "projectId": "p1",
+          "summary": "Rebuilding “Lead Vox” (from Ableton Live) in REAPER on this computer: 0 installed, 0 in another format, 0 missing, 2 built into Ableton Live, 1 unchecked. 1. EQ Eight: not portable. EQ Eight is built into Ableton Live and does not exist in REAPER. Substitute, not identical; settings will not transfer. Try: ReaEQ. 2. Pro-Q 3: unchecked. Found a bundle named Pro-Q 3, but its format was not recorded. 3. Compressor: not portable. Compressor is built into Ableton Live and does not exist in REAPER. Substitute, not identical; settings will not transfer. Try: ReaComp. Plugin matches are inferred from installed bundle names; Wavi never loads or scans a plugin. Substitutes are not identical and settings will not transfer.",
+          "tool": "check_plugin_recipe"
+        },
+        "status": "verified"
+      },
+      "tool": "check_plugin_recipe"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "targetDaw": "reaper",
+        "track": "Kazoo"
+      },
+      "confirming": false,
+      "id": "check_plugin_recipe.track_not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No track matches “Kazoo”. Tracks: Lead Vox, Harmony (Maya), Drums, A-Reverb.",
+        "status": "not_found"
+      },
+      "tool": "check_plugin_recipe"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "targetDaw": "reaper",
+        "track": "Lead Vox"
+      },
+      "confirming": false,
+      "id": "check_plugin_recipe.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Plugin chain recipes are unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "check_plugin_recipe"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "check_stems.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No stems found in Empty Room. Stem Check looks for indexed audio in a folder named Stems, Exports, Bounced Files or Consolidated (or any folder with “stem” in its name), or files named after the project’s tracks. Export the stems into the project folder so Studio indexes them, or name the folder to check.",
+        "status": "not_found"
+      },
+      "tool": "check_stems"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "check_stems.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "picked | the only stem set; named like a stem folder, 4 audio files; newest 2026-12-25T11:00:00.000Z; /WAVI_FIXTURE/Glass Harbor/Stems",
+            "check | sample rate | pass | measured 44.1 kHz (all 4) | threshold every stem at the same sample rate",
+            "check | bit depth | pass | measured 16-bit (all 4) | threshold every stem at the same bit depth",
+            "check | length | pass | measured 4.000 s (all 4) | threshold every stem the same length, within 1 ms",
+            "check | start | pass | measured leading silence 0.0 s on all 4; 4 stems start within 50 ms | threshold flagged only when every stem has more than 50 ms of leading silence; differing starts are normal",
+            "check | clipping | pass | measured no clip runs in 4 measured stems | threshold no runs of 3 or more full-scale samples in any stem",
+            "check | silent stems | pass | measured quietest peak -10.5 dBFS | threshold every stem peaks at or above -60 dBFS",
+            "check | duplicate names | pass | measured 4 distinct names | threshold every name distinct, ignoring case, punctuation, extension and copy markers",
+            "check | file names | pass | measured 4 names portable | threshold no / \\ : * ? \" < > | or control characters, no leading dot, 100 characters or fewer",
+            "stem | /WAVI_FIXTURE/Glass Harbor/Stems/Bass.wav | WAV 16-bit, 44100 Hz, stereo, 4.000 s (176400 frames) | sample peak -10.5 dBFS | leading silence 0.000 s | clip runs 0",
+            "stem | /WAVI_FIXTURE/Glass Harbor/Stems/Drums.wav | WAV 16-bit, 44100 Hz, stereo, 4.000 s (176400 frames) | sample peak -10.5 dBFS | leading silence 0.000 s | clip runs 0",
+            "stem | /WAVI_FIXTURE/Glass Harbor/Stems/Lead Vocal.wav | WAV 16-bit, 44100 Hz, stereo, 4.000 s (176400 frames) | sample peak -10.5 dBFS | leading silence 0.000 s | clip runs 0",
+            "stem | /WAVI_FIXTURE/Glass Harbor/Stems/Vocal Double.wav | WAV 16-bit, 44100 Hz, stereo, 4.000 s (176400 frames) | sample peak -10.5 dBFS | leading silence 0.000 s | clip runs 0"
+          ],
+          "projectId": "p1",
+          "summary": "Checked 4 stems in “Stems”: the only stem set (named like a stem folder, 4 audio files), newest file modified Dec 25, 2026, 11:00 AM. All 8 checks pass. All 4 measured stems are stereo. Measured from the files; Wavi does not judge the mix.",
+          "tool": "check_stems"
+        },
+        "status": "verified"
+      },
+      "tool": "check_stems"
+    },
+    {
+      "arguments": {
+        "author": "Bob",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "collaborator_activity.bob_not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No published review notes from Bob in this project.",
+        "status": "not_found"
+      },
+      "tool": "collaborator_activity"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "collaborator_activity.maya",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "collaborator": "Maya",
+          "evidence": [
+            "c1"
+          ],
+          "projectId": "p1",
+          "summary": "Maya left 1 review note: v4 at 0:12: “vocal too loud in the chorus”. Wavi sees Maya’s published notes and verified Room contributions, not edits made inside the session.",
+          "tool": "collaborator_activity"
+        },
+        "status": "verified"
+      },
+      "tool": "collaborator_activity"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "collaborator_activity.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Published review notes are unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "collaborator_activity"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "reference": "Nonexistent Song"
+      },
+      "confirming": false,
+      "id": "compare_mix_to_reference.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No indexed audio in Studio’s library matches “Nonexistent Song”. The reference has to be a file Studio has indexed (a project or sample folder); add its folder to Studio first.",
+        "status": "not_found"
+      },
+      "tool": "compare_mix_to_reference"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "reference": "Reference Track"
+      },
+      "confirming": false,
+      "id": "compare_mix_to_reference.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "picked | the newest of 2 indexed renders; name says “mix”; modified 2026-12-25T14:10:00.000Z",
+            "reference | /WAVI_FIXTURE/Library/References/Reference Track.wav",
+            "integrated delta | -4.56 LU (mix -10.02 LUFS, reference -5.46 LUFS)",
+            "true peak delta | -4.68 dB (mix -9.12 dBTP, reference -4.44 dBTP)",
+            "loudness range | mix 0.00 LU, reference 0.00 LU",
+            "band deltas (loudness matched) | low end (below 120 Hz) -6.8 dB, low-mids (120 to 500 Hz) +0.1 dB, mids (500 Hz to 2 kHz) +7.0 dB, upper mids (2 to 6 kHz) +4.7 dB, highs (above 6 kHz) +3.8 dB",
+            "correlation | mix 1.00, reference 1.00, difference 0.00",
+            "mix file | /WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "mix integrated | -10.02 LUFS (ITU-R BS.1770-4, gated)",
+            "mix short-term max | -10.02 LUFS (3 s)",
+            "mix momentary max | -10.02 LUFS (400 ms)",
+            "mix loudness range | 0.00 LU (EBU Tech 3342)",
+            "mix sample peak | -9.12 dBFS",
+            "mix true peak | -9.12 dBTP (4x oversampled)",
+            "mix clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "mix dc offset | L 0.00000, R 0.00000",
+            "mix stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "mix bands | low end (below 120 Hz) -21.1 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) -28.5 dB, upper mids (2 to 6 kHz) -75.3 dB, highs (above 6 kHz) -88.7 dB (share of total energy, mid signal)",
+            "reference file | /WAVI_FIXTURE/Library/References/Reference Track.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "reference integrated | -5.46 LUFS (ITU-R BS.1770-4, gated)",
+            "reference short-term max | -5.46 LUFS (3 s)",
+            "reference momentary max | -5.46 LUFS (400 ms)",
+            "reference loudness range | 0.00 LU (EBU Tech 3342)",
+            "reference sample peak | -4.44 dBFS",
+            "reference true peak | -4.44 dBTP (4x oversampled)",
+            "reference clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "reference dc offset | L 0.00000, R 0.00000",
+            "reference stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "reference bands | low end (below 120 Hz) -14.3 dB, low-mids (120 to 500 Hz) -0.2 dB, mids (500 Hz to 2 kHz) -35.5 dB, upper mids (2 to 6 kHz) -80.0 dB, highs (above 6 kHz) -92.5 dB (share of total energy, mid signal)"
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Picked Glass Harbor Mix v5.wav: the newest of 2 indexed renders (name says “mix”), modified Dec 25, 2026, 2:10 PM. Compared with Reference Track.wav. Your mix is 4.6 LU quieter than the reference (-10.0 vs -5.5 LUFS). Its true peak is 4.7 dB lower (-9.1 vs -4.4 dBTP). With loudness matched, your mix has 7.0 dB more mids (500 Hz to 2 kHz), 6.8 dB less low end (below 120 Hz), 4.7 dB more upper mids (2 to 6 kHz). A reference comparison shows differences, not which is better.",
+          "tool": "compare_mix_to_reference"
+        },
+        "status": "verified"
+      },
+      "tool": "compare_mix_to_reference"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "compare_mix_versions.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No render found in Empty Room. Version compare looks for indexed audio named mix, mixdown, master, bounce or final (or in a Bounces folder), like “Empty Room v2.wav”. Bounce the versions into the project folder, then ask again.",
+        "status": "not_found"
+      },
+      "tool": "compare_mix_versions"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "compare_mix_versions.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "picked | to Glass Harbor Mix v5.wav (v5); from Glass Harbor Mix v4.wav (v4); newest and the one before it; ordered by version number",
+            "versions | “Glass Harbor”: v4 Glass Harbor Mix v4.wav (modified 2026-12-25T12:50:00.000Z; name says “mix”), v5 Glass Harbor Mix v5.wav (modified 2026-12-25T14:10:00.000Z; name says “mix”)",
+            "integrated delta | -3.10 LU (to -10.02 LUFS, from -6.92 LUFS; same below 0.5 LU)",
+            "true peak delta | -3.10 dB (to -9.12 dBTP, from -6.02 dBTP; same below 0.5 dB)",
+            "loudness range delta | 0.00 LU (to 0.00 LU, from 0.00 LU; same below 1 LU)",
+            "plr delta | -0.00 dB (to 0.90 dB, from 0.90 dB; true peak minus integrated; same below 1 dB)",
+            "clip runs | to 0, from 0",
+            "band deltas (loudness matched) | low end (below 120 Hz) +0.0 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) +0.0 dB, upper mids (2 to 6 kHz) +0.0 dB, highs (above 6 kHz) +1.9 dB",
+            "duration | to 30.00 s, from 30.00 s, delta 0.00 s (flagged above 1 s)",
+            "correlation | to 1.00, from 1.00, delta 0.00",
+            "to file | /WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "to integrated | -10.02 LUFS (ITU-R BS.1770-4, gated)",
+            "to short-term max | -10.02 LUFS (3 s)",
+            "to momentary max | -10.02 LUFS (400 ms)",
+            "to loudness range | 0.00 LU (EBU Tech 3342)",
+            "to sample peak | -9.12 dBFS",
+            "to true peak | -9.12 dBTP (4x oversampled)",
+            "to clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "to dc offset | L 0.00000, R 0.00000",
+            "to stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "to bands | low end (below 120 Hz) -21.1 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) -28.5 dB, upper mids (2 to 6 kHz) -75.3 dB, highs (above 6 kHz) -88.7 dB (share of total energy, mid signal)",
+            "from file | /WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v4.wav | WAV 16-bit integer, 44100 Hz, stereo, 0:30 (1323000 frames)",
+            "from integrated | -6.92 LUFS (ITU-R BS.1770-4, gated)",
+            "from short-term max | -6.92 LUFS (3 s)",
+            "from momentary max | -6.92 LUFS (400 ms)",
+            "from loudness range | 0.00 LU (EBU Tech 3342)",
+            "from sample peak | -6.02 dBFS",
+            "from true peak | -6.02 dBTP (4x oversampled)",
+            "from clipping | 0 samples in 0 runs of 2 or more full-scale samples",
+            "from dc offset | L 0.00000, R 0.00000",
+            "from stereo | correlation 1.00; side none relative to mid; effectively mono: yes",
+            "from bands | low end (below 120 Hz) -21.1 dB, low-mids (120 to 500 Hz) 0.0 dB, mids (500 Hz to 2 kHz) -28.5 dB, upper mids (2 to 6 kHz) -75.3 dB, highs (above 6 kHz) -90.6 dB (share of total energy, mid signal)"
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Bounces/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "v5 is 3.1 LU quieter than v4, with about the same peak-to-loudness ratio. Highs are up 1.9 dB. Compared Glass Harbor Mix v5.wav with Glass Harbor Mix v4.wav: the newest of 2 indexed versions of “Glass Harbor” and the one just before it, ordered by version number. Integrated loudness went from -6.9 to -10.0 LUFS (-3.1 LU). True peak went from -6.0 to -9.1 dBTP (-3.1 dB). Loudness range is about the same (0.0 and 0.0 LU). Peak-to-loudness ratio (true peak minus integrated loudness) is about the same (0.9 and 0.9 dB). Neither has clip runs. With loudness matched, v5 has 1.9 dB more highs (above 6 kHz). Same length within 1 s (0:30). Stereo correlation is about the same (1.00 and 1.00). These are measurements; Wavi does not judge which version sounds better.",
+          "tool": "compare_mix_versions"
+        },
+        "status": "verified"
+      },
+      "tool": "compare_mix_versions"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-1",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "create_private_link.confirmed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "link-fixture-1"
+          ],
+          "projectId": "p1",
+          "summary": "Created an invite-only Project Link for Glass Harbor. No invitations were sent.",
+          "tool": "create_private_link"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "links",
+      "tool": "create_private_link"
+    },
+    {
+      "arguments": {
+        "expiresAt": "2026-12-25T09:00:00.000Z",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "create_private_link.denied_past_expiry",
+      "outcome": "refused",
+      "result": {
+        "reason": "Provide a future expiry timestamp.",
+        "status": "denied"
+      },
+      "tool": "create_private_link"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-1",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "create_private_link.expired",
+      "outcome": "refused",
+      "result": {
+        "reason": "Approval expired or was already used. Request a new preview.",
+        "status": "expired"
+      },
+      "stubbedDependency": "links",
+      "tool": "create_private_link"
+    },
+    {
+      "arguments": {
+        "allowDownload": "false",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "create_private_link.preview",
+      "outcome": "approval",
+      "result": {
+        "approval": {
+          "summary": "Create an invite-only Project Link for Glass Harbor? Studio would publish Glass Harbor Mix v5.wav as a private review version. Streaming and comments enabled; downloads disabled; no expiry. No invitations will be sent.",
+          "token": "approval-token-1"
+        },
+        "status": "preview"
+      },
+      "stubbedDependency": "links",
+      "tool": "create_private_link"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "cross_daw_blockers.all_targets",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "manifest:2026-12-25T15:00:00.000Z",
+            "fl-studio:stems",
+            "reaper:stems",
+            "logic:stems",
+            "pro-tools:stems"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor is an Ableton Live project. Another DAW can’t open the Ableton Live file; Wavi hands off stems instead of converting it. FL Studio: stems, MIDI and tempo only. REAPER: stems, MIDI and tempo only. Logic Pro: stems, MIDI and tempo only. Pro Tools: stems, MIDI and tempo only. Lost in a handoff: plugin instances and their settings, automation curves, mixer routing, sends and bus structure and clip/arrangement edits beyond the rendered audio. Fix first: Lead Vox 0001.wav, Harmony_Maya_v2.wav and Soothe2 (oeksound) are missing.",
+          "tool": "cross_daw_blockers"
+        },
+        "status": "verified"
+      },
+      "tool": "cross_daw_blockers"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "targetDaw": "fl-studio"
+      },
+      "confirming": false,
+      "id": "cross_daw_blockers.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "manifest:2026-12-25T15:00:00.000Z",
+            "fl-studio:stems"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor is an Ableton Live project. Another DAW can’t open the Ableton Live file; Wavi hands off stems instead of converting it. FL Studio: stems, MIDI and tempo only. Lost in a handoff: plugin instances and their settings, automation curves, mixer routing, sends and bus structure and clip/arrangement edits beyond the rendered audio. Fix first: Lead Vox 0001.wav, Harmony_Maya_v2.wav and Soothe2 (oeksound) are missing.",
+          "tool": "cross_daw_blockers"
+        },
+        "status": "verified"
+      },
+      "tool": "cross_daw_blockers"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "diff_versions.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "Two confirmed project versions are required.",
+        "status": "not_found"
+      },
+      "tool": "diff_versions"
+    },
+    {
+      "arguments": {
+        "firstVersionId": "ver-4",
+        "projectId": "p1",
+        "secondVersionId": "ver-4"
+      },
+      "confirming": false,
+      "id": "diff_versions.same_version",
+      "outcome": "refused",
+      "result": {
+        "reason": "Choose two different versions.",
+        "status": "denied"
+      },
+      "tool": "diff_versions"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "since": "2026-12-25T12:00:00.000Z"
+      },
+      "confirming": false,
+      "id": "diff_versions.since",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "ver-3",
+            "ver-4"
+          ],
+          "projectId": "p1",
+          "summary": "Indexed version comparison for Glass Harbor: Version 3 (Dec 25, 2026, 9:00 AM, 47 KB) → Version 4 (Dec 25, 2026, 2:00 PM, 47 KB). The project-file checksums differ. Track/plugin edits are not available.",
+          "tool": "diff_versions"
+        },
+        "status": "verified"
+      },
+      "tool": "diff_versions"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "diff_versions.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "ver-3",
+            "ver-4"
+          ],
+          "projectId": "p1",
+          "summary": "Indexed version comparison for Glass Harbor: Version 3 (Dec 25, 2026, 9:00 AM, 47 KB) → Version 4 (Dec 25, 2026, 2:00 PM, 47 KB). The project-file checksums differ. Track/plugin edits are not available.",
+          "tool": "diff_versions"
+        },
+        "status": "verified"
+      },
+      "tool": "diff_versions"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "download_activity.unsupported",
+      "outcome": "refused",
+      "result": {
+        "evidence": [
+          "link-fixture-1"
+        ],
+        "reason": "Downloader identities are not exposed by Link Insights. Verified: 1 recorded downloads across 1 Project Link(s).",
+        "status": "unsupported"
+      },
+      "stubbedDependency": "links",
+      "tool": "download_activity"
+    },
+    {
+      "arguments": {
+        "author": "Bob",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "draft_note_reply.bob_not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "Bob has no open note on Glass Harbor that Wavi can see. Notes marked resolved and your own notes are left out, and when the server doesn’t say whether a note is resolved, only notes on the newest published version count.",
+        "status": "not_found"
+      },
+      "tool": "draft_note_reply"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "draft_note_reply.maya",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "collaborator": "Maya",
+          "draft": "Hey Maya, thanks for the note at 0:12 on v4. In Glass Harbor Mix v5, that section (0:00 to 0:24) measures 3.1 LU quieter than v4. Can you give it a listen when I send it over? What do you think about “vocal too loud in the chorus” now?",
+          "evidence": [
+            "note | Maya | published v4 | 0:12 “vocal too loud in the chorus”",
+            "measured | Glass Harbor Mix v5.wav against Glass Harbor Mix v4.wav, the file Studio published as v4 | 0:00 to 0:24 | loudness -3.1 LU, true peak -3.1 dB",
+            "not claimed | Wavi measures the whole mix, so the draft does not say which instrument changed or that the note is fixed.",
+            "not sent | Wavi has no way to reply to a published review note; copy the draft and send it yourself. Draft only. Wavi didn’t send it."
+          ],
+          "projectId": "p1",
+          "summary": "Draft reply to Maya, from what Wavi measured around the note: “Hey Maya, thanks for the note at 0:12 on v4. In Glass Harbor Mix v5, that section (0:00 to 0:24) measures 3.1 LU quieter than v4. Can you give it a listen when I send it over? What do you think about “vocal too loud in the chorus” now?” Draft only. Wavi didn’t send it.",
+          "tool": "draft_note_reply"
+        },
+        "status": "verified"
+      },
+      "tool": "draft_note_reply"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "draft_note_reply.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Reply drafts are unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "draft_note_reply"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "find_latest_version.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No confirmed project version is indexed.",
+        "status": "not_found"
+      },
+      "tool": "find_latest_version"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "find_latest_version.signed_out",
+      "outcome": "refused",
+      "result": {
+        "reason": "Sign in to Wavi Studio first.",
+        "status": "denied"
+      },
+      "tool": "find_latest_version"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "find_latest_version.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "ver-4"
+          ],
+          "projectId": "p1",
+          "summary": "Latest indexed version of Glass Harbor: Version 4, Dec 25, 2026, 2:00 PM.",
+          "tool": "find_latest_version"
+        },
+        "status": "verified"
+      },
+      "tool": "find_latest_version"
+    },
+    {
+      "arguments": {
+        "projectId": "p-missing"
+      },
+      "confirming": false,
+      "id": "find_latest_version.unknown_project",
+      "outcome": "refused",
+      "result": {
+        "reason": "Project not found in this Studio library.",
+        "status": "not_found"
+      },
+      "tool": "find_latest_version"
+    },
+    {
+      "arguments": {
+        "author": "Bob",
+        "projectId": "p1",
+        "track": "Harmony"
+      },
+      "confirming": false,
+      "id": "find_room_contribution.bob_not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No matching contribution in this pinned Room.",
+        "status": "not_found"
+      },
+      "tool": "find_room_contribution"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p1",
+        "track": "Harmony"
+      },
+      "confirming": false,
+      "id": "find_room_contribution.maya",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "collaborator": "Maya",
+          "evidence": [
+            "pin-v1",
+            "0f6b2c9e-1111-4222-8333-444455556666",
+            "b6e63fafe93ef785fcd21150b61836810c7f4a4bfbef7fbc0964c97ad00a2f2e"
+          ],
+          "filePath": "/WAVI_FIXTURE/Studio/room-receipts/wav-1/Harmony _Maya_.wav",
+          "projectId": "p1",
+          "summary": "Found Harmony (Maya).wav from Maya in pinned mix v1. WAV checksum verified.",
+          "tool": "find_room_contribution"
+        },
+        "status": "verified"
+      },
+      "tool": "find_room_contribution"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p2",
+        "track": "Harmony"
+      },
+      "confirming": false,
+      "id": "find_room_contribution.unbound_room",
+      "outcome": "refused",
+      "result": {
+        "reason": "Open and bind the pinned Room first.",
+        "status": "unavailable"
+      },
+      "tool": "find_room_contribution"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "role": "kick"
+      },
+      "confirming": false,
+      "id": "find_samples.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "/WAVI_FIXTURE/Library/Samples/Kick Punchy 92 BPM.wav | score 65 | tagged kick in Studio (observed: role column); tempo 92 matches (observed: Studio audio analysis)"
+          ],
+          "projectId": "p1",
+          "summary": "1 kick sample from your library fits Glass Harbor (tempo 92 BPM, observed): Kick Punchy 92 BPM.wav. 1 more matches the role but clashes with the session key or tempo. Session key unavailable: Live 12 Sets often omit KeySignature, so key is usually unavailable. Files already in this project are left out. Nothing was downloaded or generated.",
+          "tool": "find_samples"
+        },
+        "status": "verified"
+      },
+      "tool": "find_samples"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "find_samples.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "The local sample index is unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "find_samples"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "role": "kazoo"
+      },
+      "confirming": false,
+      "id": "find_samples.unknown_role",
+      "outcome": "refused",
+      "result": {
+        "reason": "Wavi does not know the sample role “kazoo”. Try kick, snare, clap, hat, perc, 808, bass, vocal, chop, pad, fx, loop or one-shot.",
+        "status": "not_found"
+      },
+      "tool": "find_samples"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "role": "vocal"
+      },
+      "confirming": false,
+      "id": "find_stem.ambiguous",
+      "outcome": "clarify",
+      "result": {
+        "reason": "Which stem? Lead Vocal.wav, Vocal Double.wav.",
+        "status": "ambiguous"
+      },
+      "tool": "find_stem"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "role": "kazoo"
+      },
+      "confirming": false,
+      "id": "find_stem.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No indexed stem matches that role.",
+        "status": "not_found"
+      },
+      "tool": "find_stem"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "role": "bass"
+      },
+      "confirming": false,
+      "id": "find_stem.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "f-stem-1"
+          ],
+          "projectId": "p1",
+          "summary": "Found Bass.wav in Glass Harbor (indexed stem).",
+          "tool": "find_stem"
+        },
+        "status": "verified"
+      },
+      "tool": "find_stem"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "link_listener_analytics.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "link-fixture-1"
+          ],
+          "projectId": "p1",
+          "summary": "Project Link link-fixture-1: 3 plays, 1 download.",
+          "tool": "link_listener_analytics"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "links",
+      "tool": "link_listener_analytics"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "link_listener_analytics.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Link Insights is not connected.",
+        "status": "unavailable"
+      },
+      "tool": "link_listener_analytics"
+    },
+    {
+      "arguments": {},
+      "confirming": false,
+      "id": "list_recent_projects.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "p1"
+          ],
+          "projectId": "",
+          "summary": "Indexed projects modified this week: Glass Harbor.",
+          "tool": "list_recent_projects"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "recentProjects",
+      "tool": "list_recent_projects"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "role": "kazoo"
+      },
+      "confirming": false,
+      "id": "list_stems.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No indexed stem matches that role.",
+        "status": "not_found"
+      },
+      "tool": "list_stems"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "role": "vocal"
+      },
+      "confirming": false,
+      "id": "list_stems.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "f-stem-3",
+            "f-stem-4"
+          ],
+          "projectId": "p1",
+          "summary": "Indexed vocal stems in Glass Harbor: Lead Vocal.wav, Vocal Double.wav.",
+          "tool": "list_stems"
+        },
+        "status": "verified"
+      },
+      "tool": "list_stems"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "list_unresolved_comments.unsupported",
+      "outcome": "refused",
+      "result": {
+        "reason": "The desktop review-note contract does not expose whether comments are resolved. Open the project’s review notes instead.",
+        "status": "unsupported"
+      },
+      "tool": "list_unresolved_comments"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "missing_dependencies.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "manifest:2026-12-25T15:00:00.000Z",
+            "audio-reference:Lead Vox 0001.wav",
+            "audio-reference:Harmony_Maya_v2.wav",
+            "plugin:Soothe2 (oeksound)"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor: Likely missing plugins: Soothe2 (oeksound). No installed plug-in bundle matches their names. Missing files: Lead Vox 0001.wav and Harmony_Maya_v2.wav.",
+          "tool": "missing_dependencies"
+        },
+        "status": "verified"
+      },
+      "tool": "missing_dependencies"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "missing_dependencies.unreadable_set",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "manifest:2026-12-25T15:00:00.000Z"
+          ],
+          "projectId": "p2",
+          "summary": "Empty Room: nothing missing. 0 plugins checked against installed bundles, every referenced file found.",
+          "tool": "missing_dependencies"
+        },
+        "status": "verified"
+      },
+      "tool": "missing_dependencies"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "next_fixes.empty",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [],
+          "projectId": "p2",
+          "summary": "Nothing open in Empty Room that Wavi has measured this session. Not checked: the project was not re-read for missing plugins or files; no stem export checked yet; no bounce measured yet. The log covers only this run of Studio.",
+          "tool": "next_fixes"
+        },
+        "status": "verified"
+      },
+      "tool": "next_fixes"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "next_fixes.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "1 | notes | Maya | published v4 | 0:12 “vocal too loud in the chorus” | not marked resolved in the published review notes | 1:30 PM | next: Play from 0:12 in Glass Harbor",
+            "2 | missing | Glass Harbor.als | Soothe2 | from the last save Studio read, not re-read now; a plugin counts as missing when no installed plugin matches its name | 2:00 PM | next: Which plugins am I missing?"
+          ],
+          "projectId": "p1",
+          "summary": "2 things to fix in Glass Harbor, from what Wavi measured and the notes it read this session, most urgent first: 1. Maya's note on published v4 (0:12 “vocal too loud in the chorus”). Next: Play from 0:12 in Glass Harbor. 2. Glass Harbor.als saved with 1 missing item: Soothe2. Next: Which plugins am I missing? Not checked: no stem export checked yet; no bounce measured yet. The log covers only this run of Studio.",
+          "tool": "next_fixes"
+        },
+        "status": "verified"
+      },
+      "tool": "next_fixes"
+    },
+    {
+      "arguments": {
+        "author": "Bob",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "note_followup.bob_not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "Bob has no open note on Glass Harbor that Wavi can see. Notes marked resolved and your own notes are left out, and when the server doesn’t say whether a note is resolved, only notes on the newest published version count.",
+        "status": "not_found"
+      },
+      "tool": "note_followup"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "note_followup.maya",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "collaborator": "Maya",
+          "evidence": [
+            "note | Maya | published v4 | 0:12 “vocal too loud in the chorus” | not marked resolved in the published review notes",
+            "published render | Glass Harbor Mix v4.wav | sha256 174cd548db3b matches what Studio published as v4 at 1:00 PM",
+            "newer render | Glass Harbor Mix v5.wav | sha256 6a5a0cdadde3 | modified at 2:10 PM",
+            "stretch | 0:00 to 0:24 (24.0 s) | the note's moment plus or minus 12 s",
+            "Glass Harbor Mix v4.wav | 0:00 to 0:24 | -6.9 LUFS integrated over the stretch, short-term max -6.9 LUFS, true peak -6.0 dBTP",
+            "Glass Harbor Mix v5.wav | 0:00 to 0:24 | -10.0 LUFS integrated over the stretch, short-term max -10.0 LUFS, true peak -9.1 dBTP",
+            "Measurements of the whole mix over that stretch. Wavi can’t hear individual instruments; listen to confirm. Wavi does not mark notes resolved."
+          ],
+          "projectId": "p1",
+          "summary": "Maya's note on published v4 at 0:12: “vocal too loud in the chorus”. Around 0:12 (0:00 to 0:24), Glass Harbor Mix v5.wav is 3.1 LU quieter than Glass Harbor Mix v4.wav, the file Studio published as v4, and its true peak is 3.1 dB lower. Wavi can’t hear individual instruments; listen to confirm. Next: Play from 0:12 in Glass Harbor.",
+          "tool": "note_followup"
+        },
+        "status": "verified"
+      },
+      "tool": "note_followup"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "note_followup.no_notes",
+      "outcome": "refused",
+      "result": {
+        "reason": "Collaborators have no open note on Empty Room that Wavi can see. Notes marked resolved and your own notes are left out, and when the server doesn’t say whether a note is resolved, only notes on the newest published version count.",
+        "status": "not_found"
+      },
+      "tool": "note_followup"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "note_followup.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Note follow-up is unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "note_followup"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "note_followup.unnamed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "collaborator": "Maya",
+          "evidence": [
+            "note | Maya | published v4 | 0:12 “vocal too loud in the chorus” | not marked resolved in the published review notes",
+            "published render | Glass Harbor Mix v4.wav | sha256 174cd548db3b matches what Studio published as v4 at 1:00 PM",
+            "newer render | Glass Harbor Mix v5.wav | sha256 6a5a0cdadde3 | modified at 2:10 PM",
+            "stretch | 0:00 to 0:24 (24.0 s) | the note's moment plus or minus 12 s",
+            "Glass Harbor Mix v4.wav | 0:00 to 0:24 | -6.9 LUFS integrated over the stretch, short-term max -6.9 LUFS, true peak -6.0 dBTP",
+            "Glass Harbor Mix v5.wav | 0:00 to 0:24 | -10.0 LUFS integrated over the stretch, short-term max -10.0 LUFS, true peak -9.1 dBTP",
+            "Measurements of the whole mix over that stretch. Wavi can’t hear individual instruments; listen to confirm. Wavi does not mark notes resolved."
+          ],
+          "projectId": "p1",
+          "summary": "Maya's note on published v4 at 0:12: “vocal too loud in the chorus”. Around 0:12 (0:00 to 0:24), Glass Harbor Mix v5.wav is 3.1 LU quieter than Glass Harbor Mix v4.wav, the file Studio published as v4, and its true peak is 3.1 dB lower. Wavi can’t hear individual instruments; listen to confirm. Next: Play from 0:12 in Glass Harbor.",
+          "tool": "note_followup"
+        },
+        "status": "verified"
+      },
+      "tool": "note_followup"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "open_in_ableton.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "Glass Harbor.als"
+          ],
+          "projectId": "p1",
+          "summary": "Ableton Live confirmed the active set: Glass Harbor.als.",
+          "tool": "open_in_ableton"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "openAbleton",
+      "tool": "open_in_ableton"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "open_in_ableton.unsupported",
+      "outcome": "refused",
+      "result": {
+        "reason": "Open the indexed .als file in Ableton Live and enable the Wavi control surface.",
+        "status": "unsupported"
+      },
+      "tool": "open_in_ableton"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-2",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "prepare_fl_studio_package.confirmed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "/WAVI_FIXTURE/Glass Harbor/Wavi Handoff/FL Studio"
+          ],
+          "projectId": "p1",
+          "summary": "Verified local FL Studio handoff: 4 assets in /WAVI_FIXTURE/Glass Harbor/Wavi Handoff/FL Studio. Nothing was shared.",
+          "tool": "prepare_fl_studio_package"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "package",
+      "tool": "prepare_fl_studio_package"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "prepare_fl_studio_package.preview",
+      "outcome": "approval",
+      "result": {
+        "approval": {
+          "summary": "Prepare a local portable package for Glass Harbor for an FL Studio collaborator? Studio writes a separate folder; it does not share files or convert a project to .flp.",
+          "token": "approval-token-2"
+        },
+        "status": "preview"
+      },
+      "tool": "prepare_fl_studio_package"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "prepare_fl_studio_package.preview_without_builder",
+      "outcome": "approval",
+      "result": {
+        "approval": {
+          "summary": "Prepare a local portable package for Glass Harbor for an FL Studio collaborator? Studio writes a separate folder; it does not share files or convert a project to .flp.",
+          "token": "approval-token-3"
+        },
+        "status": "preview"
+      },
+      "tool": "prepare_fl_studio_package"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-3",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "prepare_fl_studio_package.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Studio could not verify a handoff with assets. A partial folder may exist.",
+        "status": "unavailable"
+      },
+      "tool": "prepare_fl_studio_package"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-5",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "prepare_send_package.bob_confirmed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "folder | Wavi Outbox/2026-12-25 Bob",
+            "Glass Harbor Mix v5.wav | 5292044 bytes | sha256 6a5a0cdadde322317b4f8df4d4ef4a4906e24504b7c2c4d8251296d8d1673a5e",
+            "Send checklist.txt | 762 bytes | sha256 4a1a3fd6d12bd96680d5dc18272e0144b5799f2bcd7a19ba328ec2eebe42a1ff",
+            "copy verified | Glass Harbor Mix v5.wav sha256 6a5a0cdadde322317b4f8df4d4ef4a4906e24504b7c2c4d8251296d8d1673a5e matches the original: the original was hashed before copying and the copy after",
+            "not sent | Nothing was sent. Nothing was uploaded or published, and the original was not moved or changed."
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Wavi Outbox/2026-12-25 Bob/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Prepared Glass Harbor Mix v5.wav for Bob in Wavi Outbox. Nothing was sent. The copy’s sha256 matches the original (6a5a0cdadde3). Wavi Outbox/2026-12-25 Bob holds Glass Harbor Mix v5.wav, Send checklist.txt.",
+          "tool": "prepare_send_package"
+        },
+        "status": "verified"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "author": "Bob",
+        "projectId": "p1",
+        "version": "5"
+      },
+      "confirming": false,
+      "id": "prepare_send_package.bob_preview",
+      "outcome": "approval",
+      "result": {
+        "approval": {
+          "document": "folder | Wavi Outbox/2026-12-25 Bob/\nGlass Harbor Mix v5.wav | copy of the newest full render | 5.3 MB (5292044 bytes) | sha256 6a5a0cdadde3\nSend checklist.txt | 762 bytes:\nSend checklist for Glass Harbor Mix v5.wav (Glass Harbor), from Wavi Studio on Dec 25, 2026, 3:00 PM.\n\nGlass Harbor Mix v5.wav: 2 things to check before you send.\nLevels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule).\nFormat: clean. 16-bit, 44.1 kHz, stereo.\nCollaborator notes: to check. Wavi found no notes from Bob on Glass Harbor; open notes to check on published v4: Maya.\nMissing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2.\nPublished: Not published from this Studio yet.\nWavi can’t hear individual instruments and never says a note is fixed.\nWavi didn’t send or publish anything.\n\nWavi prepared this folder on this computer. Nothing was sent or uploaded.\n\nnot included | Reply draft.txt | Bob has no open note on Glass Harbor that Wavi can see. Notes marked resolved and your own notes are left out, and when the server doesn’t say whether a note is resolved, only notes on the newest published version count",
+          "summary": "Prepare Glass Harbor Mix v5.wav for Bob in Glass Harbor’s project folder? Studio would create Wavi Outbox/2026-12-25 Bob/ with 2 files: Glass Harbor Mix v5.wav (a copy of the newest full render, 5.3 MB; the original is not moved or changed), Send checklist.txt. No Reply draft.txt: Bob has no open note on Glass Harbor that Wavi can see. Notes marked resolved and your own notes are left out, and when the server doesn’t say whether a note is resolved, only notes on the newest published version count. Send check: Glass Harbor Mix v5.wav: 2 things to check before you send. Nothing is sent or uploaded.",
+          "token": "approval-token-5"
+        },
+        "status": "preview"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-4",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "prepare_send_package.maya_confirmed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "collaborator": "Maya",
+          "evidence": [
+            "folder | Wavi Outbox/2026-12-25 Maya",
+            "Glass Harbor Mix v5.wav | 5292044 bytes | sha256 6a5a0cdadde322317b4f8df4d4ef4a4906e24504b7c2c4d8251296d8d1673a5e",
+            "Reply draft.txt | 240 bytes | sha256 027a0d3de424fe1b848e6982ca553a7cfea985a1f13e62c9428b93de1f1ffe7a",
+            "Send checklist.txt | 828 bytes | sha256 8099f533c0d05a359fa9f4cf039935c8835ad2e09e2b04b06c8dd56792fbe9f8",
+            "copy verified | Glass Harbor Mix v5.wav sha256 6a5a0cdadde322317b4f8df4d4ef4a4906e24504b7c2c4d8251296d8d1673a5e matches the original: the original was hashed before copying and the copy after",
+            "not sent | Nothing was sent. Nothing was uploaded or published, and the original was not moved or changed."
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Wavi Outbox/2026-12-25 Maya/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Prepared Glass Harbor Mix v5.wav for Maya in Wavi Outbox. Nothing was sent. The copy’s sha256 matches the original (6a5a0cdadde3). Wavi Outbox/2026-12-25 Maya holds Glass Harbor Mix v5.wav, Reply draft.txt, Send checklist.txt.",
+          "tool": "prepare_send_package"
+        },
+        "status": "verified"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p1",
+        "version": "5"
+      },
+      "confirming": false,
+      "id": "prepare_send_package.maya_preview",
+      "outcome": "approval",
+      "result": {
+        "approval": {
+          "document": "folder | Wavi Outbox/2026-12-25 Maya/\nGlass Harbor Mix v5.wav | copy of the newest full render | 5.3 MB (5292044 bytes) | sha256 6a5a0cdadde3\nReply draft.txt | 240 bytes:\nHey Maya, thanks for the note at 0:12 on v4. In Glass Harbor Mix v5, that section (0:00 to 0:24) measures 3.1 LU quieter than v4. Can you give it a listen when I send it over? What do you think about “vocal too loud in the chorus” now?\n\nSend checklist.txt | 828 bytes:\nSend checklist for Glass Harbor Mix v5.wav (Glass Harbor), from Wavi Studio on Dec 25, 2026, 3:00 PM.\n\nGlass Harbor Mix v5.wav: 2 things to check before you send it to Maya.\nLevels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule).\nFormat: clean. 16-bit, 44.1 kHz, stereo.\nMaya's notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4.\nMissing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2.\nPublished: Not published from this Studio yet.\nWavi can’t hear individual instruments and never says a note is fixed.\nWavi didn’t send or publish anything.\n\nWavi prepared this folder on this computer. Nothing was sent or uploaded.\n",
+          "summary": "Prepare Glass Harbor Mix v5.wav for Maya in Glass Harbor’s project folder? Studio would create Wavi Outbox/2026-12-25 Maya/ with 3 files: Glass Harbor Mix v5.wav (a copy of the newest full render, 5.3 MB; the original is not moved or changed), Reply draft.txt, Send checklist.txt. Send check: Glass Harbor Mix v5.wav: 2 things to check before you send it to Maya. Nothing is sent or uploaded.",
+          "token": "approval-token-4"
+        },
+        "status": "preview"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-4",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "prepare_send_package.maya_reused_token",
+      "outcome": "refused",
+      "result": {
+        "reason": "Approval expired or was already used. Request a new preview.",
+        "status": "expired"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "prepare_send_package.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No full mix or master of Empty Room is indexed. Bounce the mix into the project folder and ask again.",
+        "status": "not_found"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "prepare_send_package.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Send packages are unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-6",
+        "projectId": "p1"
+      },
+      "confirming": true,
+      "id": "prepare_send_package.unnamed_confirmed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "folder | Wavi Outbox/2026-12-25 Send",
+            "Glass Harbor Mix v5.wav | 5292044 bytes | sha256 6a5a0cdadde322317b4f8df4d4ef4a4906e24504b7c2c4d8251296d8d1673a5e",
+            "Send checklist.txt | 823 bytes | sha256 02f742f3ea118e3ea1a4bf76c376eae482e85aa7fa1b08422f387a170c42860b",
+            "copy verified | Glass Harbor Mix v5.wav sha256 6a5a0cdadde322317b4f8df4d4ef4a4906e24504b7c2c4d8251296d8d1673a5e matches the original: the original was hashed before copying and the copy after",
+            "not sent | Nothing was sent. Nothing was uploaded or published, and the original was not moved or changed."
+          ],
+          "filePath": "/WAVI_FIXTURE/Glass Harbor/Wavi Outbox/2026-12-25 Send/Glass Harbor Mix v5.wav",
+          "projectId": "p1",
+          "summary": "Prepared Glass Harbor Mix v5.wav in Wavi Outbox. Nothing was sent. The copy’s sha256 matches the original (6a5a0cdadde3). Wavi Outbox/2026-12-25 Send holds Glass Harbor Mix v5.wav, Send checklist.txt.",
+          "tool": "prepare_send_package"
+        },
+        "status": "verified"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "prepare_send_package.unnamed_preview",
+      "outcome": "approval",
+      "result": {
+        "approval": {
+          "document": "folder | Wavi Outbox/2026-12-25 Send/\nGlass Harbor Mix v5.wav | copy of the newest full render | 5.3 MB (5292044 bytes) | sha256 6a5a0cdadde3\nSend checklist.txt | 823 bytes:\nSend checklist for Glass Harbor Mix v5.wav (Glass Harbor), from Wavi Studio on Dec 25, 2026, 3:00 PM.\n\nGlass Harbor Mix v5.wav: 2 things to check before you send.\nLevels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule).\nFormat: clean. 16-bit, 44.1 kHz, stereo.\nCollaborator notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4.\nMissing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2.\nPublished: Not published from this Studio yet.\nWavi can’t hear individual instruments and never says a note is fixed.\nWavi didn’t send or publish anything.\n\nWavi prepared this folder on this computer. Nothing was sent or uploaded.\n",
+          "summary": "Prepare Glass Harbor Mix v5.wav in Glass Harbor’s project folder? Studio would create Wavi Outbox/2026-12-25 Send/ with 2 files: Glass Harbor Mix v5.wav (a copy of the newest full render, 5.3 MB; the original is not moved or changed), Send checklist.txt. Send check: Glass Harbor Mix v5.wav: 2 things to check before you send. Nothing is sent or uploaded.",
+          "token": "approval-token-6"
+        },
+        "status": "preview"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "approvalToken": "approval-token-4",
+        "projectId": "p2"
+      },
+      "confirming": true,
+      "id": "prepare_send_package.wrong_project_token",
+      "outcome": "refused",
+      "result": {
+        "reason": "The approval does not match this session and project.",
+        "status": "denied"
+      },
+      "tool": "prepare_send_package"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "project_summary.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "manifest:2026-12-25T15:00:00.000Z"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor: Ableton Live, 92 BPM, 4 tracks, 3 third-party plugins, 4 indexed stems. 3 things missing: Lead Vox 0001.wav, Harmony_Maya_v2.wav and Soothe2 (oeksound). Latest published version: v4. Review notes from Maya (1). Last verified action: Found Harmony (Maya).wav from Maya in pinned mix v1. WAV checksum verified.",
+          "tool": "project_summary"
+        },
+        "status": "verified"
+      },
+      "tool": "project_summary"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "project_summary.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Project inspection is unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "project_summary"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "recent_insights.empty",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [],
+          "projectId": "p2",
+          "summary": "Wavi has not noticed anything new in Empty Room since Studio started. The log covers only this run of Studio.",
+          "tool": "recent_insights"
+        },
+        "status": "verified"
+      },
+      "tool": "recent_insights"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "recent_insights.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "1:31 PM | review notes | Maya | published v4 | 0:12 “vocal too loud in the chorus” | new since Studio's previous read of the published review notes; text cut at 60 characters",
+            "2:00 PM | saved with missing items | Glass Harbor.als | Soothe2 | a plugin counts as missing when no installed plugin matches its name"
+          ],
+          "projectId": "p1",
+          "summary": "Since 1:31 PM Wavi noticed 2 things in Glass Harbor: Maya left a note on published v4 (0:12 “vocal too loud in the chorus”); saved Glass Harbor.als with 1 missing item. The log covers only this run of Studio.",
+          "tool": "recent_insights"
+        },
+        "status": "verified"
+      },
+      "tool": "recent_insights"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "recent_insights.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Studio’s insight log is unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "recent_insights"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "review_takes.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No takes found in Empty Room. Take Review looks for indexed audio named like “Lead Vox take 3”, “Vox_comp_03”, “Gtr DI 2” or “pass 1”, and leaves out mixes, masters, bounces, stems and references.",
+        "status": "not_found"
+      },
+      "tool": "review_takes"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "review_takes.success",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "summary | measured 3, not measured 0, skipped over cap 0 | clipped 0, too_quiet 1, noisy 0, very_short 0, inconsistent_level 1 | clean 2",
+            "thresholds | clipped: a full-scale run of 3+ samples or true peak above 0 dBTP; too quiet: peak below -18 dBFS; noisy: noise floor above -50 dBFS with at least 10% active; very short: under 2 s; inconsistent level: more than 6 LU from the group median",
+            "group | Lead Vox | 3 measured | median loudness -11.7 LUFS",
+            "take | Lead Vox take 1.wav | source Lead Vox (from file name, inferred) | 4.0 s | peak -8.0 dBFS, true peak -8.0 dBTP, clip runs of 3+ 0 (longest 0), loudness -11.7 LUFS, RMS -11.0 dBFS, noise floor -11.0 dBFS, active 0% | flags: none",
+            "take | Lead Vox take 2.wav | source Lead Vox (from file name, inferred) | 4.0 s | peak -48.0 dBFS, true peak -47.9 dBTP, clip runs of 3+ 0 (longest 0), loudness -51.7 LUFS, RMS -51.0 dBFS, noise floor -51.0 dBFS, active 0% | flags: too_quiet, inconsistent_level",
+            "take | Lead Vox take 3.wav | source Lead Vox (from file name, inferred) | 4.0 s | peak -6.9 dBFS, true peak -6.9 dBTP, clip runs of 3+ 0 (longest 0), loudness -10.7 LUFS, RMS -9.9 dBFS, noise floor -9.9 dBFS, active 0% | flags: none"
+          ],
+          "projectId": "p1",
+          "summary": "Measured 3 takes in Glass Harbor, grouped by source: Lead Vox 3. Too quiet: 1 (Lead Vox take 2). Inconsistent level: 1 (Lead Vox take 2). Clean by these measurements: Lead Vox take 1, Lead Vox take 3. Wavi measures level, clipping and noise, not performance.",
+          "tool": "review_takes"
+        },
+        "status": "verified"
+      },
+      "tool": "review_takes"
+    },
+    {
+      "arguments": {
+        "author": "Bob",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "send_readiness.bob",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "render | Glass Harbor Mix v5.wav | sha256 6a5a0cdadde3 | the newest of 2 full mix or master renders | modified 2:10 PM",
+            "1 | levels | clean | Glass Harbor Mix v5.wav | no clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule) | measured now on this computer at background priority; flagged at any clipped run or a true peak over -1 dBTP, as Bounce Insight and the fix list do",
+            "2 | format | clean | Glass Harbor Mix v5.wav | 16-bit, 44.1 kHz, stereo | from the file's header as Wavi measured it; flagged when mono, under 44.1 kHz or under 16-bit",
+            "3 | notes | to check | review notes | no notes from Bob on any published version | notes are from Maya | open notes from others on published v4: Maya (1)",
+            "4 | missing | to check | missing | Glass Harbor.als: Soothe2 (saved 2:00 PM) | from the last save Studio read, not re-read now; a plugin counts as missing when no installed plugin matches its name",
+            "5 | published | clean | published | no | no publish record from this Studio on this account has this file’s checksum; a publish from another computer would not show here",
+            "not claimed | Wavi can’t hear individual instruments and never says a note is fixed. Levels are measurements against common guidance and references, not a judgement of the sound.",
+            "not sent | Wavi didn’t send or publish anything.",
+            "next | Which plugins am I missing?",
+            "next | What should I fix next?"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Collaborator notes: to check. Wavi found no notes from Bob on Glass Harbor; open notes to check on published v4: Maya. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Which plugins am I missing? What should I fix next?",
+          "tool": "send_readiness"
+        },
+        "status": "verified"
+      },
+      "tool": "send_readiness"
+    },
+    {
+      "arguments": {
+        "author": "Maya",
+        "projectId": "p1",
+        "version": "5"
+      },
+      "confirming": false,
+      "id": "send_readiness.maya",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "collaborator": "Maya",
+          "evidence": [
+            "render | Glass Harbor Mix v5.wav | sha256 6a5a0cdadde3 | the only full v5 mix or master renders | modified 2:10 PM",
+            "1 | levels | clean | Glass Harbor Mix v5.wav | no clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule) | measured now on this computer at background priority; flagged at any clipped run or a true peak over -1 dBTP, as Bounce Insight and the fix list do",
+            "2 | format | clean | Glass Harbor Mix v5.wav | 16-bit, 44.1 kHz, stereo | from the file's header as Wavi measured it; flagged when mono, under 44.1 kHz or under 16-bit",
+            "3 | notes | to check | review notes | Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”) | not marked resolved in the published review notes",
+            "3b | notes | to check | note_followup | measured Maya's note at 0:12 | Glass Harbor Mix v5.wav against Glass Harbor Mix v4.wav, the file Studio published as v4 | 0:00 to 0:24 | loudness -3.1 LU, true peak -3.1 dB",
+            "4 | missing | to check | missing | Glass Harbor.als: Soothe2 (saved 2:00 PM) | from the last save Studio read, not re-read now; a plugin counts as missing when no installed plugin matches its name",
+            "5 | published | clean | published | no | no publish record from this Studio on this account has this file’s checksum; a publish from another computer would not show here",
+            "not claimed | Wavi can’t hear individual instruments and never says a note is fixed. Levels are measurements against common guidance and references, not a judgement of the sound.",
+            "not sent | Wavi didn’t send or publish anything.",
+            "next | Draft a reply to Maya's note",
+            "next | Play from 0:12 in Glass Harbor",
+            "next | Which plugins am I missing?"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send it to Maya. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Maya's notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Draft a reply to Maya's note. Play from 0:12 in Glass Harbor. Which plugins am I missing?",
+          "tool": "send_readiness"
+        },
+        "status": "verified"
+      },
+      "tool": "send_readiness"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "send_readiness.not_found",
+      "outcome": "refused",
+      "result": {
+        "reason": "No full mix or master of Empty Room is indexed. Bounce the mix into the project folder and ask again.",
+        "status": "not_found"
+      },
+      "tool": "send_readiness"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "send_readiness.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Send checks are unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "send_readiness"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "send_readiness.unnamed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "render | Glass Harbor Mix v5.wav | sha256 6a5a0cdadde3 | the newest of 2 full mix or master renders | modified 2:10 PM",
+            "1 | levels | clean | Glass Harbor Mix v5.wav | no clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule) | measured now on this computer at background priority; flagged at any clipped run or a true peak over -1 dBTP, as Bounce Insight and the fix list do",
+            "2 | format | clean | Glass Harbor Mix v5.wav | 16-bit, 44.1 kHz, stereo | from the file's header as Wavi measured it; flagged when mono, under 44.1 kHz or under 16-bit",
+            "3 | notes | to check | review notes | Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”) | not marked resolved in the published review notes",
+            "3b | notes | to check | note_followup | measured Maya's note at 0:12 | Glass Harbor Mix v5.wav against Glass Harbor Mix v4.wav, the file Studio published as v4 | 0:00 to 0:24 | loudness -3.1 LU, true peak -3.1 dB",
+            "4 | missing | to check | missing | Glass Harbor.als: Soothe2 (saved 2:00 PM) | from the last save Studio read, not re-read now; a plugin counts as missing when no installed plugin matches its name",
+            "5 | published | clean | published | no | no publish record from this Studio on this account has this file’s checksum; a publish from another computer would not show here",
+            "not claimed | Wavi can’t hear individual instruments and never says a note is fixed. Levels are measurements against common guidance and references, not a judgement of the sound.",
+            "not sent | Wavi didn’t send or publish anything.",
+            "next | Draft a reply to Maya's note",
+            "next | Play from 0:12 in Glass Harbor",
+            "next | Which plugins am I missing?"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor Mix v5.wav: 2 things to check before you send. Levels: clean. No clipping, true peak -9.1 dBTP, -10.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). Format: clean. 16-bit, 44.1 kHz, stereo. Collaborator notes: to check. Maya: 1 open note on published v4 (0:12 “vocal too loud in the chorus”); around 0:12 (0:00 to 0:24), this render measures 3.1 LU quieter than v4. Missing plugins or files: to check. Glass Harbor.als saved with 1 missing item: Soothe2. Published: Not published from this Studio yet. Wavi can’t hear individual instruments and never says a note is fixed. Wavi didn’t send or publish anything. Next: Draft a reply to Maya's note. Play from 0:12 in Glass Harbor. Which plugins am I missing?",
+          "tool": "send_readiness"
+        },
+        "status": "verified"
+      },
+      "tool": "send_readiness"
+    },
+    {
+      "arguments": {
+        "projectId": "p1",
+        "version": "9"
+      },
+      "confirming": false,
+      "id": "send_readiness.wrong_version",
+      "outcome": "refused",
+      "result": {
+        "reason": "No full mix or master of Glass Harbor is named v9. The newest is Glass Harbor Mix v5.wav.",
+        "status": "not_found"
+      },
+      "tool": "send_readiness"
+    }
+  ],
+  "schema": "wavi.agent-receipts/1",
+  "timeZone": "UTC"
+}
