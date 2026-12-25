@@ -545,19 +545,33 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     if (/The V5/.test(v5Line) || !/Glass Harbor/.test(v5Line)) await multiFail(`Is the v5 ready to send?: got "${v5Line.slice(0, 300)}"`);
     await win.locator(AGENT).screenshot({ path: path.join(out, '17-multi-project.png') });
 
-    const wallTwo = projectFolder('the wall', 'Wall Demos Project');
-    outboxDirs.push(wallTwo);
-    await addFolders(win, [wallTwo]);
-    await win.waitForFunction(sel => [...(document.querySelector(sel)?.options ?? [])].filter(option => (option.textContent ?? '').toLowerCase() === 'the wall').length === 2,
-      PICKER, { timeout: 60000 }).catch(() => undefined);
+    // Slice 34: with the duplicate, "Café" and "Cafe", so a quoted “Cafè” loosely fits two different names.
+    const wallTwo = projectFolder('the wall', 'Wall Demos Project'), cafe = projectFolder('Café'), cafePlain = projectFolder('Cafe');
+    outboxDirs.push(wallTwo, cafe, cafePlain);
+    await addFolders(win, [wallTwo, cafe, cafePlain]);
+    // Names NFC, so a folder name the file system hands back decomposed (Cafe + U+0301) still reads as Café here.
+    await win.waitForFunction(sel => {
+      const listed = [...(document.querySelector(sel)?.options ?? [])].map(option => (option.textContent ?? '').normalize('NFC'));
+      return listed.filter(name => name.toLowerCase() === 'the wall').length === 2 && listed.includes('Café') && listed.includes('Cafe');
+    }, PICKER, { timeout: 60000 }).catch(() => undefined);
     const names = await pickerNames();
     const duplicates = names.filter(name => name.toLowerCase() === 'the wall').length;
     console.log('MULTI-DUPLICATE', duplicates === 2 ? 'two projects fold to "the wall"' : `only ${duplicates}`, JSON.stringify(names));
     if (duplicates !== 2) await multiFail(`the app kept ${duplicates} projects named the wall`);
-    await expectAsked('What changed in the wall?', /^Needs detail · More than one project is named “the wall”\. Select it in Wavi Studio, then ask without the name\.$/);
+    await expectAsked('What changed in the wall?', /^Needs detail · More than one project is named “the wall”\. Select the one you mean in Wavi Studio, then ask without the name\.$/);
     await expectAsked('Prepare the wall for Maya', /^Needs detail · More than one project is named “the wall”\./);
-    // Quoted, the name is the project as quoted; the composer finds two and does not pick one.
-    await expectAsked('Is "The Wall" ready to send?', /^Needs detail · That project name did not match a unique indexed project\./);
+    // Quoted, the name is the project as quoted; the composer finds two, does not pick one, and says so (slice 34; before,
+    // "That project name did not match a unique indexed project", which read as if the name were wrong).
+    await expectAsked('Is "The Wall" ready to send?', /^Needs detail · More than one project is named “The Wall”\. Select the one you mean in Wavi Studio, then ask without the name\.$/);
+    // Two different names fit “Cafè” once accents are ignored: both are named, in either order, and nothing runs.
+    {
+      const looseLine = (await send('What changed in “Cafè”?')).normalize('NFC');
+      const loose = /^Needs detail · “Cafè” could be “(Café|Cafe)” or “(Café|Cafe)”\. Say the name exactly as it is spelled, or select the project in Wavi Studio and ask without the name\.$/u.exec(looseLine);
+      if (!loose || loose[1] === loose[2]) await multiFail(`What changed in “Cafè”?: got "${looseLine.slice(0, 300)}"`);
+      if (await win.getByRole('button', { name: 'Approve', exact: true }).count()) await multiFail('What changed in “Cafè”?: an approval is pending');
+    }
+    // Either name said exactly runs on that project.
+    await expectLine('What changed in “Cafe”?', /^Not found · Cafe has no published version, so there is nothing to compare against\./);
     await win.locator(AGENT).screenshot({ path: path.join(out, '18-multi-project-duplicate.png') });
     console.log('MULTI-PROJECT-PASSED');
   }

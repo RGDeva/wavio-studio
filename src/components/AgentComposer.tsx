@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowUp, Mic, Square, X } from 'lucide-react';
 import { api } from '../lib/api';
-import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
+import { ambiguousProjectAnswer, matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import { setKnownProjectNames } from '../lib/knownProjectNames';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
@@ -358,7 +358,7 @@ export function AgentComposer() {
     const projectId = resolveAgentProjectId(intent, projects, target, note?.projectId, recentProject.current);
     if (intent.tool !== 'list_recent_projects' && !projectId) {
       update(id, 'Needs detail', intent.context === 'note' ? 'Open an accessible review note first, then retry.'
-        : intent.project ? 'That project name did not match a unique indexed project. Choose a project and make the request without a name.'
+        : intent.project ? ambiguousProjectAnswer(intent, projects) ?? 'That project name did not match a unique indexed project. Choose a project and make the request without a name.'
           : 'Which project? Choose one below and retry.');
       return;
     }

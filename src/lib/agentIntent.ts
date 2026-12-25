@@ -914,12 +914,20 @@ const SPACE_RUN = /[\s\u0085]+/gu;
 const EDGE_SPACES = /^[\s\u0085]+|[\s\u0085]+$/gu;
 export const collapseSpaces = (value: string) => value.replace(EDGE_SPACES, '').replace(SPACE_RUN, ' ');
 
+// HIDDEN_IN_NAME without the characters both matchers read as spaces (tab to carriage return, U+0085, U+2028, U+2029,
+// U+FEFF): a zero-width space, bidi mark or control character said inside or at the edge of a name, quoted or not, is
+// dropped before the fold, so "Café\u200b" is Café here and in the companion. The spaces stay word breaks.
+const HIDDEN_IN_FOLD = /[\u0000-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069]/gu;
+
 /**
  * How a said name is compared with a listed one: the composer's resolveAgentProject rule (NFKC, case-insensitive),
- * with a final sigma folded to σ. JavaScript lowercases a word-final Σ to ς and Swift's lowercased() does not, so
- * without that fold "ΟΔΟΣ" would match in Studio and not in the companion. Mirrored in canonicalProjectName there.
+ * with a final sigma folded to σ, after hidden characters (HIDDEN_IN_FOLD) are dropped. JavaScript lowercases a
+ * word-final Σ to ς and Swift's lowercased() does not, so without that fold "ΟΔΟΣ" would match in Studio and not in
+ * the companion. Edge spaces are trimmed by code point (EDGE_SPACES), never with a combining mark after them. Mirrored
+ * in canonicalProjectName there.
  */
-export const foldProjectName = (value: string) => value.normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').replace(EDGE_SPACES, '');
+export const foldProjectName = (value: string) =>
+  value.replace(HIDDEN_IN_FOLD, '').normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').replace(EDGE_SPACES, '');
 
 // The combining diacritical mark blocks (U+0300-036F, 1AB0-1AFF, 1DC0-1DFF, 20D0-20FF, FE20-FE2F): accents, not the
 // vowel signs other scripts write as marks, so stripping them never merges two words of those scripts.
@@ -933,9 +941,61 @@ const COMBINING_DIACRITICS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u2
 export const looseProjectName = (value: string) =>
   foldProjectName(value).normalize('NFD').replace(COMBINING_DIACRITICS, '').replace(/ß/gu, 'ss').normalize('NFC');
 
-/** Mirrored in the companion's WaviAgentCommand.swift. */
+// How many characters of a project name an answer shows, counted in code points (Swift's unicodeScalars).
+const PROJECT_NAME_SHOWN_LIMIT = 80;
+/**
+ * A project name as an answer shows it: hidden and control characters (HIDDEN_IN_NAME) dropped, edge spaces trimmed,
+ * and capped at 80 code points with "…", so a pasted or hostile name cannot hide text, reorder it or flood the line.
+ * Never an id or a path. Mirrored in the companion's WaviAgentCommand.shownProjectName.
+ */
+const cleanProjectName = (name: string) => name.replace(HIDDEN_IN_NAME, '').replace(EDGE_SPACES, '');
+export const shownProjectName = (name: string) => {
+  const visible = Array.from(cleanProjectName(name));
+  return visible.length > PROJECT_NAME_SHOWN_LIMIT ? `${visible.slice(0, PROJECT_NAME_SHOWN_LIMIT).join('')}…` : visible.join('');
+};
+
+/** Projects whose names fold to one: they cannot be told apart by name. Mirrored in the companion's WaviAgentCommand.swift. */
 export const DUPLICATE_PROJECT_NAME_QUESTION = (name: string) =>
-  `More than one project is named “${name}”. Select it in Wavi Studio, then ask without the name.`;
+  `More than one project is named “${shownProjectName(name)}”. Select the one you mean in Wavi Studio, then ask without the name.`;
+
+// At most this many candidate names are listed; the rest are counted.
+const PROJECT_CANDIDATES_SHOWN = 5;
+const SAY_IT_EXACTLY = 'Say the name exactly as it is spelled, or select the project in Wavi Studio and ask without the name.';
+
+/**
+ * Two names count as one in an answer when they fold to one once hidden characters and edge spaces are dropped. Taken
+ * from the whole name, before shownProjectName cuts it at 80 code points: two long names that differ only after that
+ * point are listed as two even though both show the same 80 characters and "…" (rare; select the project in Studio).
+ */
+const shownNameKey = (name: string) => foldProjectName(cleanProjectName(name));
+
+/**
+ * The answer when a said name finds two or more projects at resolveAgentProject's deciding step, so nothing runs.
+ * Listed names that look the same once shown (shownNameKey: folded, hidden characters dropped) count once. One such name left: the
+ * duplicate question, with the name as said when it folds to the listed one, else as listed ("cafe" for two "Café").
+ * Several: "“Cafè” could be “Café” or “Cafe”." with at most five names, then "and N more". Names only, never ids.
+ * Mirrored in the companion's WaviAgentCommand.ambiguousProjectNameAnswer.
+ */
+export function ambiguousProjectNameAnswer(said: string, listedNames: readonly string[]): string {
+  const distinct: string[] = [];
+  const seen = new Set<string>();
+  for (const name of listedNames) {
+    const key = shownNameKey(name);
+    if (!seen.has(key)) {
+      seen.add(key);
+      distinct.push(name);
+    }
+  }
+  if (distinct.length <= 1) {
+    const listed = distinct[0] ?? said;
+    return DUPLICATE_PROJECT_NAME_QUESTION(shownNameKey(said) === shownNameKey(listed) ? said : listed);
+  }
+  const shown = distinct.slice(0, PROJECT_CANDIDATES_SHOWN).map(name => `“${shownProjectName(name)}”`);
+  const more = distinct.length - shown.length;
+  return more
+    ? `“${shownProjectName(said)}” matches ${distinct.length} projects: ${shown.join(', ')} and ${more} more. ${SAY_IT_EXACTLY}`
+    : `“${shownProjectName(said)}” could be ${shown.slice(0, -1).join(', ')} or ${shown[shown.length - 1]}. ${SAY_IT_EXACTLY}`;
+}
 
 /** Two different listed names fit equally ("for YouTube for Spotify" with projects YouTube and Spotify). Mirrored too. */
 export const WHICH_PROJECT_QUESTION = (names: readonly string[]) =>
@@ -1343,7 +1403,9 @@ export function matchRecentInsightsIntent(command: string): { tool: 'recent_insi
  * measuring or target word ("Master Plan", "Loud Room") can be named there.
  */
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date(), knownProjects: readonly string[] = []): AgentIntent | MeaningChoice | { clarify: string } | null {
-  const collapsed = collapseSpaces(raw);
+  // Hidden characters (HIDDEN_IN_FOLD: zero-width spaces, bidi marks, controls) carry no words: dropped from the whole
+  // sentence first, as the companion's route does, so an unquoted "Café\u200b" is the name Café in both apps.
+  const collapsed = collapseSpaces(raw.replace(HIDDEN_IN_FOLD, ''));
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
   const trailing = /[.!?]*$/.exec(collapsed)?.[0] ?? '';
   const text = removeSpokenFillers(collapsed.replace(/^please /i, '').replace(/[.!?]+$/, '')) + trailing;
@@ -1608,21 +1670,25 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
  * Mirrored in the companion's WaviStudioCapabilities.commandProjectId(named:).
  */
 export function resolveAgentProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
-  const matches = agentProjectMatches(name, projects);
+  const { matches } = agentProjectMatches(name, projects);
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** Every project the deciding step of resolveAgentProject finds (empty when none does). */
-function agentProjectMatches<T extends { id: string; project_name: string }>(name: string, projects: T[]): T[] {
+/**
+ * Every project the deciding step of resolveAgentProject finds (empty when none does), and the name as that step read
+ * it: without the trailing dot when the dotless step decided, so an answer never quotes a sentence's full stop
+ * ("Cafè." is answered as “Cafè”).
+ */
+function agentProjectMatches<T extends { id: string; project_name: string }>(name: string, projects: T[]): { matches: T[]; said: string } {
   const dotless = name.endsWith('.') && !name.endsWith('..') ? name.slice(0, -1) : undefined;
   for (const fold of [foldProjectName, looseProjectName]) {
     for (const candidate of dotless === undefined ? [name] : [name, dotless]) {
       const said = fold(candidate);
       const matches = projects.filter(p => fold(p.project_name) === said);
-      if (matches.length) return matches;
+      if (matches.length) return { matches, said: candidate };
     }
   }
-  return [];
+  return { matches: [], said: name };
 }
 
 const SEND_SUBJECT_SUFFIX = / (?:mix|song|track|session)$/i;
@@ -1635,11 +1701,27 @@ const SEND_SUBJECT_SUFFIX = / (?:mix|song|track|session)$/i;
  */
 export function sendPackageProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
   // Only when the name as said matches no project at all; two projects with that name stay ambiguous.
-  const said = agentProjectMatches(name, projects);
+  const { matches: said } = agentProjectMatches(name, projects);
   if (said.length) return said.length === 1 ? said[0] : undefined;
   const trailing = /[.]?$/.exec(name)?.[0] ?? '';
   const base = name.slice(0, name.length - trailing.length);
   return SEND_SUBJECT_SUFFIX.test(base) ? resolveAgentProject(base.replace(SEND_SUBJECT_SUFFIX, '') + trailing, projects) : undefined;
+}
+
+/**
+ * Why a named intent found no single project, when the reason is that its name fits two or more: the answer from
+ * ambiguousProjectNameAnswer. Undefined when the name fits none (or the intent names no project), so the caller keeps
+ * its own not-found answer. A send package follows sendPackageProject: the name as said, then without the suffix.
+ */
+export function ambiguousProjectAnswer(intent: AgentIntent, projects: { id: string; project_name: string }[]): string | undefined {
+  if (!intent.project) return undefined;
+  let { matches, said } = agentProjectMatches(intent.project, projects);
+  if (!matches.length && intent.tool === 'prepare_send_package') {
+    const trailing = /[.]?$/.exec(intent.project)?.[0] ?? '';
+    const base = intent.project.slice(0, intent.project.length - trailing.length);
+    if (SEND_SUBJECT_SUFFIX.test(base)) ({ matches, said } = agentProjectMatches(base.replace(SEND_SUBJECT_SUFFIX, '') + trailing, projects));
+  }
+  return matches.length > 1 ? ambiguousProjectNameAnswer(said, matches.map(project => project.project_name)) : undefined;
 }
 
 export function resolveAgentProjectId(
