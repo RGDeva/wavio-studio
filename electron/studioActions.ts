@@ -174,7 +174,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'project_changes' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
     // The hint the desktop composer would show, from what Studio's background checks already found. Measures nothing.
     : tool === 'current_hint' ? ['read_studio_insights']
-    // Which hints Studio's window shows, in its memory: the composer's own dismiss. No file, network or audio.
+    // Which hints Studio shows (kept on this computer across restarts): the composer's own dismiss. No network or audio.
     : tool === 'dismiss_hint' ? ['dismiss_studio_hint']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,

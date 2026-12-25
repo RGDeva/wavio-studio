@@ -430,6 +430,14 @@ export interface WaviAPI {
     take: (id: string) => Promise<HandoffTake>;
     dismiss: (id: string) => Promise<boolean>;
   };
+  /**
+   * The composer's hint dismissals, kept on this computer across restarts for the signed-in account
+   * (hintDismissalStore.ts). Salted hashes and times only. Optional: a page without Studio keeps them in memory.
+   */
+  hints?: {
+    loadDismissals: () => Promise<unknown>;
+    saveDismissals: (account: string, payload: unknown) => Promise<unknown>;
+  };
   settings: {
     get: (key: string) => Promise<any>;
     set: (key: string, value: unknown) => Promise<void>;

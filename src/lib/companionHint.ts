@@ -144,8 +144,8 @@ export function answerDismissHint(events: HintEvent[], request: { projectId?: un
   if (!request || typeof request.projectId !== 'string' || !request.projectId || typeof request.projectName !== 'string'
     || typeof request.composerId !== 'string' || !request.composerId || typeof request.at !== 'number' || !Number.isSafeInteger(request.at)) return null;
   const { composerId, at, projectName } = request;
-  // The desktop already hides it (an earlier desktop dismissal of that id hides every later event too): nothing
-  // visible would change there, so it is not reported as dismissed now.
+  // The desktop already hides it (an earlier desktop dismissal of that id this run hides every later event too; one saved
+  // before a restart hides only its own event): nothing visible would change there, so it is not reported as dismissed now.
   const by = hiddenOnDesktop(composerId, at);
   if (by) return { outcome: 'already', by };
   const live = deriveCompanionHints(events, { id: request.projectId, project_name: projectName }, now, composerRoutes,

@@ -30,6 +30,7 @@ import { MAX_PROJECT_BYTES as MISSING_ON_SAVE_MAX_BYTES, createMissingOnSave } f
 import { createInsightLog } from './insights/insightLog';
 import { collectFixes, readNotes } from './insights/nextFixes';
 import { createReturnDigest } from './insights/returnDigest';
+import { createHintDismissalFile, type HintDismissalFile } from './insights/hintDismissalFile';
 import { createNoteInsight } from './collabNotes/noteInsight';
 import { createFollowupHint } from './insights/followupHint';
 import { createSampleInsight } from './sampleScout/sampleInsight';
@@ -1722,6 +1723,7 @@ function clearDesktopSession() {
   insightLog.reset();        // …and what they found stays with the old session
   returnDigest.reset();      // …and the next sign-in gets its own welcome-back digests
   phoneHandoff.reset();      // …as does anything a phone asked this computer to do
+  hintDismissalFile().clear(); // …and the hints it dismissed, so the next account starts with none
   mainWindow?.webContents.send('auth:account', { accountId: null });
 }
 
@@ -2600,6 +2602,10 @@ const returnDigest = createReturnDigest({
   },
   log: message => mainLog(message),
 });
+// Hint dismissals kept across restarts for the signed-in account (insights/hintDismissalFile.ts): salted hashes and
+// times only. Created on first use, after the user data folder is final.
+let hintFile: HintDismissalFile | null = null;
+const hintDismissalFile = () => hintFile ??= createHintDismissalFile({ dir: app.getPath('userData'), log: message => mainLog(message) });
 const agentCommand = createAgentCommandExecutor({
     session: agentSession,
     insights: projectId => insightLog.snapshot(projectId),
@@ -2608,6 +2614,11 @@ const agentCommand = createAgentCommandExecutor({
     dismissHint: rendererHintDismisser,
     // Sign-out and account switches bump the generation; a routine token refresh does not.
     hintSession: () => (getDecryptedToken() ? String(plCoordinator.generation()) : null),
+    // The companion dismissal cap holds across a restart too, for this account only.
+    dismissalCaps: {
+      load: projectId => hintDismissalFile().capTimes(rendererAccountHandle(), projectId),
+      save: (projectId, times) => hintDismissalFile().saveCapTimes(rendererAccountHandle(), projectId, times),
+    },
     project: id => {
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;
@@ -2772,6 +2783,12 @@ ipcMain.handle('handoff:list', event => fromMainWindow(event) ? phoneHandoff.lis
 ipcMain.handle('handoff:take', (event, id: unknown) => fromMainWindow(event)
   ? phoneHandoff.take(id) : { status: 'denied', reason: 'Sign in to Wavi Studio first.' });
 ipcMain.handle('handoff:dismiss', (event, id: unknown) => fromMainWindow(event) && phoneHandoff.dismiss(id));
+// The window's hint dismissals, kept across restarts for the signed-in account (insights/hintDismissalFile.ts). The
+// window sends salted hashes and times only; anything else is dropped. A save for another account than the current one
+// (one racing an account switch) writes nothing.
+ipcMain.handle('hints:loadDismissals', event => fromMainWindow(event) ? hintDismissalFile().load(rendererAccountHandle()) : { account: null });
+ipcMain.handle('hints:saveDismissals', (event, account: unknown, payload: unknown) =>
+  fromMainWindow(event) && hintDismissalFile().save(rendererAccountHandle(), account, payload));
 let voiceInFlight = false;
 ipcMain.handle('agent:transcribe', async (event, input: unknown) => {
   const token = getDecryptedToken();
@@ -2823,7 +2840,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); noteInsight.reset(); followupHint.reset(); insightLog.reset(); returnDigest.reset(); phoneHandoff.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); noteInsight.reset(); followupHint.reset(); insightLog.reset(); returnDigest.reset(); phoneHandoff.reset(); hintDismissalFile().clear(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }

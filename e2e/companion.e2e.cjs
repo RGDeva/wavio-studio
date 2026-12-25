@@ -154,13 +154,15 @@ function problems(expected, report, bridgeToken) {
   });
   fs.mkdirSync(out, { recursive: true });
   const { home, project, library } = buildFixture(appDir, out);
-  const { app, win, logs } = await launchApp(appDir, out, home);
+  // `let`: the slice 33 check at the end quits Studio and relaunches it on the same profile.
+  let { app, win, logs } = await launchApp(appDir, out, home);
+  const earlierLogs = [];
   const transcript = [], reports = [];
   const tokenPath = path.join(home, '.wavi', 'bridge-token');
   const finish = async () => {
     fs.writeFileSync(path.join(out, 'companion-transcript.txt'), transcript.join('\n') + '\n');
     fs.writeFileSync(path.join(out, 'companion.jsonl'), reports.map(report => JSON.stringify(report)).join('\n') + '\n');
-    fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+    fs.writeFileSync(path.join(out, 'app.log'), [...earlierLogs, ...logs].join(''));
     await app.close().catch(() => undefined);
     // The token belonged to this run's Studio and is dead once it quits; leave no copy of it in the output dir.
     fs.rmSync(tokenPath, { force: true });
@@ -786,6 +788,117 @@ function problems(expected, report, bridgeToken) {
   }
   await companion.close();
   fs.writeFileSync(path.join(out, 'companion-harness-stderr.txt'), companion.stderr());
+
+  // Slice 33: hint dismissals survive a restart. Quit Studio and relaunch it on the same profile (same user data folder
+  // and HOME, signed in again with the same mock token, so the same account). The return digest for Glass Harbor comes
+  // back with the same content after a restart (Maya's notes are still open on the mock), so: relaunch, select Glass
+  // Harbor, dismiss the digest on the desktop; quit and relaunch again, select Glass Harbor, and the same digest stays
+  // dismissed (the companion's current_hint says it was dismissed in Wavi Studio, which proves Studio had it), while a new
+  // bounce's hint still shows on both surfaces. Then a new note from Leo changes the digest's content, and after a third relaunch
+  // that digest shows. The saved file holds no path, name or hint text.
+  {
+    const wrong = [];
+    const digestLine = /Back on Glass Harbor: \d+ things? open, most urgent: .*? Fix list\?/;
+    const hintsFile = path.join(out, 'userdata', 'hint-dismissals.json');
+    const relaunch = async label => {
+      await app.close().catch(() => undefined);
+      earlierLogs.push(...logs, `\n----- relaunch: ${label} -----\n`);
+      ({ app, win, logs } = await launchApp(appDir, out, home));
+      await win.waitForSelector(AGENT, { timeout: 30000 }).catch(() => undefined);
+    };
+    const glassId = projectId;
+    // The digest comes when the shown project changes to Glass Harbor and no other hint for it came in the last minute;
+    // select another project and back until it shows (or two minutes pass). Returns the line, or null.
+    const showGlass = async (want, ms) => {
+      const select = win.locator('select[aria-label="Command project"]');
+      const other = await win.evaluate(async id => (await window.waviAPI.projects.getAll()).find(p => p.id !== id)?.id ?? '', glassId).catch(() => '');
+      const deadline = Date.now() + ms;
+      let text = '';
+      for (let round = 0; Date.now() < deadline; round++) {
+        if (round % 6 === 0) {
+          if (other) await select.selectOption(other).catch(() => undefined);
+          await win.waitForTimeout(500);
+          await select.selectOption(glassId).catch(() => undefined);
+        }
+        await win.waitForTimeout(4000);
+        text = await win.locator(AGENT).textContent().catch(() => '') || '';
+        if (want(text)) break;
+      }
+      return text;
+    };
+    await relaunch('dismiss the digest');
+    const shownText = await showGlass(text => digestLine.test(text), 150_000);
+    const digest = shownText.match(digestLine)?.[0] ?? null;
+    console.log('RESTART-1 digest', digest ?? `not shown; the composer shows "${shownText.slice(0, 200)}"`);
+    if (!digest) wrong.push('no return digest for Glass Harbor after the first relaunch');
+    else {
+      await win.getByRole('button', { name: 'Dismiss hint', exact: true }).first().click();
+      await win.waitForTimeout(1500);
+      const after = await win.locator(AGENT).textContent().catch(() => '') || '';
+      console.log('RESTART-1 desktop Dismiss hint pressed;', digestLine.test(after) ? 'the digest still shows' : 'the digest is gone');
+      if (digestLine.test(after)) wrong.push('the digest still shows after Dismiss hint');
+    }
+    const saved = fs.existsSync(hintsFile) ? fs.readFileSync(hintsFile, 'utf8') : '';
+    let savedRows = null;
+    try { savedRows = JSON.parse(saved); } catch { savedRows = null; }
+    console.log('RESTART-1 saved file', savedRows ? `${savedRows.hints.length} hint(s), ${savedRows.events.length} event(s), mode ${(fs.statSync(hintsFile).mode & 0o777).toString(8)}` : 'missing or unreadable');
+    if (!savedRows || !savedRows.hints.some(row => row.by === 'desktop')) wrong.push('no desktop dismissal in the saved file');
+    if (/Glass|Harbor|Maya|Users|home|\.wav|digest|bounce|Back on|wv_e2e/i.test(saved)) wrong.push('the saved file holds a path, name, hint text or token');
+    if (saved && Object.keys(savedRows || {}).sort().join() !== 'account,caps,events,hints,salt,v') wrong.push(`saved file keys ${Object.keys(savedRows || {}).join()}`);
+
+    await relaunch('the digest stays dismissed');
+    // Long enough for the digest to come again (it came within seconds after the first relaunch); stop if it shows.
+    const laterText = await showGlass(text => digestLine.test(text), 45_000);
+    const back = digestLine.test(laterText);
+    console.log('RESTART-2 digest', back ? `came back: "${laterText.match(digestLine)[0]}"` : 'stays dismissed on the desktop');
+    if (back) wrong.push('the dismissed digest came back after the restart');
+    const restartToken = fs.existsSync(tokenPath) ? fs.readFileSync(tokenPath, 'utf8').trim() : '';
+    const again = startHarness(binary, { ...process.env, HOME: home, WAVI_BRIDGE_TOKEN_PATH: tokenPath });
+    const askAgain = async line => {
+      const report = JSON.parse(await again.ask(line).catch(error => JSON.stringify({ receiptStatus: 'harness-error', receiptSummary: error.message })));
+      reports.push(report);
+      transcript.push(`COMPANION (after restart) ${line} => ${report.receiptStatus} | ${report.receiptSummary || ''}`, JSON.stringify({ chip: report.chip, requests: report.requests }), '');
+      return report;
+    };
+    const quiet = await askAgain('--hint Glass Harbor');
+    console.log(`RESTART-2 COMPANION --hint Glass Harbor => ${quiet.receiptStatus} | ${quiet.chip ? `${quiet.chip.text} [${quiet.chip.event}]` : quiet.receiptSummary}`);
+    if (quiet.chip?.event === 'return_digest') wrong.push('the companion got the dismissed digest after the restart');
+    if (!quiet.chip && !/^No hint for Glass Harbor right now: the ones Studio has were dismissed or answered in Wavi Studio\./.test(quiet.receiptSummary || '')) {
+      wrong.push(`the companion's summary after the restart "${quiet.receiptSummary}"`);
+    }
+    // A new event's hint still shows: a hot new bounce of Glass Harbor.
+    fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v8.wav'), sineWav(440, 10, 1.15));
+    const v8Line = /New bounce in Glass Harbor: Glass Harbor Mix v8\.wav[,.]/;
+    const v8 = await win.waitForFunction(([sel, source]) => new RegExp(source).test(document.querySelector(sel)?.textContent ?? ''),
+      [AGENT, v8Line.source], { timeout: 60000 }).then(() => true, () => false);
+    let v8Hint = await askAgain('--hint Glass Harbor');
+    for (let tries = 0; tries < 5 && !/Mix v8\.wav/.test(v8Hint.chip?.text || ''); tries++) { await win.waitForTimeout(3000); v8Hint = await askAgain('--hint Glass Harbor'); }
+    console.log('RESTART-2 new bounce', v8 ? 'Mix v8 hint shows on the desktop' : 'no Mix v8 hint on the desktop',
+      `| COMPANION --hint Glass Harbor => ${v8Hint.receiptStatus} | ${v8Hint.chip ? `${v8Hint.chip.text} [${v8Hint.chip.event}]` : v8Hint.receiptSummary}`);
+    if (!v8) wrong.push('the new bounce raised no hint on the desktop after the restart');
+    if (!/Mix v8\.wav/.test(v8Hint.chip?.text || '')) wrong.push('the companion did not get the new bounce hint after the restart');
+    await win.screenshot({ path: path.join(out, 'companion-06-after-restart.png') });
+    await again.close();
+    if (restartToken && JSON.stringify(reports.slice(-8)).includes(restartToken)) wrong.push('the bridge token in the report');
+    if (NO_PATH.test(JSON.stringify(reports.slice(-8)))) wrong.push('a path in the report');
+
+    // A saved desktop dismissal covers only the same content after a restart: another collaborator adds a note (a new
+    // group on the fix list; another note from Maya on the same version would join her group and leave the digest as it
+    // was), so the next digest for Glass Harbor has new content, and after one more relaunch it shows on the desktop
+    // although the earlier one was dismissed (before the audit fix the hashed id alone hid it for a day).
+    const added = await harness('/__e2e/notes', { action: 'add', projectName: 'Glass Harbor', versionId: published?.versionId, author: 'Leo',
+      text: 'kick drum masks the bass in the drop', timestampSeconds: 140 });
+    console.log('RESTART-3 note added', added.status);
+    await relaunch('a digest with new content shows');
+    const newText = await showGlass(text => digestLine.test(text), 150_000);
+    const newDigest = newText.match(digestLine)?.[0] ?? null;
+    console.log('RESTART-3 digest', newDigest ? `shows: "${newDigest}"` : `not shown; the composer shows "${newText.slice(0, 200)}"`);
+    if (!newDigest) wrong.push('a digest with new content did not show on the desktop after the restart');
+    else if (newDigest === digest) wrong.push('the digest after the new note has the same content as the dismissed one');
+    await win.screenshot({ path: path.join(out, 'companion-07-new-digest-after-restart.png') });
+    if (wrong.length) { failed.push('dismissals after a restart'); console.log('COMPANION-WRONG dismissals after a restart ::', wrong.join(' || ')); }
+    else console.log('RESTART-PASSED the digest dismissed before the restart stays dismissed; the new bounce and a digest with new content show');
+  }
   await finish();
   if (failed.length) throw new Error(`COMPANION-FAILED ${failed.join(' | ')}`);
   console.log('COMPANION-PASSED', `${reports.length} phrases`);

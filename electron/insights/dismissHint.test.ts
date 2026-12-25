@@ -45,7 +45,7 @@ describe('dismiss_hint', () => {
     expect(dismiss).toHaveBeenCalledWith({ projectId: 'p1', projectName: 'Glass Harbor', composerId: issuedHint.composerId, at: 1000 });
     expect(result).toEqual({
       summary: 'Dismissed in Studio too: Wavi Studio won’t show this hint for Glass Harbor again. A newer bounce of the same file or the next digest still shows there.',
-      evidence: ['Changed only which hints Studio’s window shows, in its memory. No file was written and nothing was sent.'],
+      evidence: ['Changed only which hints Studio shows, kept on this computer until this hint would have expired. Nothing was sent.'],
       dismissal: { id: ID, outcome: 'dismissed' },
     });
     expect(JSON.stringify(result)).not.toContain('bbbbbbbbbbbb');
