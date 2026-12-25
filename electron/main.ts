@@ -31,6 +31,7 @@ import { createInsightLog } from './insights/insightLog';
 import { collectFixes, readNotes } from './insights/nextFixes';
 import { createReturnDigest } from './insights/returnDigest';
 import { createNoteInsight } from './collabNotes/noteInsight';
+import { createFollowupHint } from './insights/followupHint';
 import { createSampleInsight } from './sampleScout/sampleInsight';
 import { createSampleRankPool, studioWorkerData } from './sampleScout/sampleRankPool';
 import { rankInsightSamples } from './sampleScout/insightRanking';
@@ -50,7 +51,7 @@ import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SC
 import { validateDeepLink, checkAndRecordReplay, isQaBuildFromPackageJson, APP_NAMES, assertNotProductionUserDataDir } from './deepLinkValidator';
 import { boundProfileOwner, rememberVerifiedProfileOwner, resolveProfileOwner, signOutProfile } from './profileLogout';
 import { archiveRequestedProfile, requestProfileArchive, shouldSkipAutoDiscovery } from './profileArchive';
-import { createDesktopReviewNotesSource, createReviewNotesService } from './reviewNotes';
+import { createDesktopReviewNotesSource, createReviewNotesService, type ReviewVersion } from './reviewNotes';
 import { createSavedSkillsService, savedSkillsAccount, type SavedSkill } from './savedSkills';
 import { createStudioActionExecutor } from './studioActions';
 import { createAgentCommandExecutor, isIndexedAudioStem, type AgentCommandResult, type LinkOptions } from './agentCommands';
@@ -282,6 +283,8 @@ const bounceInsight = createBounceInsight({
     returnDigest.noteEvent(event);
     // A measured bounce is a moment to check the library against the project, in the background.
     sampleInsight.handle(event);
+    // …and, when a collaborator's note is open on a version Studio published, to measure the note's stretch.
+    void followupHint.bounceMeasured(event);
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
   },
@@ -770,6 +773,8 @@ app.whenReady().then(async () => {
     try { brainRefresher.markDirty((event as any)?.projectId ?? null); } catch { /* non-fatal */ }
     // Background measurement of a new render; never blocks or breaks the notification below.
     void bounceInsight.handle(event);
+    // Tells a bounce written now from one a folder scan found, for the follow-up hint.
+    followupHint.watcherEvent(event);
     // Stem exports settle as a folder, then get one background Stem Check; same rule.
     stemInsight.handle(event);
     // New takes settle (stop growing), then get one background measurement; same rule.
@@ -1713,6 +1718,7 @@ function clearDesktopSession() {
   missingOnSave.reset();     // …nor a missing-items list read for it
   sampleInsight.reset();     // …nor a library ranking queued for it
   noteInsight.reset();       // …nor a review-note answer, and the next sign-in starts from a fresh baseline
+  followupHint.reset();      // …nor a note follow-up hint measured for it
   insightLog.reset();        // …and what they found stays with the old session
   returnDigest.reset();      // …and the next sign-in gets its own welcome-back digests
   phoneHandoff.reset();      // …as does anything a phone asked this computer to do
@@ -2407,9 +2413,47 @@ const noteInsight = createNoteInsight({
   },
   log: message => mainLog(message),
 });
+// Every published review-notes read Studio makes (the window's 20 s check and the shared read below) is
+// told to the follow-up hint, so a bounce right after one reuses it instead of reading again.
+function notesSeen<T>(projectId: string, read: Promise<T>): Promise<T> {
+  void read.then(answer => {
+    const raw = answer as unknown as { status?: string; versions?: unknown } | ReviewVersion[];
+    const versions = Array.isArray(raw) ? raw : raw?.status === 'ok' && Array.isArray(raw.versions) ? raw.versions as ReviewVersion[] : null;
+    followupHint.notesObserved(projectId, versions ? { status: 'read', versions }
+      : !Array.isArray(raw) && raw?.status === 'not_found' ? { status: 'none' } : { status: 'failed', reason: 'Published review notes are unavailable right now' });
+  }, () => undefined);
+  return read;
+}
+// Follow-up hint: after Bounce Insight measures a new full mix or master, and a collaborator's note is open
+// on a version Studio published, run note_followup's comparison for it in the background and offer one
+// quiet "Draft a reply?" hint when it measured. Desktop composer only, not logged (insights/followupHint.ts).
+const followupHint = createFollowupHint({
+  now: () => Date.now(),
+  sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+  session: () => agentSession(),
+  runStartedAt: Date.now(),
+  projectName: id => (getProjectById(id) as { project_name?: string } | undefined)?.project_name ?? null,
+  projectFiles: id => getFilesByProject(id) as MixFileRow[],
+  modifiedAt: filePath => fs.promises.stat(filePath).then(stat => stat.mtimeMs, () => null),
+  readNotes: projectId => readNotes(() => publishedReviewVersions(projectId)),
+  published: (projectId, versionId) => publishedRenderFor(projectId, versionId),
+  insights: projectId => insightLog.snapshot(projectId),
+  hash: async filePath => fileChecksum(filePath).catch(() => null),
+  probe: filePath => probeMixFile(filePath),
+  // Background, like Bounce Insight: a producer's own check goes first in the shared pool.
+  measure: (filePath, window) => analyzeMixFileOffThread(filePath, { ...window, priority: 'background' }),
+  send: event => {
+    // Not logged: recent_insights, next_fixes and the phone never read it. A hint for this project is
+    // on its way, so the return digest holds off, and a newer hint replaces a digest in the composer.
+    returnDigest.noteEvent(event);
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try { mainWindow.webContents.send('watcher:event', event); } catch { /* window closing */ }
+  },
+  log: message => mainLog(message),
+});
 ipcMain.handle('review:listNotes', (_e, projectId: unknown) => {
   const read = reviewNotes.listNotes(projectId);
-  return typeof projectId === 'string' ? noteInsight.observe(projectId, read, answer => answer.status === 'ok' ? answer.versions : null) : read;
+  return typeof projectId === 'string' ? notesSeen(projectId, noteInsight.observe(projectId, read, answer => answer.status === 'ok' ? answer.versions : null)) : read;
 });
 
 let studioBounds: { bounds: Electron.Rectangle; maximized: boolean } | null = null;
@@ -2529,7 +2573,7 @@ const rendererIntentMatcher = createRendererIntentMatcher({ getWindow: () => mai
 // The published review notes read next_fixes, collaborator_activity and project_summary share. Through
 // Note Insight, so a read here is also its chance to notice new notes; no request of its own.
 const publishedReviewVersions = (projectId: string) =>
-  noteInsight.observe(projectId, reviewNotes.publishedNotes(projectId), answer => Array.isArray(answer) ? answer : null);
+  notesSeen(projectId, noteInsight.observe(projectId, reviewNotes.publishedNotes(projectId), answer => Array.isArray(answer) ? answer : null));
 // Return digest: one quiet hint when the producer comes back to a project with open fixes. It reads
 // the fix list exactly as next_fixes does (insight log plus the notes read above) and measures nothing.
 // That notes read is a real request, so returnDigest.ts keeps the window poll's 20 s per-project floor.
@@ -2760,7 +2804,7 @@ function captureAccountId(did: string, token: string) {
     if (!initial) agentSelectedProjectId = null;
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
-    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); noteInsight.reset(); insightLog.reset(); returnDigest.reset(); phoneHandoff.reset(); }
+    if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); bounceInsight.reset(); stemInsight.reset(); takeInsight.reset(); missingOnSave.reset(); sampleInsight.reset(); noteInsight.reset(); followupHint.reset(); insightLog.reset(); returnDigest.reset(); phoneHandoff.reset(); }
     currentAccountId = did;
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }

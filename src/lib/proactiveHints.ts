@@ -37,6 +37,8 @@ export type HintEvent = {
   noteNews?: NoteNews;
   // Only on 'return_digest': the fix list's size and top item when the producer came back to the project.
   digest?: ReturnDigest;
+  // Only on 'followup_insight': note_followup's measured comparison for a new bounce and an open note.
+  followup?: FollowupFinding;
   receivedAt: number;
 };
 
@@ -107,6 +109,22 @@ export type NoteNews = {
  */
 export type ReturnDigest = { total: number; headline: string };
 
+/**
+ * What the follow-up hint (electron/insights/followupHint.ts) measured: note_followup's comparison of a
+ * new bounce with the file Studio published, over the stretch around a collaborator's open note. Deltas
+ * are the bounce minus the published file, null when unavailable. Caveats are short tags only.
+ */
+export type FollowupFinding = {
+  key: string;
+  fileName: string;
+  author: string;
+  versionNumber: number;
+  noteSeconds: number;
+  loudnessDeltaLu: number | null;
+  truePeakDeltaDb: number | null;
+  caveats: string[];
+};
+
 export type ProactiveHint = {
   id: string;
   // Null when the event's project is not one the composer knows. The hint then names the file only.
@@ -127,6 +145,12 @@ export const SAMPLE_INSIGHT_TYPE = 'sample_insight';
 export const TAKE_INSIGHT_TYPE = 'take_insight';
 export const NOTE_INSIGHT_TYPE = 'note_insight';
 export const RETURN_DIGEST_TYPE = 'return_digest';
+export const FOLLOWUP_INSIGHT_TYPE = 'followup_insight';
+/**
+ * "Details?" on a follow-up hint fills a reply draft for that collaborator's note (draft_note_reply). It
+ * names no project: the picker is pointed at the hint's project when it is filled.
+ */
+export const replyCommand = (author: string) => `Draft a reply to ${author}'s note`;
 /** "Fix list?" on a return digest fills the fix list question. It names no project: the picker does. */
 export const FIX_LIST_COMMAND = 'What should I fix next?';
 /** "Details?" on a sample hint runs find_samples on the hint's project. See matchSampleIntent. */
@@ -195,7 +219,10 @@ export const playFromCommand = (position: string, project?: string) => `Play fro
 // less than a minute old, but that only covers hints that came before it: any hint that arrives after
 // the digest (any kind, any project) replaces it (deriveHint), so a new note from a collaborator is never
 // hidden behind a welcome-back line. A clipped take still goes first.
-const PRIORITY = { takeClipped: 5, digest: 4.8, notes: 4.5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
+// A note follow-up 4.6: it is about the bounce the producer just made and the collaborator waiting on
+// it, so it goes above the plain note hint (the same note, without the measurement) and above the bounce
+// hint, which it replaces for that render (deriveHint). Like any hint it replaces an older digest.
+const PRIORITY = { takeClipped: 5, digest: 4.8, followup: 4.6, notes: 4.5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
 
 // A DAW render or save writes several files within a few seconds. Wait until the
 // burst has gone quiet, then speak once about the most useful thing in it.
@@ -439,6 +466,44 @@ export function formatReturnDigest(projectName: string, digest: ReturnDigest): s
   return `Back on ${projectName}: ${plural(digest.total, 'thing')} open, most urgent: ${stop} Fix list?`;
 }
 
+// The tags followupHint.ts sends for note_followup's caveats; anything else is not one of them.
+const FOLLOWUP_CAVEATS = new Set(['format changed', 'mono and stereo', 'lengths differ']);
+const AUTHOR_MAX = 80;
+
+function parseFollowup(raw: Record<string, unknown>): FollowupFinding | undefined {
+  const text = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+  const delta = (value: unknown): value is number | null => value === null || (typeof value === 'number' && Number.isFinite(value));
+  const { key, fileName: name, author, versionNumber, noteSeconds, loudnessDeltaLu, truePeakDeltaDb } = raw;
+  if (!text(key) || key.length > 128 || !text(name) || !text(author) || author.length > AUTHOR_MAX || /[\\/]/.test(author)) return undefined;
+  if (typeof versionNumber !== 'number' || !Number.isSafeInteger(versionNumber) || versionNumber < 1) return undefined;
+  if (typeof noteSeconds !== 'number' || !Number.isFinite(noteSeconds) || noteSeconds < 0) return undefined;
+  if (!delta(loudnessDeltaLu) || !delta(truePeakDeltaDb) || (loudnessDeltaLu === null && truePeakDeltaDb === null)) return undefined;
+  if (!Array.isArray(raw.caveats) || !raw.caveats.every(tag => typeof tag === 'string' && FOLLOWUP_CAVEATS.has(tag))) return undefined;
+  return { key, fileName: fileName(name.trim()), author: author.replace(/\s+/gu, ' ').trim(), versionNumber, noteSeconds,
+    loudnessDeltaLu, truePeakDeltaDb, caveats: raw.caveats as string[] };
+}
+
+// note_followup's "about the same" thresholds (electron/mixCheck/mixVersions.ts LOUDNESS_SAME_LU and
+// TRUE_PEAK_SAME_DB). Not imported: that module pulls in Node and this one runs in the renderer.
+const LOUDNESS_SAME_LU = 0.5;
+const TRUE_PEAK_SAME_DB = 0.5;
+
+/**
+ * "Glass Harbor Mix v5.wav after Maya's note at 1:12: that section is 8.0 LU quieter than v4. Draft a reply?"
+ * Loudness when it was measured, else true peak. Caveat tags in brackets. Never says resolved or names an instrument.
+ */
+export function formatFollowupHint(finding: FollowupFinding): string {
+  const { loudnessDeltaLu: loud, truePeakDeltaDb: peak, versionNumber } = finding;
+  const than = `v${versionNumber}`;
+  const measured = loud !== null
+    ? Math.abs(loud) < LOUDNESS_SAME_LU ? `that section is about as loud as ${than} (within ${LOUDNESS_SAME_LU} LU)`
+      : `that section is ${one(Math.abs(loud))} LU ${loud > 0 ? 'louder' : 'quieter'} than ${than}`
+    : Math.abs(peak!) < TRUE_PEAK_SAME_DB ? `that section's true peak is about the same as ${than} (within ${TRUE_PEAK_SAME_DB} dB)`
+      : `that section's true peak is ${one(Math.abs(peak!))} dB ${peak! > 0 ? 'higher' : 'lower'} than ${than}`;
+  const tags = finding.caveats.length ? ` (${finding.caveats.join(', ')})` : '';
+  return `${finding.fileName} after ${finding.author}'s note at ${noteClock(finding.noteSeconds)}: ${measured}${tags}. Draft a reply?`;
+}
+
 /** Turns raw IPC payloads into stamped events, dropping anything malformed. Keeps the history short. */
 export function recordEvent(events: HintEvent[], payload: unknown, now: number): HintEvent[] {
   if (!payload || typeof payload !== 'object') return events;
@@ -479,6 +544,10 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
     event.digest = parseDigest(raw);
     if (!event.digest || !event.projectId) return events;
   }
+  if (event.type === FOLLOWUP_INSIGHT_TYPE) {
+    event.followup = parseFollowup(raw);
+    if (!event.followup || !event.projectId || !event.filePath) return events;
+  }
   return [...events, event].filter(row => now - row.receivedAt <= EXPIRE_MS).slice(-MAX_EVENTS);
 }
 
@@ -493,8 +562,9 @@ export function recordEvent(events: HintEvent[], payload: unknown, now: number):
  */
 // A note hint comes from a poll of the published review notes, not from a file event, so it is offered on its own too.
 // A return digest follows the producer picking a project, not a file event, so it is offered on its own as well.
-const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE]);
-const ON_THEIR_OWN = new Set([SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE]);
+// A follow-up was measured in main after the bounce settled, so it is offered on its own too.
+const OUTSIDE_BURSTS = new Set([BOUNCE_INSIGHT_TYPE, SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, FOLLOWUP_INSIGHT_TYPE]);
+const ON_THEIR_OWN = new Set([SAMPLE_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, FOLLOWUP_INSIGHT_TYPE]);
 
 function latestBurst(events: HintEvent[]): HintEvent[] {
   const sorted = events.filter(event => !OUTSIDE_BURSTS.has(event.type)).sort((a, b) => a.receivedAt - b.receivedAt);
@@ -645,6 +715,22 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
       reason: `You came back to ${name}. This is the top of the fix list Wavi built from what it measured and read this session; nothing was measured again.`,
     } };
   }
+  // A reply draft runs on the picker's project, so a follow-up on a project the composer does not know gets
+  // no hint. Details is offered only as a command that routes to draft_note_reply for exactly this author
+  // with no project named; otherwise there is no hint rather than a wrong click.
+  if (event.type === FOLLOWUP_INSIGHT_TYPE && event.followup && known && name) {
+    const finding = event.followup;
+    const command = replyCommand(finding.author);
+    if (!hasRoute(command) || !routesExactly(command, 'draft_note_reply', { author: finding.author }) || routedProject(command) !== undefined) return null;
+    const moment = noteClock(finding.noteSeconds);
+    return { priority: PRIORITY.followup, at: event.receivedAt, hint: {
+      id: `followup:${known}:${finding.key}`,
+      projectId: known,
+      text: formatFollowupHint(finding),
+      command,
+      reason: `Studio measured ${finding.fileName} against the file it published as v${finding.versionNumber}, around ${finding.author}'s note at ${moment}, the way \u201cDid I address ${finding.author}'s note?\u201d does. These are measurements of the whole mix; Wavi can\u2019t hear individual instruments and doesn\u2019t mark notes resolved. Details fills a reply draft; nothing is sent.`,
+    } };
+  }
   // A version hint needs a real project to compare in, so an unknown project gets none.
   if (event.type === 'version_created' && known && hasRoute(COMPARE_VERSIONS_COMMAND)) {
     return { priority: PRIORITY.version, at: event.receivedAt, hint: {
@@ -688,15 +774,21 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
   // Sample and take insights were settled in main before they were sent, so they need no wait of
   // their own, but they never jump in while a burst is still settling.
   const samples = events.filter(event => (event.type === SAMPLE_INSIGHT_TYPE && event.sampleFit) || (event.type === TAKE_INSIGHT_TYPE && event.takes)
-    || (event.type === NOTE_INSIGHT_TYPE && event.noteNews) || (event.type === RETURN_DIGEST_TYPE && event.digest));
+    || (event.type === NOTE_INSIGHT_TYPE && event.noteNews) || (event.type === RETURN_DIGEST_TYPE && event.digest)
+    || (event.type === FOLLOWUP_INSIGHT_TYPE && event.followup));
   if (!burst.length && !samples.length) return null;
   if (burst.length && now - burst[burst.length - 1].receivedAt < SETTLE_MS) return null;
   const names = new Map(options.projects.map(row => [row.id, row.project_name]));
   const insights = events.filter(event => event.type === BOUNCE_INSIGHT_TYPE && event.insight);
-  const candidates = [...burst, ...samples]
+  const offered = [...burst, ...samples]
     .filter(event => now - event.receivedAt <= EXPIRE_MS)
-    .map(event => candidateFor(event, names, options.hasRoute, insights))
-    .filter((row): row is Candidate => !!row && !options.dismissed.has(row.hint.id));
+    .map(event => ({ event, row: candidateFor(event, names, options.hasRoute, insights) }))
+    .filter((item): item is { event: HintEvent; row: Candidate } => !!item.row);
+  // A follow-up replaces the plain bounce hint for the same render: one line about that bounce, never
+  // two. Dismissing the follow-up does not bring the plain hint back; its numbers are in the insight log.
+  const followedUp = new Set(offered.filter(item => item.event.type === FOLLOWUP_INSIGHT_TYPE).map(item => `bounce:${item.event.filePath}`));
+  const candidates = offered.map(item => item.row)
+    .filter(row => !followedUp.has(row.hint.id) && !options.dismissed.has(row.hint.id));
   // The digest outranks only what was already there when it arrived; a fresher hint of any kind wins.
   const freshest = Math.max(-Infinity, ...candidates.filter(row => !row.hint.id.startsWith('digest:')).map(row => row.at));
   return candidates

@@ -326,6 +326,27 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     const hinted = await win.waitForFunction(sel => /Mix v5\.wav, .*LUFS/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 30000 })
       .then(() => 'hint shown', e => `no hint (${String(e.message).split('\n')[0].slice(0, 80)})`);
     console.log('FOLLOWUP-BOUNCE', indexed ? 'indexed' : 'not indexed', hinted);
+    // Follow-up hint: once Bounce Insight has measured Mix v5, Studio runs note_followup's comparison for
+    // Maya's open note in the background and offers one quiet line that replaces the plain bounce hint.
+    // Its notes read reuses one Studio made in the last 20 s or waits for that floor, so allow for it.
+    if (!process.env.E2E_SKIP_FOLLOWUP_HINT) {
+      const shown = await win.waitForFunction(sel => /after Maya's note at/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 120000 })
+        .then(() => true, () => false);
+      const line = win.locator(`${AGENT} button`, { hasText: "after Maya's note at" }).first();
+      const followupHint = shown ? (await line.innerText().catch(() => '')).replace(/\s+/g, ' ').trim() : '';
+      console.log('FOLLOWUP-HINT', followupHint || '(none)');
+      await win.locator(AGENT).screenshot({ path: path.join(out, '11b-followup-hint.png') });
+      const FOLLOWUP_HINT = /^Glass Harbor Mix v5\.wav after Maya's note at 1:12: that section is \d+\.\d LU quieter than v\d+(?: \([a-z ,]+\))?\. Draft a reply\?$/;
+      if (!FOLLOWUP_HINT.test(followupHint) || /resolved|\/Users\/|[\\/]home[\\/]/.test(followupHint)) {
+        await fail(`FOLLOWUP-HINT-MISSING: no follow-up hint for Mix v5 and Maya's note, got "${followupHint.slice(0, 300)}"`);
+      }
+      // Details only fills the composer; nothing runs until the producer sends it.
+      await line.click({ timeout: 5000 }).catch(() => undefined);
+      const filled = await win.inputValue('#wavi-agent-input').catch(() => '');
+      console.log(`FOLLOWUP-HINT-DETAILS-FILL "${filled}"`);
+      if (filled !== "Draft a reply to Maya's note") await fail(`FOLLOWUP-HINT-MISSING: Details filled "${filled}"`);
+      await win.fill('#wavi-agent-input', '');
+    }
     await win.fill('#wavi-agent-input', "Did I address Maya's note?");
     await win.click('button[aria-label="Run command"]');
     await win.waitForFunction(sel => /^(Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/
