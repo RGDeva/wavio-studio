@@ -60,7 +60,7 @@ import { proactiveSampleSuggestion, sessionContextFromManifest } from './sampleS
 import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
 import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion, recordPublish, getPublishRecord, getPublishRecordsByChecksum } from './db';
-import { confirmedPublishRecord, type PublishedPreview } from './insights/publishRecord';
+import { confirmedPublishRecord, publishedAsForAccount, type PublishedPreview } from './insights/publishRecord';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, importDiscoveredFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, describeWatchedFolders, FolderClassification } from './discovery';
@@ -2648,8 +2648,8 @@ const agentCommand = createAgentCommandExecutor({
       cachedAnalysis: (filePath, checksum) => bounceInsight.cached(filePath, checksum),
       analyze: filePath => analyzeMixFileOffThread(filePath, { priority: 'background' }),
       measure: (filePath, window) => analyzeMixFileOffThread(filePath, { ...window, priority: 'background' }),
-      publishedAs: (projectId, checksum) => (currentAccountId ? getPublishRecordsByChecksum(currentAccountId, projectId, checksum) : [])
-        .map(record => ({ versionNumber: record.version_number, fileName: record.preview_file_name, publishedAt: record.published_at })),
+      publishedAs: (projectId, checksum) => publishedAsForAccount(currentAccountId, accountId => getPublishRecordsByChecksum(accountId, projectId, checksum))
+        ?.map(record => ({ versionNumber: record.version_number, fileName: record.preview_file_name, publishedAt: record.published_at })),
     },
     manifest: agentManifest,
     // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.

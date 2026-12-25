@@ -910,6 +910,29 @@ describe('phone to desktop hand-off: a refused write waits on the computer', () 
     expect(handoff.list()[0]).toMatchObject({ name: 'export_plugin_recipe', label: expect.stringContaining('plugin chain recipe') });
   });
 
+  it('keeps "Prepare v5 for Maya" for the computer: requires_desktop, saved, nothing run and no token', async () => {
+    const handoff = newStore();
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_text', payload: { projectId, text: 'Prepare v5 for Maya' },
+      matchIntent: desktopMatcher, handoff, projects: [named], agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toMatchObject({ status: 'requires_desktop', tool: 'prepare_send_package', ...waiting });
+    expect(JSON.stringify(acks)).not.toMatch(/approvalToken|token/i);
+    expect(handoff.list()[0]).toMatchObject({ name: 'prepare_send_package', label: 'Prepare the send package for Maya' });
+    // Choosing it on the computer builds the plain desktop request, whose answer is the preview.
+    expect(handoff.take(handoff.list()[0].id)).toMatchObject({ status: 'ready',
+      action: { tool: 'prepare_send_package', arguments: { projectId: 'local', author: 'Maya', version: '5' } } });
+  });
+
+  it('never runs prepare_send_package for a phone, even with a token', async () => {
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'prepare_send_package', projectId, fields: { approvalToken: 'stolen' } }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(agentCommand).not.toHaveBeenCalled();
+    expect(acks[1].receipt).toMatchObject({ status: 'requires_desktop', tool: 'prepare_send_package' });
+  });
+
   it('does not keep a typed request that names a project other than the one the phone selected', async () => {
     const handoff = newStore();
     const { receiver, acks } = remote({ action: 'agent_text', payload: { projectId, text: 'Create a private link for Night Drive' },

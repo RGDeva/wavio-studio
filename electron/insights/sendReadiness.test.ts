@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createInsightLog } from './insightLog';
-import { levelsItem, openNotesOnLatest, pickSendRender, sendReadiness, NOT_CLAIMED, NOT_SENT, type SendReadinessDeps } from './sendReadiness';
+import { closeCollaborator, formatItem, levelsItem, matchCollaborator, noteAuthors, openNotesOnLatest, pickSendRender, sendReadiness, NOT_CLAIMED, NOT_SENT, type SendReadinessDeps } from './sendReadiness';
+import { publishedAsForAccount } from './publishRecord';
 import { createAgentCommandExecutor } from '../agentCommands';
 import type { MixAnalysis } from '../mixCheck/analysis';
 import type { MixFileRow } from '../mixCheck/mixCheck';
@@ -145,10 +146,11 @@ describe('openNotesOnLatest', () => {
 describe('sendReadiness', () => {
   it('says ready only when every item was checked and clean', async () => {
     const result = await ok(run(deps()));
-    expect(status(result)).toEqual({ levels: 'clean', notes: 'clean', missing: 'clean', published: 'clean' });
+    expect(status(result)).toEqual({ levels: 'clean', format: 'clean', notes: 'clean', missing: 'clean', published: 'clean' });
     expect(result.ready).toBe(true);
     expect(result.summary).toBe('Glass Harbor Mix v5.wav looks ready to send: every check Wavi ran came back clean. '
       + 'Levels: clean. No clipping, true peak -2.0 dBTP, -16.0 LUFS (Spotify reference -14 LUFS, a reference, not a rule). '
+      + 'Format: clean. 24-bit, 44.1 kHz, stereo. '
       + 'Collaborator notes: clean. No open collaborator notes on published v4. '
       + 'Missing plugins or files: clean. Nothing missing on the last save Studio read (Glass Harbor.als). '
       + `Published: Not published from this Studio yet. ${NOT_CLAIMED} ${NOT_SENT}`);
@@ -210,14 +212,14 @@ describe('sendReadiness', () => {
     expect(result.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send\./);
     expect(result.summary).toContain('Collaborator notes: to check. Maya: 1 open note on published v4 (1:12 \u201cvocal too loud in the chorus\u201d); around 1:12 (1:00 to 1:24), this render measures 1.8 LU quieter than v4.');
     expect(result.summary).toMatch(/Next: Draft a reply to Maya's note\. Play from 1:12 in Glass Harbor\. What should I fix next\?$/);
-    expect(result.evidence).toContain('2b | notes | to check | note_followup | measured Maya\'s note at 1:12 | Glass Harbor Mix v5.wav against bounce.wav, the file Studio published as v4 | 1:00 to 1:24 | loudness -1.8 LU, true peak -0.9 dB');
+    expect(result.evidence).toContain('3b | notes | to check | note_followup | measured Maya\'s note at 1:12 | Glass Harbor Mix v5.wav against bounce.wav, the file Studio published as v4 | 1:00 to 1:24 | loudness -1.8 LU, true peak -0.9 dB');
     expect(result.summary.replace(NOT_CLAIMED, '')).not.toMatch(/\bfix(?:ed)?\b(?! next)|resolved|addressed|vocal (?:is|was)/i);
   });
 
   it('says plainly when note_followup could not measure the section for this render', async () => {
     const result = await ok(run(deps({ followup: { ...deps().followup, published: () => null } }, MAYA)));
     expect(result.summary).toContain('Wavi didn\u2019t measure the section around 1:12 for this render.');
-    expect(result.evidence.find(line => line.startsWith('2b | notes'))).toContain('wasn\u2019t published from this Studio on this account');
+    expect(result.evidence.find(line => line.startsWith('3b | notes'))).toContain('wasn\u2019t published from this Studio on this account');
     expect(result.items.find(item => item.key === 'notes')!.status).toBe('to_check');
   });
 
@@ -227,10 +229,13 @@ describe('sendReadiness', () => {
     expect(jordan.collaborator).toBe('Jordan');
     expect(jordan.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send it to Jordan\. .*Jordan's notes: to check\. Jordan: 1 open note on published v4 \(0:30 /);
     expect(jordan.summary).not.toContain('vocal too loud');
+    // Alex has no notes at all: never "ready to send to Alex" while Maya's and Jordan's notes are open.
     const alex = await ok(run(deps({}, two), { author: 'Alex' }));
-    expect(alex.summary).toContain('Alex\'s notes: clean. Alex has no open notes on published v4.');
-    expect(alex.ready).toBe(true);
-    expect(alex.summary).toMatch(/^Glass Harbor Mix v5\.wav looks ready to send to Alex:/);
+    expect(alex.collaborator).toBeUndefined();
+    expect(alex.ready).toBe(false);
+    expect(alex.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send\. /);
+    expect(alex.summary).toContain('Collaborator notes: to check. Wavi found no notes from Alex on Glass Harbor; open notes to check on published v4: Maya and Jordan.');
+    expect(alex.summary).not.toMatch(/to Alex|vocal too loud|kick masks/);
     expect(await run(deps({}, versions([[4, [note('a', 'Maya Chen', 1, at(9, 0), 'x'), note('b', 'Maya Ortiz', 2, at(9, 1), 'y')]]])), { author: 'Maya' }))
       .toMatchObject({ status: 'ambiguous' });
   });
@@ -270,6 +275,97 @@ describe('sendReadiness', () => {
     let live = true;
     const changed = deps({ analyze: async () => { live = false; return analysis(-16, -2); }, current: () => live });
     expect(await run(changed)).toEqual({ status: 'denied', reason: 'The Studio session changed.' });
+  });
+});
+
+describe('a named collaborator Wavi has no notes from', () => {
+  it('never says ready to send to a typo while Maya\u2019s note is open, and asks whether Maya was meant', async () => {
+    const result = await ok(run(deps({}, MAYA), { author: 'Mya' }));
+    expect(result.ready).toBe(false);
+    expect(result.collaborator).toBeUndefined();
+    expect(status(result).notes).toBe('to_check');
+    expect(result.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send\. /);
+    expect(result.summary).toContain('Collaborator notes: to check. Wavi found no notes from Mya on Glass Harbor (did you mean Maya?); open notes to check on published v4: Maya.');
+    expect(result.summary).not.toMatch(/looks ready|to Mya|vocal too loud/);
+    expect(result.summary).toMatch(/Next: Is this ready to send to Maya\? What should I fix next\?$/);
+    expect(result.evidence).toContain('3 | notes | to check | review notes | no notes from Mya on any published version | notes are from Maya | open notes from others on published v4: Maya (1)');
+    // The version said stays in the suggested question.
+    const v5 = await ok(run(deps({}, MAYA), { author: 'Mya', version: 5 }));
+    expect(v5.summary).toContain('Next: Is v5 ready to send to Maya?');
+  });
+
+  it('with nothing open, says the notes could not be checked rather than ready to send to that name', async () => {
+    const bob = await ok(run(deps({}, NO_OPEN), { author: 'Bob' }));
+    expect(bob.ready).toBe(false);
+    expect(status(bob).notes).toBe('not_checked');
+    expect(bob.summary).toMatch(/^Glass Harbor Mix v5\.wav: nothing to check in what Wavi could check, but Wavi couldn\u2019t check notes from Bob \(Wavi found none\), so it can\u2019t say it\u2019s ready to send\./);
+    expect(bob.summary).toContain('Collaborator notes: not checked. Wavi found no notes from Bob on Glass Harbor, so Wavi can\u2019t check what Bob asked for.');
+    // A project never published has no note authors to match either.
+    const unpublished = await ok(run(deps({}, []), { author: 'Maya' }));
+    expect(unpublished.ready).toBe(false);
+    expect(unpublished.summary).not.toMatch(/looks ready/);
+  });
+
+  it('can be ready for a verified collaborator with nothing open, and still names who else has open notes', async () => {
+    const mixed = versions([[3, [note('a', 'Maya', 10, at(9, 0), 'old', { resolved: true })]], [4, [note('b', 'Jordan', 30, at(13, 40), 'kick masks the bass')]]]);
+    const result = await ok(run(deps({}, mixed), { author: 'maya' }));
+    expect(result.collaborator).toBe('Maya');
+    expect(result.ready).toBe(true);
+    expect(result.summary).toMatch(/^Glass Harbor Mix v5\.wav looks ready to send to Maya: every check Wavi ran came back clean\./);
+    expect(result.summary).toContain('Maya\'s notes: clean. Maya has no open notes on published v4; still open from others on published v4: Jordan.');
+    expect(result.summary).not.toContain('kick masks');
+    // Her own open note plus someone else's: hers are listed in full, the other only by name.
+    const both = versions([[4, [note('c1', 'Maya', 72, at(13, 30), 'vocal too loud in the chorus'), note('c2', 'Jordan', 30, at(13, 40), 'kick masks the bass')]]]);
+    const maya = await ok(run(deps({}, both), { author: 'Maya' }));
+    expect(maya.summary).toMatch(/Maya's notes: to check\. Maya: 1 open note on published v4 .*; also open from others on published v4: Jordan\./);
+    expect(maya.summary).not.toContain('kick masks');
+  });
+
+  it('matches names the way note_followup does and suggests only one close name', () => {
+    const list = versions([[3, [note('a', 'Maya Chen', 1, at(9, 0), 'x', { resolved: true }), note('s', 'Sam', 2, at(9, 0), 'mine', { authorIsViewer: true })]], [4, [note('b', 'Jordan', 2, at(9, 1), 'y')]]]);
+    expect(noteAuthors(list)).toEqual(['Maya Chen', 'Jordan']);
+    expect(matchCollaborator(list, 'maya')).toEqual({ name: 'Maya Chen' });
+    expect(matchCollaborator(list, 'Sam')).toBeNull();
+    expect(matchCollaborator(list, 'Mya')).toBeNull();
+    expect(closeCollaborator(list, 'Mya')).toBe('Maya Chen');
+    expect(closeCollaborator(list, 'Jordon')).toBe('Jordan');
+    expect(closeCollaborator(list, 'Bob')).toBeNull();
+    const twins = versions([[4, [note('a', 'Mia', 1, at(9, 0), 'x'), note('b', 'Maya', 2, at(9, 1), 'y')]]]);
+    expect(closeCollaborator(twins, 'Mya')).toBeNull();
+  });
+});
+
+describe('format and delivery warnings', () => {
+  it('flags a mono, 22.05 kHz, 8-bit mix as something to check', async () => {
+    const lofi = analysis(-16, -2, { format: { container: 'wav', encoding: 'pcm_int', bitDepth: 8, sampleRate: 22050, channels: 1, frames: 1, durationSeconds: 90 } });
+    expect(formatItem('Mix v5.wav', lofi)).toMatchObject({ status: 'to_check', text: 'mono, 22.05 kHz (under 44.1 kHz), 8-bit (under 16-bit)' });
+    const result = await ok(run(deps({ analyze: async () => lofi })));
+    expect(result.ready).toBe(false);
+    expect(result.summary).toContain('Format: to check. Mono, 22.05 kHz (under 44.1 kHz), 8-bit (under 16-bit).');
+    expect(formatItem('Mix v5.wav', analysis(-16, -2, { format: { container: 'wav', encoding: 'float', bitDepth: 32, sampleRate: 48000, channels: 2, frames: 1, durationSeconds: 90 } })))
+      .toMatchObject({ status: 'clean', text: '32-bit float, 48 kHz, stereo' });
+    // Not measured: the format is not checked either, and that is said.
+    const unread = await ok(run(deps({ hash: async () => null })));
+    expect(unread.summary).toContain('Format: not checked. Wavi didn\u2019t measure the file.');
+  });
+
+  it('reports a Delivery Check warning on a master as something to check, never clean', () => {
+    const sixteen = analysis(-14, -1.5, { format: { container: 'wav', encoding: 'pcm_int', bitDepth: 16, sampleRate: 44100, channels: 2, frames: 44100 * 90, durationSeconds: 90 } });
+    const item = levelsItem('Glass Harbor Master.wav', sixteen, 'measured');
+    expect(item.status).toBe('to_check');
+    expect(item.text).toMatch(/warning/);
+  });
+});
+
+describe('publish records without a known account', () => {
+  it('is not checked, never "not published"', async () => {
+    expect(publishedAsForAccount(null, () => ['x'])).toBeUndefined();
+    expect(publishedAsForAccount('acct', id => [id])).toEqual(['acct']);
+    const result = await ok(run(deps({ publishedAs: () => publishedAsForAccount(null, () => []) })));
+    expect(status(result).published).toBe('not_checked');
+    expect(result.summary).toContain('Published: not checked. Studio\u2019s publish records are unavailable.');
+    expect(result.summary).not.toContain('Not published from this Studio yet');
+    expect(result.ready).toBe(false);
   });
 });
 

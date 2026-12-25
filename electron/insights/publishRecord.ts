@@ -69,3 +69,12 @@ export async function confirmedPublishRecord(
   try { onDisk = await input.hash(filePath); } catch { return null; }
   return onDisk?.toLowerCase() === record.preview_checksum ? record : null;
 }
+
+/**
+ * send_readiness's "already published?" read. Records are scoped to an account, so without a known account
+ * id (signed out, or the session token restored before the account id arrived) the answer is unknown, not
+ * "never published": undefined, which send_readiness reports as not checked.
+ */
+export function publishedAsForAccount<T>(accountId: string | null | undefined, read: (accountId: string) => T[]): T[] | undefined {
+  return accountId ? read(accountId) : undefined;
+}

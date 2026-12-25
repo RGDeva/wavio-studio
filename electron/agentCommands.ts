@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { ProjectManifest } from './projectManifest/manifest';
 import type { RecipeService } from './pluginRecipes/recipeService';
@@ -21,6 +22,7 @@ import { MAX_FIXES, collectFixes, nextFixesReceipt, offerNextCommands, readNotes
 import { noteFollowup, type NoteFollowupDeps } from './insights/noteFollowup';
 import { draftNoteReply } from './insights/noteReplyDraft';
 import { sendReadiness, type PublishedAs, type SendReadinessDeps } from './insights/sendReadiness';
+import { planSendPackage, sendPackageReceipt, writeSendPackage, type ApprovedPackage, type PackageDisk } from './insights/sendPackage';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -55,7 +57,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'next_fixes'
   | 'note_followup'
   | 'draft_note_reply'
-  | 'send_readiness';
+  | 'send_readiness'
+  | 'prepare_send_package';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -179,8 +182,14 @@ interface CommandDependencies {
     cachedAnalysis?: SendReadinessDeps['cachedAnalysis'];
     analyze: SendReadinessDeps['analyze'];
     measure: NoteFollowupDeps['measure'];
-    publishedAs: (projectId: string, checksum: string) => PublishedAs[];
+    /** Undefined when the records cannot be read (no known account): reported as not checked. */
+    publishedAs: (projectId: string, checksum: string) => PublishedAs[] | undefined;
   };
+  /**
+   * prepare_send_package (insights/sendPackage.ts): the disk checks and the render's size. Tests inject a
+   * read-only folder or a full disk; Studio uses the real file system.
+   */
+  sendPackage?: { disk?: PackageDisk; size?: (filePath: string) => Promise<number | null> };
   now?: () => number;
 }
 
@@ -194,7 +203,12 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
   const approvals = new Map<string, { tool: AgentCommand; session: string; projectId: string; source: string; expires: number;
     link?: { fingerprint: string; options: LinkOptions }; recipe?: { track: string; fingerprint: string; fileName: string };
     /** The exact Markdown the producer saw. The write puts these bytes on disk, nothing rebuilt. */
-    report?: { fileName: string; content: string; sha256: string } }>();
+    report?: { fileName: string; content: string; sha256: string };
+    /**
+     * The exact package the preview listed: the render's checksum and size and each text file's bytes. `recipient`
+     * is the name as said, for the receipt's words; `collaborator` only when Studio matched it to a note author.
+     */
+    sendPackage?: { approved: ApprovedPackage; collaborator?: string; recipient?: string } }>();
   type Approval = typeof approvals extends Map<string, infer A> ? A : never;
   /** Single-use, session- and project-bound, two-minute approval tokens shared by every mutating command. */
   const reserveApproval = (approval: Omit<Approval, 'expires'>): string | null => {
@@ -216,6 +230,29 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     return approval;
   };
   const now = deps.now ?? Date.now;
+  /** send_readiness as the executor runs it, shared by prepare_send_package so the package's checklist is the same answer. */
+  const runSendReadiness = (args: Record<string, unknown>, projectId: string, projectName: string, session: string, remote: boolean,
+    onRender?: Parameters<typeof sendReadiness>[1]['onRender']) => {
+    const followup = deps.noteFollowup!;
+    const readiness = deps.sendReadiness!;
+    const insights = deps.insights!;
+    const mixCheck = deps.mixCheck!;
+    const { reviewVersions } = deps;
+    const version = typeof args.version === 'string' && /^[0-9]{1,3}$/.test(args.version) ? Number(args.version) : undefined;
+    return sendReadiness({
+      projectFiles: () => mixCheck.projectFiles(projectId),
+      insights: () => insights(projectId),
+      notes: () => readNotes(reviewVersions && (() => reviewVersions(projectId))),
+      hash: followup.hash,
+      cachedAnalysis: readiness.cachedAnalysis,
+      analyze: readiness.analyze,
+      publishedAs: checksum => readiness.publishedAs(projectId, checksum),
+      followup: { published: versionId => followup.published(projectId, versionId), probe: followup.probe, measure: readiness.measure },
+      matchIntent: deps.matchIntent,
+      current: () => deps.session() === session,
+      now,
+    }, { projectName, author: typeof args.author === 'string' ? args.author : undefined, version, remote, onRender });
+  };
   const recentActionsByProject = new Map<string, RecentAction[]>();
   const execute = async (tool: AgentCommand, args: Record<string, unknown>, context: { remote?: boolean }): Promise<AgentCommandResult> => {
     const session = deps.session();
@@ -287,26 +324,61 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, collaborator: result.collaborator } };
     }
+    if (tool === 'prepare_send_package') {
+      // Writes only after approval, never sends. The phone is refused before it gets here (remoteReceiver
+      // REQUIRES_DESKTOP); this guard keeps a remote caller from ever getting a token or a write.
+      if (context.remote) return { status: 'denied', reason: 'Preparing a send package writes files on your computer, so Studio previews it and you approve it there.' };
+      if (args.approvalToken !== undefined) {
+        const approval = consumeApproval(args.approvalToken as string, tool, session, projectId, project.source);
+        if ('status' in approval) return approval;
+        if (!approval.sendPackage) return { status: 'denied', reason: 'The approval does not match this command.' };
+        const { approved, collaborator, recipient } = approval.sendPackage;
+        const written = await writeSendPackage(path.dirname(project.source), approved, { disk: deps.sendPackage?.disk });
+        if ('status' in written) return written;
+        const result = sendPackageReceipt(written, approved, recipient ?? collaborator);
+        // The files are on disk by now; a receipt that hid that would be wrong.
+        if (deps.session() !== session) return { status: 'denied', reason: `The Studio session changed after Studio prepared the send package. ${result.summary}` };
+        return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: written.renderPath,
+          ...(collaborator ? { collaborator } : {}) } };
+      }
+      const followup = deps.noteFollowup;
+      const readinessDeps = deps.sendReadiness;
+      if (!followup || !readinessDeps || !deps.insights || !deps.mixCheck) return { status: 'unavailable', reason: 'Send packages are unavailable.' };
+      const { reviewVersions, insights, mixCheck } = deps;
+      const author = typeof args.author === 'string' && args.author.trim() ? args.author : undefined;
+      const current = () => deps.session() === session;
+      const plan = await planSendPackage({
+        readiness: async () => {
+          let render: { filePath: string; fileName: string; checksum: string | null } | null = null;
+          const result = await runSendReadiness(args, projectId, project.name, session, false, picked => { render = picked; });
+          if ('status' in result) return result;
+          if (!render) return { status: 'unavailable', reason: 'Send checks did not name a render.' };
+          return { checklist: result.checklist, collaborator: result.collaborator, render };
+        },
+        // The reply draft only for a named collaborator: the package is for that person.
+        draft: author ? () => draftNoteReply({
+          notes: () => readNotes(reviewVersions && (() => reviewVersions(projectId))),
+          published: versionId => followup.published(projectId, versionId),
+          insights: () => insights(projectId),
+          projectFiles: () => mixCheck.projectFiles(projectId),
+          hash: followup.hash, probe: followup.probe, measure: readinessDeps.measure,
+          current, now,
+        }, { projectName: project.name, author, remote: false }) : undefined,
+        size: deps.sendPackage?.size ?? (filePath => fs.promises.stat(filePath).then(stat => (stat.isFile() ? stat.size : null), () => null)),
+        disk: deps.sendPackage?.disk,
+        current, now,
+      }, { projectName: project.name, projectFolder: path.dirname(project.source), author });
+      if ('status' in plan) return plan;
+      const token = reserveApproval({ tool, session, projectId, source: project.source,
+        sendPackage: { approved: plan.approved, ...(plan.collaborator ? { collaborator: plan.collaborator } : {}),
+          ...(plan.recipient ? { recipient: plan.recipient } : {}) } });
+      if (!token) return { status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' };
+      return { status: 'preview', approval: { token, summary: plan.summary, document: plan.document } };
+    }
     if (tool === 'send_readiness') {
       // Read-only, sends nothing: a checklist for the newest full render from what Studio already has.
-      const followup = deps.noteFollowup;
-      const readiness = deps.sendReadiness;
-      if (!followup || !readiness || !deps.insights || !deps.mixCheck) return { status: 'unavailable', reason: 'Send checks are unavailable.' };
-      const { reviewVersions, insights, mixCheck } = deps;
-      const version = typeof args.version === 'string' && /^[0-9]{1,3}$/.test(args.version) ? Number(args.version) : undefined;
-      const result = await sendReadiness({
-        projectFiles: () => mixCheck.projectFiles(projectId),
-        insights: () => insights(projectId),
-        notes: () => readNotes(reviewVersions && (() => reviewVersions(projectId))),
-        hash: followup.hash,
-        cachedAnalysis: readiness.cachedAnalysis,
-        analyze: readiness.analyze,
-        publishedAs: checksum => readiness.publishedAs(projectId, checksum),
-        followup: { published: versionId => followup.published(projectId, versionId), probe: followup.probe, measure: readiness.measure },
-        matchIntent: deps.matchIntent,
-        current: () => deps.session() === session,
-        now,
-      }, { projectName: project.name, author: typeof args.author === 'string' ? args.author : undefined, version, remote: context.remote === true });
+      if (!deps.noteFollowup || !deps.sendReadiness || !deps.insights || !deps.mixCheck) return { status: 'unavailable', reason: 'Send checks are unavailable.' };
+      const result = await runSendReadiness(args, projectId, project.name, session, context.remote === true);
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
         ...(result.collaborator ? { collaborator: result.collaborator } : {}) } };

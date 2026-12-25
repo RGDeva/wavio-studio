@@ -74,7 +74,7 @@ export function detectDawSource(files: DetectedFile[]): DawSnapshot['source'] {
 
 export async function scanAbletonFolder(folderPath: string): Promise<DawSnapshot> {
   const detectedFiles: DetectedFile[] = [];
-  const SKIP_DIRS = new Set(['.', 'Backup', 'node_modules', '__MACOSX']);
+  const SKIP_DIRS = new Set(['.', 'Backup', 'node_modules', '__MACOSX', 'Wavi Outbox']);
 
   function scanDir(dir: string, depth = 0) {
     if (depth > 6) return;

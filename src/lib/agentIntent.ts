@@ -662,9 +662,9 @@ export function matchReplyDraftIntent(command: string): { tool: 'draft_note_repl
 // "Is v5 ready to send?", "Can I send this mix to Maya?", "Ready to send Glass Harbor?", "What's left before
 // I send this?": a read-only checklist for the newest full render. It never sends anything, so the action
 // "Send v5 to Maya" is answered with a question that says so. Matched after Delivery Check, Stem Check and
-// Mix Check, so "ready to send to the label", "Are my stems ready to send?" and "ready for Spotify" keep
-// their tools; a platform or delivery word as the recipient is left to them. Mirrored in the companion's
-// WaviAgentCommand.swift.
+// Mix Check, so "Is it ready to send to the label?", "Are my stems ready to send?" and "ready for Spotify" keep
+// their tools; a platform or delivery word as the recipient is left to them ("Ready to send to the label" stays
+// unmatched, as before send readiness). Mirrored in the companion's WaviAgentCommand.swift.
 const SEND_RENDER = String.raw`(?:(?:the|my|our|this|that) (?:latest |newest |new |current |final )?(?:mix|master|mixdown|bounce|render|track|song|version)|this|it|that)`;
 const SEND_VERSION = String.raw`(?:(?:the |my |this )?(?:mix |master |bounce |render )?(?:v ?|version )(\d{1,3}))`;
 // The render or a version first, then a project name. Group 1: the version number, group 2: the project.
@@ -673,7 +673,8 @@ const SEND_TO = String.raw`(?: (?:to|over to) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}
 const SEND_PATTERNS = [
   new RegExp(String.raw`^(?:is|are) ${SEND_SUBJECT} (?:ready|good to go|good|ok|okay|all set) to send${SEND_TO}$`, 'iu'),
   new RegExp(String.raw`^(?:can|could|should) (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
-  new RegExp(String.raw`^ready to send(?: ${SEND_SUBJECT})?${SEND_TO}$`, 'iu'),
+  // "Ready to send to Maya": "to Maya" is the recipient, never a subject called "to Maya".
+  new RegExp(String.raw`^ready to send(?: (?!(?:to|over to) )${SEND_SUBJECT})?${SEND_TO}$`, 'iu'),
   new RegExp(String.raw`^what(?:['’]s| is) (?:still )?left (?:to (?:do|check|fix) )?before (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
   new RegExp(String.raw`^what (?:should|do) (?:i|we) (?:need to )?(?:check|do|fix) before (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
 ];
@@ -691,7 +692,7 @@ export function matchSendReadinessIntent(command: string): { tool: 'send_readine
   if (action) {
     const who = action[2].trim();
     if (PRONOUNS.test(who) || FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(who)) || resolveTarget(who) || deliveryPreset(who)) return null;
-    return { clarify: `Wavi can’t send mixes yet. Ask “Is ${action[1].trim()} ready to send to ${who}?”` };
+    return { clarify: `Wavi can’t send mixes yet. Ask “Is ${action[1].trim()} ready to send to ${who}?”, or “Prepare ${action[1].trim()} for ${who}” to put a copy in Wavi Outbox.` };
   }
   let m: RegExpExecArray | null = null;
   for (const pattern of SEND_PATTERNS) if ((m = pattern.exec(command))) break;
@@ -709,6 +710,52 @@ export function matchSendReadinessIntent(command: string): { tool: 'send_readine
   if (resolveTarget(recipient) || deliveryPreset(recipient) || /^(?:me|myself|us|everyone|everybody|all|you)$/i.test(recipient)) return null;
   const author = FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(recipient)) ? undefined : recipient;
   return { tool: 'send_readiness', ...(version ? { version } : {}), ...(project ? { project } : {}), ...(author ? { author } : {}) };
+}
+
+// ── Send package ──
+// "Prepare v5 for Maya", "Get Glass Harbor ready to send to Maya", "Package the mix for Maya", "Put together a
+// send for Maya": the local half of sending. After the producer approves the preview, Studio copies the newest
+// full render, the reply draft and the send checklist into "Wavi Outbox" in the project folder. It sends nothing.
+// Matched after send readiness, and the workflows, the FL Studio package and Delivery Check keep their phrases:
+// a platform, a delivery destination, a mix engineer, a DAW or a release is never the recipient here.
+// Mirrored in the companion's WaviAgentCommand.swift.
+const PACKAGE_RECIPIENT = String.raw`(\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?)`;
+const PACKAGE_SEND = String.raw`(?:a |the |my )?send(?: package| folder)?`;
+const PACKAGE_PATTERNS = [
+  // A send with no subject: "Put together a send for Maya", "Prepare a send package".
+  new RegExp(String.raw`^(?:prepare|prep|put together|make|build|assemble) ${PACKAGE_SEND}()()(?: for ${PACKAGE_RECIPIENT})?$`, 'iu'),
+  new RegExp(String.raw`^(?:prepare|prep) ${SEND_SUBJECT} (?:to send )?(?:for|to send to) ${PACKAGE_RECIPIENT}$`, 'iu'),
+  new RegExp(String.raw`^get ${SEND_SUBJECT} ready (?:to send )?(?:for|to) ${PACKAGE_RECIPIENT}$`, 'iu'),
+  new RegExp(String.raw`^package (?:up )?${SEND_SUBJECT} (?:to send )?(?:for|to send to) ${PACKAGE_RECIPIENT}$`, 'iu'),
+];
+// Things a producer prepares that are not a render: other tools' work, or no project at all.
+const NOT_A_SEND_SUBJECT = /\b(?:notes?|reports?|session|stems?|hand-?off|handover|links?|recipes?|chains?|samples?|plugins?|checklists?|comments?|release)\b/i;
+
+/**
+ * Send package: the version, the raw project and the recipient as said, or a pronoun recipient. Null when the
+ * sentence is not one, or names a platform, a delivery destination, a mix engineer or a DAW as the recipient.
+ */
+export function matchSendPackageIntent(command: string): { tool: 'prepare_send_package'; version?: string; project?: string; author?: string; pronoun?: true } | null {
+  // A trailing time word is not part of the recipient's name ("Prepare v5 for Maya tomorrow").
+  command = command.replace(/ (?:now|today|tonight|tomorrow)$/i, '');
+  let m: RegExpExecArray | null = null;
+  for (const pattern of PACKAGE_PATTERNS) if ((m = pattern.exec(command))) break;
+  if (!m) return null;
+  const version = m[1] ? String(Number(m[1])) : undefined;
+  const named = m[2]?.trim();
+  const recipient = m[3]?.trim();
+  // The subject as said: the matcher does not know project names. The composer resolves it exactly, then
+  // without one trailing "mix", "song", "track" or "session" (sendPackageProject); "Prepare dinner for Maya"
+  // matches no project and nothing is previewed.
+  const project = named && /^(?:this|the|my|current) project$/i.test(named) ? undefined : named;
+  if (project && (/^(?:the|my|our|this|that|a|an|these|those|all|every|everything|stems?|it all)\b/i.test(project) || NOT_A_SEND_SUBJECT.test(project))) return null;
+  const fields = { ...(version ? { version } : {}), ...(project ? { project } : {}) };
+  if (!recipient) return { tool: 'prepare_send_package', ...fields };
+  if (/^(?:her|him|them)$/i.test(recipient)) return { tool: 'prepare_send_package', ...fields, pronoun: true };
+  if (PRONOUNS.test(recipient) || resolveTarget(recipient) || deliveryPreset(recipient)
+      || /\b(?:mix(?:ing)? engineer|mixer|engineer|mastering|master(?:ing)? engineer|release|collaborator|producer|me|myself|us|everyone|everybody|all|you)\b/i.test(recipient)
+      || dawIdFromName(recipient.replace(/^(?:an?|the) /i, '')) || FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(recipient))) return null;
+  return { tool: 'prepare_send_package', ...fields, author: recipient };
 }
 
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
@@ -784,6 +831,14 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
     const fields = { ...(send.author ? { author: send.author } : {}), ...(send.version ? { version: send.version } : {}) };
     return { tool: 'send_readiness', ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
       ...(send.pronoun ? { context: 'collaborator' as const } : {}) };
+  }
+  // ── Send package: previewed first; after Approve, a copy and two text files in Wavi Outbox; sends nothing ──
+  const sendPackage = matchSendPackageIntent(command);
+  if (sendPackage) {
+    const named = sendPackage.project ? project(sendPackage.project)?.replace(/[?!]+$/, '') : undefined;
+    const fields = { ...(sendPackage.author ? { author: sendPackage.author } : {}), ...(sendPackage.version ? { version: sendPackage.version } : {}) };
+    return { tool: 'prepare_send_package', ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
+      ...(sendPackage.pronoun ? { context: 'collaborator' as const } : {}) };
   }
   // ── Plugin chain recipes: export previews first; checking is read-only ──
   if ((m = /^(?:share|export|save) (?:the |my |this )?(.+?) (?:plugin |fx |effects? )?chain$/i.exec(command))
@@ -970,6 +1025,23 @@ export function resolveAgentProject<T extends { id: string; project_name: string
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const SEND_SUBJECT_SUFFIX = / (?:mix|song|track|session)$/i;
+/**
+ * A send package's spoken subject resolved to a project: the exact name first, and only if that matches nothing,
+ * the name without one trailing "mix", "song", "track" or "session" ("Glass Harbor mix" is Glass Harbor). Never
+ * "project", which is part of real names ("Song Project"). Undefined for a subject that names no project, such as
+ * "dinner": the composer then asks which project, and nothing is previewed or written. Mirrored in the companion.
+ */
+export function sendPackageProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
+  const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim();
+  const exact = resolveAgentProject(name, projects);
+  // Only when the name as said matches no project at all; two projects with that name stay ambiguous.
+  if (exact || projects.some(p => canonical(p.project_name) === canonical(name) || canonical(p.project_name) === canonical(name.replace(/(?<!\.)\.$/, '')))) return exact;
+  const trailing = /[.]?$/.exec(name)?.[0] ?? '';
+  const base = name.slice(0, name.length - trailing.length);
+  return SEND_SUBJECT_SUFFIX.test(base) ? resolveAgentProject(base.replace(SEND_SUBJECT_SUFFIX, '') + trailing, projects) : undefined;
+}
+
 export function resolveAgentProjectId(
   intent: AgentIntent,
   projects: { id: string; project_name: string }[],
@@ -977,7 +1049,7 @@ export function resolveAgentProjectId(
   noteProjectId: string | undefined,
   recentProjectId: string,
 ): string | undefined {
-  const candidate = intent.project ? resolveAgentProject(intent.project, projects)?.id
+  const candidate = intent.project ? (intent.tool === 'prepare_send_package' ? sendPackageProject(intent.project, projects) : resolveAgentProject(intent.project, projects))?.id
     : intent.context === 'note' ? noteProjectId
       : selected || recentProjectId || (projects.length === 1 ? projects[0].id : '');
   return projects.some(project => project.id === candidate) ? candidate : undefined;

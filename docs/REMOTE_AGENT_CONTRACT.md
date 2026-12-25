@@ -91,8 +91,12 @@ Payload:
   and no play command.
 - Refused with `requires_desktop` (never executed): `create_private_link`,
   `prepare_fl_studio_package`, `open_in_ableton`, `find_room_contribution`, `play_section`, `run_workflow`,
-  `export_plugin_recipe`, `write_session_report`. The first, second, `export_plugin_recipe` and
-  `write_session_report` may also be saved for the computer (see Waiting on your computer).
+  `export_plugin_recipe`, `write_session_report`, `prepare_send_package`. The first, second, `export_plugin_recipe`,
+  `write_session_report` and `prepare_send_package` may also be saved for the computer (see Waiting on your computer).
+  `prepare_send_package` ("Prepare v5 for Maya") copies the newest full render, a reply draft and the send
+  checklist into "Wavi Outbox" in the project folder after approval on the computer; it sends nothing. The phone
+  receipt is the refusal with names only (the tool and the reason), never a preview, the draft, a path or a token,
+  and nothing is written until the producer approves the preview in Studio.
 
 ### `workflow_proposal`
 
@@ -186,7 +190,7 @@ receipt says so:
   `proposed_needs_desktop_approval`. The two extra fields are present only when the request was
   actually saved. Without them the request was not saved.
 - What can wait: `create_private_link`, `prepare_fl_studio_package`, `export_plugin_recipe`,
-  `write_session_report` (from `agent_command` or `agent_text`), and a workflow proposal whose desktop
+  `write_session_report`, `prepare_send_package` (from `agent_command` or `agent_text`), and a workflow proposal whose desktop
   plan has a step that writes or shares (today `collaborator_handoff`). `open_in_ableton`,
   `play_section`, `find_room_contribution` and `run_workflow` as a tool never wait: on the desktop
   they act at once without a preview, so choosing one would act by itself.

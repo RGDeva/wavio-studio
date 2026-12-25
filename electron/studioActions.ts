@@ -126,6 +126,10 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   note_followup: object({ projectId, author: text(128) }, ['projectId']),
   draft_note_reply: object({ projectId, author: text(128) }, ['projectId']),
   send_readiness: object({ projectId, author: text(128), version: { type: 'string', maxLength: 3, pattern: '^[0-9]{1,3}$' } }, ['projectId']),
+  prepare_send_package: { oneOf: [
+    object({ projectId, author: text(128), version: { type: 'string', maxLength: 3, pattern: '^[0-9]{1,3}$' } }, ['projectId']),
+    object({ projectId, approvalToken: text(128) }),
+  ] },
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -158,6 +162,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'draft_note_reply' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
     // The newest render's levels, the open notes, the last save Studio read and its publish records. Sends nothing.
     : tool === 'send_readiness' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
+    // send_readiness's reads and the reply draft's, then, only after approval, a copy and two text files in Wavi Outbox.
+    : tool === 'prepare_send_package' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio', 'write_project_folder']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),
@@ -167,6 +173,7 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
         : tool === 'list_unresolved_comments' || tool === 'download_activity' ? ['unsupported'] : ['verified']),
       ...(tool === 'open_in_ableton' || tool === 'export_plugin_recipe' ? ['failed', 'unsupported'] : []),
       ...(tool === 'write_session_report' ? ['failed', 'expired'] : []),
+      ...(tool === 'prepare_send_package' ? ['failed', 'preview', 'expired'] : []),
       ...(['check_plugin_recipe', 'check_mix', 'compare_mix_to_reference', 'review_takes', 'compare_mix_versions', 'check_delivery', 'check_stems'].includes(tool) ? ['unsupported'] : []),
       ...(tool === 'play_section' && abletonConnected ? ['seek_verified'] : []),
       ...(['prepare_fl_studio_package', 'create_private_link', 'export_plugin_recipe'].includes(tool) ? ['preview', 'expired'] : []),

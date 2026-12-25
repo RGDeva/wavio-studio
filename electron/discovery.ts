@@ -19,6 +19,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { app } from 'electron';
 import { KNOWN_DAW_PROJECT_EXTENSIONS } from './adapters';
+import { isOutboxFolder } from './insights/sendPackage';
 
 export function describeWatchedFolders(folders: readonly string[]) {
   return Promise.all(folders.map(async path => {
@@ -144,6 +145,9 @@ function shouldSkipDir(name: string, fullPath: string): boolean {
   if (['.app', '.framework', '.bundle', '.xcodeproj', '.pkg'].includes(ext)) return true;
   // Skip Wavio's own release output wherever it lives
   if (name === 'release' && fullPath.includes('wavio')) return true;
+  // A project's Wavi Outbox holds byte copies prepare_send_package made of renders Studio already indexed.
+  // Importing one would queue it for upload and analysis as a new file, and send_readiness could pick it.
+  if (isOutboxFolder(fullPath)) return true;
   return false;
 }
 

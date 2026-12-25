@@ -11,19 +11,26 @@
  *      gets what Bounce Insight and next_fixes flag on a mix: clipped runs and a true peak over -1 dBTP,
  *      with its loudness beside Mix Check's default Spotify reference (a reference, never a fault). The
  *      measurement is Bounce Insight's own when it measured exactly these bytes this run (checksum
- *      match), otherwise Mix Check's analyser at background priority, re-hashed afterwards.
+ *      match), otherwise Mix Check's analyser at background priority, re-hashed afterwards. A Delivery Check
+ *      warning is something to check, never clean. A mix also gets a format line from the same measurement:
+ *      mono, under 44.1 kHz or under 16-bit is something to check.
  *   2. Open collaborator notes on the newest published version, from the read next_fixes uses, with the
  *      same rules (resolved notes and the producer's own notes are left out when the server says so).
  *      "send to Maya" keeps only her notes, with note_followup's name rule (an exact name beats a
- *      prefix; two prefix-only authors are ambiguous). note_followup is asked whether it can measure the
+ *      prefix; two prefix-only authors are ambiguous), and only once "Maya" matches someone who left a note
+ *      on a published version. A name nobody has notes under is never "ready to send to <name>": the line
+ *      says Wavi found no notes from that name, suggests a close match ("did you mean Maya?") and lists who
+ *      has open notes as something to check (or, with none open, says the notes could not be checked).
+ *      Other collaborators' open notes are always mentioned. note_followup is asked whether it can measure the
  *      newest open note's section for this render; its number is reported only when it compared this
  *      exact file. An open note always counts as something to check: Wavi never says a note is fixed.
  *   3. Missing plugins or files on the last save Studio read this run (nextFixes.ts latestSaves, the
  *      next_fixes source). No save read means not checked: the project file is not parsed again.
  *   4. Whether this exact file was published from this Studio on this account (a publish record whose
- *      checksum matches). Information, never a problem.
+ *      checksum matches). Information, never a problem; not checked when the account is not known yet.
  *
- * The summary says "ready" only when every item was checked and clean; otherwise it counts what to check
+ * The summary says "ready" only when every item was checked and clean, and names the recipient only when
+ * that name is a verified collaborator; otherwise it counts what to check
  * and says what Wavi couldn't check. Next steps are commands the composer's matcher routes exactly. Names
  * only, never paths; the phone gets no checksum prefixes and no play command.
  */
@@ -41,7 +48,7 @@ import { isFullRender, noteFollowup, selectNote, type NoteFollowupDeps, type Sel
 import { measuredClause, unreliableCaveats } from './noteReplyDraft';
 
 export type ItemStatus = 'clean' | 'to_check' | 'not_checked';
-export type ItemKey = 'levels' | 'notes' | 'missing' | 'published';
+export type ItemKey = 'levels' | 'format' | 'notes' | 'missing' | 'published';
 type Candidate = { command: string; route: ExactRoute };
 export type ReadinessItem = {
   key: ItemKey;
@@ -69,8 +76,8 @@ export interface SendReadinessDeps {
   cachedAnalysis?: (filePath: string, checksum: string) => MixAnalysis | null;
   /** Mix Check's analyser over the whole file, at background priority. */
   analyze: (filePath: string) => Promise<MixAnalysis | MixAnalysisFailure>;
-  /** Publish records of this project, signed-in account only, whose preview checksum is this. Undefined: unavailable. */
-  publishedAs?: (checksum: string) => PublishedAs[];
+  /** Publish records of this project, signed-in account only, whose preview checksum is this. Undefined (the dep or its answer): unavailable. */
+  publishedAs?: (checksum: string) => PublishedAs[] | undefined;
   /** note_followup's own reads for the section around the newest open note (background priority). */
   followup: Pick<NoteFollowupDeps, 'published' | 'probe' | 'measure'>;
   /** The composer's matcher through the window; a next command is offered only when it routes exactly. */
@@ -103,6 +110,9 @@ const playCommand = (position: string, projectName: string): Candidate => ({ com
   route: { tool: 'play_section', fields: { position }, project: { name: projectName } } });
 const deliveryCommand = (file: string): Candidate => ({ command: `Check \u201c${file}\u201d for distribution`,
   route: { tool: 'check_delivery', fields: { file, preset: 'distribution' }, project: { name: undefined } } });
+const readinessCommand = (author: string, version?: number): Candidate => ({
+  command: `Is ${version === undefined ? 'this' : `v${version}`} ready to send to ${author}?`,
+  route: { tool: 'send_readiness', fields: { author, ...(version === undefined ? {} : { version: String(version) }) }, project: { name: undefined } } });
 const CHECK_MIX: Candidate = { command: 'Check the latest mix', route: { tool: 'check_mix', fields: {}, project: { name: undefined } } };
 const MISSING: Candidate = { command: 'Which plugins am I missing?', route: { tool: 'missing_dependencies', fields: {}, project: { name: undefined } } };
 const FIX_LIST: Candidate = { command: 'What should I fix next?', route: { tool: 'next_fixes', fields: {}, project: { name: undefined } } };
@@ -139,11 +149,13 @@ export function levelsItem(fileName: string, analysis: MixAnalysis, source: stri
     const fails = checks.filter(check => check.status === 'fail');
     const unknown = checks.filter(check => check.status === 'unknown');
     const headline = deliveryHeadline(checks);
-    const status: ItemStatus = fails.length ? 'to_check' : unknown.length ? 'not_checked' : 'clean';
+    // A warning is something to look at before sending, so it is never reported as clean.
+    const warns = checks.filter(check => check.status === 'warn');
+    const status: ItemStatus = fails.length || warns.length ? 'to_check' : unknown.length ? 'not_checked' : 'clean';
     return { key: 'levels', label: 'Delivery Check (distribution)', status, text: headline,
       fact: `${fileName} | ${headline} | ${source}; common delivery guidance, not a specific distributor's contract`,
       ...(status === 'not_checked' ? { gap: `every delivery check (${list(unknown.map(check => check.short))})` } : {}),
-      candidates: fails.length && !QUOTE_CHAR.test(fileName) ? [deliveryCommand(fileName)] : [] };
+      candidates: (fails.length || warns.length) && !QUOTE_CHAR.test(fileName) ? [deliveryCommand(fileName)] : [] };
   }
   const { integratedLufs } = analysis.loudness;
   const peak = analysis.peaks.truePeakDbtp;
@@ -166,6 +178,30 @@ export function levelsItem(fileName: string, analysis: MixAnalysis, source: stri
     text: problems.length ? `${problems.join(' and ')}; ${loudness}` : measured,
     fact: `${fileName} | ${measured} | ${source}; flagged at any clipped run or a true peak over ${TRUE_PEAK_CEILING_DBTP} dBTP, as Bounce Insight and the fix list do`,
     candidates: problems.length ? [CHECK_MIX] : [] };
+}
+
+const MIN_SEND_SAMPLE_RATE_HZ = 44_100;
+const MIN_SEND_BIT_DEPTH = 16;
+const kilohertz = (rate: number) => `${Number((rate / 1000).toFixed(2))} kHz`;
+const channelWord = (channels: number) => (channels === 1 ? 'mono' : channels === 2 ? 'stereo' : `${channels} channels`);
+
+/**
+ * The format of a mix from the same measurement's header facts (a master gets these in Delivery Check). Mono,
+ * under 44.1 kHz or under 16-bit is something to check before sending; anything else is reported as measured.
+ */
+export function formatItem(fileName: string, analysis: MixAnalysis): ReadinessItem {
+  const { bitDepth, sampleRate, channels, encoding } = analysis.format;
+  const depth = `${bitDepth}-bit${encoding === 'float' ? ' float' : ''}`;
+  const measured = `${depth}, ${kilohertz(sampleRate)}, ${channelWord(channels)}`;
+  const problems = [
+    ...(channels === 1 ? ['mono'] : []),
+    ...(sampleRate < MIN_SEND_SAMPLE_RATE_HZ ? [`${kilohertz(sampleRate)} (under ${kilohertz(MIN_SEND_SAMPLE_RATE_HZ)})`] : []),
+    ...(bitDepth < MIN_SEND_BIT_DEPTH ? [`${depth} (under ${MIN_SEND_BIT_DEPTH}-bit)`] : []),
+  ];
+  return { key: 'format', label: 'Format', status: problems.length ? 'to_check' : 'clean',
+    text: problems.length ? problems.join(', ') : measured,
+    fact: `${fileName} | ${measured} | from the file's header as Wavi measured it; flagged when mono, under ${kilohertz(MIN_SEND_SAMPLE_RATE_HZ)} or under ${MIN_SEND_BIT_DEPTH}-bit`,
+    candidates: [] };
 }
 
 type NoteGroup = { author: string; notes: ReviewNote[] };
@@ -206,10 +242,72 @@ const groupText = (group: NoteGroup, versionNumber: number) => {
   return `${group.author}: ${plural(group.notes.length, 'open note')} on published v${versionNumber} (${moments})`;
 };
 
+/** Everyone who left a note on any published version, resolved or open, the producer's own left out. Display names, first seen. */
+export function noteAuthors(versions: ReviewVersion[]): string[] {
+  const names = new Map<string, string>();
+  for (const version of versions) {
+    for (const note of version.notes) {
+      if (note.authorIsViewer === true) continue;
+      const name = note.author.replace(/\s+/gu, ' ').trim();
+      const key = normalizeName(name);
+      if (key && !names.has(key)) names.set(key, name);
+    }
+  }
+  return [...names.values()];
+}
+
+/**
+ * The named collaborator among the note authors, with note_followup's name rule (a whole name or its leading
+ * words; an exact name beats a prefix; two prefix-only authors are ambiguous). Null when nobody matches.
+ */
+export function matchCollaborator(versions: ReviewVersion[], author: string): { name: string } | Failure | null {
+  const wanted = normalizeName(author);
+  if (!wanted) return null;
+  const authors = noteAuthors(versions);
+  const exact = authors.find(name => normalizeName(name) === wanted);
+  if (exact) return { name: exact };
+  const prefixed = authors.filter(name => normalizeName(name).startsWith(`${wanted} `));
+  if (prefixed.length > 1) return { status: 'ambiguous', reason: `More than one collaborator matches \u201c${author}\u201d: ${prefixed.join(', ')}. Use the full name.` };
+  return prefixed.length ? { name: prefixed[0] } : null;
+}
+
+function editDistance(a: string, b: string): number {
+  const x = Array.from(a), y = Array.from(b);
+  let previous = Array.from({ length: y.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= x.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= y.length; j++) row[j] = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (x[i - 1] === y[j - 1] ? 0 : 1));
+    previous = row;
+  }
+  return previous[y.length];
+}
+
+/**
+ * "Did you mean Maya?": the one note author whose name, or first name, is a small typo away from what was
+ * said (one edit for names of four letters or fewer, two for longer). Null when none or more than one is close.
+ */
+export function closeCollaborator(versions: ReviewVersion[], author: string): string | null {
+  const wanted = normalizeName(author);
+  if (!wanted) return null;
+  const allowed = Array.from(wanted).length <= 4 ? 1 : 2;
+  const close = noteAuthors(versions).filter(name => {
+    const key = normalizeName(name);
+    return [key, key.split(' ')[0]].some(candidate => editDistance(candidate, wanted) <= allowed);
+  });
+  return close.length === 1 ? close[0] : null;
+}
+
 /** The whole answer. Refusals say what Wavi could not do and what would help. */
 export async function sendReadiness(deps: SendReadinessDeps, input: {
   projectName: string; author?: string; version?: number; remote: boolean;
-}): Promise<{ summary: string; evidence: string[]; items: ReadinessItem[]; ready: boolean; collaborator?: string } | Failure> {
+  /**
+   * The render the checklist is about and the sha256 read before measuring (null when unreadable), for
+   * prepare_send_package. A callback, as note_followup's onSelected, so the answer itself never carries a path.
+   */
+  onRender?: (render: { filePath: string; fileName: string; checksum: string | null }) => void;
+}): Promise<{ summary: string; evidence: string[]; items: ReadinessItem[]; ready: boolean; collaborator?: string;
+  /** The headline, one line per item and the honesty lines, exactly as the summary words them. */
+  checklist: string[] } | Failure> {
   const { projectName, remote } = input;
   const author = input.author?.trim() || undefined;
   const changed: Failure = { status: 'denied', reason: 'The Studio session changed.' };
@@ -224,6 +322,7 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
 
   // 1. Levels: Bounce Insight's measurement of these exact bytes, or one background measurement now.
   let levels: ReadinessItem;
+  let measuredAnalysis: MixAnalysis | null = null;
   const label = isMasterName(fileName) ? 'Delivery Check (distribution)' : 'Levels';
   if (!readable) {
     levels = { key: 'levels', label, status: 'not_checked', text: `Wavi couldn\u2019t read ${fileName}`, fact: `${fileName} | not read`, gap: 'the levels (the file could not be read)', candidates: [] };
@@ -240,6 +339,7 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
       levels = { key: 'levels', label, status: 'not_checked', text: `${fileName} changed on disk while Wavi measured it; ask again once the bounce has finished`,
         fact: `${fileName} | changed while measuring`, gap: 'the levels (the file changed while Wavi measured it)', candidates: [] };
     } else {
+      measuredAnalysis = analysis;
       levels = levelsItem(fileName, analysis, cached ? 'measured by Bounce Insight this run (same bytes, checksum match)' : 'measured now on this computer at background priority');
       // check_mix without a file measures the newest render, which is this one only when pickLatestRender agrees.
       if (levels.candidates.some(candidate => candidate === CHECK_MIX)) {
@@ -249,28 +349,56 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
     }
   }
 
+  // 1b. A mix's format from the same measurement; a master's is part of Delivery Check above.
+  const format: ReadinessItem | null = isMasterName(fileName) ? null : measuredAnalysis
+    ? formatItem(fileName, measuredAnalysis)
+    : { key: 'format', label: 'Format', status: 'not_checked', text: 'Wavi didn\u2019t measure the file', fact: `${fileName} | format not checked | not measured`,
+      gap: 'the format', candidates: [] };
+
   // 2. Open collaborator notes on the newest published version, and note_followup for this render.
   const notesRead = await deps.notes();
   if (!deps.current()) return changed;
   let notes: ReadinessItem;
   let collaborator: string | undefined;
-  const notesLabel = author ? `${author}'s notes` : 'Collaborator notes';
   if (notesRead.status === 'failed') {
-    notes = { key: 'notes', label: notesLabel, status: 'not_checked', text: `Wavi couldn\u2019t read the published review notes (${notesRead.reason})`,
+    notes = { key: 'notes', label: author ? `${author}'s notes` : 'Collaborator notes', status: 'not_checked', text: `Wavi couldn\u2019t read the published review notes (${notesRead.reason})`,
       fact: `review notes | not read | ${notesRead.reason}`, gap: 'the collaborator notes', candidates: [] };
   } else {
-    const open = notesRead.status === 'read' ? openNotesOnLatest(notesRead.versions, author) : null;
+    const versionsRead = notesRead.status === 'read' ? notesRead.versions : [];
+    // A typed name is only a collaborator once it matches someone who left a note on a published version.
+    const matched = author ? matchCollaborator(versionsRead, author) : null;
+    if (matched && 'status' in matched) return matched;
+    if (matched) collaborator = matched.name;
+    const everyone = openNotesOnLatest(versionsRead);
+    const all = everyone && !('status' in everyone) ? everyone : null;
+    // With a name: everyone else's open notes, always mentioned. Without one, every open note is already listed.
+    const others = author ? (all?.groups ?? []).filter(group => !collaborator || normalizeName(group.author) !== normalizeName(collaborator!)) : [];
+    const othersText = (lead: string) => (all && others.length ? `${lead} on published v${all.versionNumber}: ${list(others.map(group => group.author))}` : '');
+    const othersFact = all && others.length ? ` | open notes from others on published v${all.versionNumber}: ${others.map(group => `${group.author} (${group.notes.length})`).join(', ')}` : '';
+    const open = collaborator ? openNotesOnLatest(versionsRead, collaborator) : all;
     if (open && 'status' in open) return open;
-    if (!open) {
-      notes = { key: 'notes', label: notesLabel, status: 'clean', text: `${projectName} has no published versions, so there are no collaborator notes`,
+    if (author && !collaborator) {
+      // Nobody by that name has notes here: never "ready to send to Mya" while Maya's note is open.
+      const suggestion = closeCollaborator(versionsRead, author);
+      const noneFrom = `Wavi found no notes from ${author} on ${projectName}${suggestion ? ` (did you mean ${suggestion}?)` : ''}`;
+      const ask = suggestion && !QUOTE_CHAR.test(suggestion) ? [readinessCommand(suggestion, input.version)] : [];
+      const authors = noteAuthors(versionsRead);
+      const fact = `review notes | no notes from ${author} on any published version | ${authors.length ? `notes are from ${authors.join(', ')}` : 'no collaborator notes'}`;
+      notes = others.length
+        ? { key: 'notes', label: 'Collaborator notes', status: 'to_check', text: `${noneFrom}; ${othersText('open notes to check')}`, fact: `${fact}${othersFact}`, candidates: ask }
+        : { key: 'notes', label: 'Collaborator notes', status: 'not_checked', text: `${noneFrom}, so Wavi can\u2019t check what ${author} asked for`, fact,
+          gap: `notes from ${author} (Wavi found none)`, candidates: ask };
+    } else if (!open) {
+      notes = { key: 'notes', label: 'Collaborator notes', status: 'clean', text: `${projectName} has no published versions, so there are no collaborator notes`,
         fact: 'review notes | no published versions', candidates: [] };
     } else if (!open.groups.length) {
-      notes = { key: 'notes', label: notesLabel, status: 'clean',
-        text: author ? `${author} has no open notes on published v${open.versionNumber}` : `no open collaborator notes on published v${open.versionNumber}`,
-        fact: `review notes | published v${open.versionNumber} | none open${author ? ` from ${author}` : ''}; resolved notes and your own notes are left out when the server says so`, candidates: [] };
+      const also = othersText('still open from others');
+      notes = { key: 'notes', label: collaborator ? `${collaborator}'s notes` : 'Collaborator notes', status: 'clean',
+        text: `${collaborator ? `${collaborator} has no open notes on published v${open.versionNumber}` : `no open collaborator notes on published v${open.versionNumber}`}${also ? `; ${also}` : ''}`,
+        fact: `review notes | published v${open.versionNumber} | none open${collaborator ? ` from ${collaborator}` : ''}; resolved notes and your own notes are left out when the server says so${othersFact}`, candidates: [] };
     } else {
-      if (author) collaborator = open.groups[0].author;
       const shown = open.groups.map(group => groupText(group, open.versionNumber));
+      const also = othersText('also open from others');
       const state = open.groups.every(group => group.notes.every(note => note.resolved === false))
         ? 'not marked resolved in the published review notes' : 'the published review notes do not say whether every one is resolved';
       // note_followup on the newest open note: the same note selection, publish record and stretch.
@@ -280,7 +408,7 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
         published: deps.followup.published, insights: deps.insights, projectFiles: deps.projectFiles,
         hash: deps.hash, probe: deps.followup.probe, measure: deps.followup.measure,
         current: deps.current, now: deps.now,
-      }, { projectName, author: collaborator ?? author, remote: true, onSelected: chosen => { selected = chosen; } });
+      }, { projectName, author: collaborator, remote: true, onSelected: chosen => { selected = chosen; } });
       if (!deps.current()) return changed;
       const chosen = selected as SelectedNote | null;
       const inList = !!chosen && chosen.version.versionNumber === open.versionNumber
@@ -314,8 +442,8 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
         if (routed && !('status' in routed) && routed.note.commentId === about.note.commentId) candidates.push(draftCommand(about.author));
         if (!remote && !QUOTE_CHAR.test(projectName)) candidates.push(playCommand(noteClock(about.note.timestampSeconds), projectName));
       }
-      notes = { key: 'notes', label: notesLabel, status: 'to_check', text: `${shown.join('; ')}; ${measured}`,
-        fact: `review notes | ${shown.join('; ')} | ${state}`, candidates };
+      notes = { key: 'notes', label: collaborator ? `${collaborator}'s notes` : 'Collaborator notes', status: 'to_check', text: `${shown.join('; ')}; ${measured}${also ? `; ${also}` : ''}`,
+        fact: `review notes | ${shown.join('; ')} | ${state}${othersFact}`, candidates };
       notes.fact += ` || ${measuredFact}`;
     }
   }
@@ -351,11 +479,12 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
       fact: 'published | no | no publish record from this Studio on this account has this file\u2019s checksum; a publish from another computer would not show here', candidates: [] };
   }
 
-  const items = [levels, notes, missing, published];
+  const items = [levels, ...(format ? [format] : []), notes, missing, published];
   const toCheck = items.filter(item => item.status === 'to_check');
   const gaps = items.filter(item => item.status === 'not_checked');
   const ready = !toCheck.length && !gaps.length;
-  const toWhom = collaborator ?? author;
+  // Only a verified collaborator: "ready to send to Bob" would vouch for a name nobody has notes under.
+  const toWhom = collaborator;
   const head = toCheck.length
     ? `${fileName}: ${plural(toCheck.length, 'thing')} to check before you send${toWhom ? ` it to ${toWhom}` : ''}.`
     : gaps.length
@@ -388,5 +517,6 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
     `not sent | ${NOT_SENT}`,
     ...next.map(command => `next | ${command}`),
   ];
-  return { summary, evidence, items, ready, ...(collaborator ? { collaborator } : {}) };
+  input.onRender?.({ filePath: render.file_path, fileName, checksum: readable ? checksum : null });
+  return { summary, evidence, items, ready, ...(collaborator ? { collaborator } : {}), checklist: [head, ...lines, NOT_CLAIMED, NOT_SENT] };
 }

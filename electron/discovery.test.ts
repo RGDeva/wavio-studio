@@ -471,3 +471,38 @@ describe('responsive library discovery', () => {
     expect(order).toEqual(['active', 'export', 'upload', 'bulk']);
   });
 });
+
+describe('Wavi Outbox is never discovered, imported or queued', () => {
+  let root: string;
+  beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'wavi-outbox-discovery-')); });
+  afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+  it('skips the outbox directly inside a project folder on discovery and folder rescan, and imports nothing from it', async () => {
+    // Regression: shouldSkipDir had no outbox rule, so Discover and Rescan imported prepare_send_package's copy
+    // and importAudioFile queued it for upload and analysis as a new file.
+    const project = join(root, 'Glass Harbor');
+    const pkg = join(project, 'Wavi Outbox', '2026-12-25 Maya');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(project, 'Glass Harbor.als'), 'x');
+    writeFileSync(join(project, 'Mix v5.wav'), 'x');
+    writeFileSync(join(pkg, 'Mix v5.wav'), 'x');
+    writeFileSync(join(pkg, 'Reply draft.txt'), 'x');
+    // A folder of the user's own that happens to be called Wavi Outbox, with no project file beside it.
+    const own = join(root, 'Inbox', 'Wavi Outbox', 'Ideas');
+    mkdirSync(own, { recursive: true });
+    writeFileSync(join(own, 'idea.wav'), 'x');
+
+    const { discoverAudioFiles, importDiscoveredFiles } = await import('./discovery');
+    // The same call folders:rescan makes (a single root), then the same import step.
+    const { paths } = await discoverAudioFiles({ roots: [root], extraRoots: [], excludePaths: [], maxFiles: 1000, maxDurationMs: 10_000, signal: { aborted: false } });
+    expect(paths.some(p => p.includes(`${sep}Wavi Outbox${sep}2026-12-25 Maya`))).toBe(false);
+    expect(paths).toContain(join(project, 'Mix v5.wav'));
+    expect(paths).toContain(join(own, 'idea.wav'));
+    const imported: string[] = [];
+    await importDiscoveredFiles(paths, { aborted: false }, () => false, async filePath => { imported.push(filePath); return 'id'; });
+    expect(imported.some(p => p.startsWith(join(project, 'Wavi Outbox')))).toBe(false);
+    // Rescanning just the project folder skips it too.
+    const rescan = await discoverAudioFiles({ roots: [project], extraRoots: [], excludePaths: [], maxFiles: 1000, maxDurationMs: 10_000, signal: { aborted: false } });
+    expect(rescan.paths.some(p => p.includes('Wavi Outbox'))).toBe(false);
+  });
+});

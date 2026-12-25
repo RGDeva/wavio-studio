@@ -40,6 +40,8 @@ export const HANDOFF_PREVIEW_TOOLS: Readonly<Partial<Record<AgentCommand, AgentC
   export_plugin_recipe: 'export_plugin_recipe',
   // The write only exists behind a token; its desktop preview is the report preview.
   write_session_report: 'preview_session_report',
+  // Without a token its desktop answer is the preview listing the folder and files; nothing is written yet.
+  prepare_send_package: 'prepare_send_package',
 };
 
 const TOOL_LABELS: Readonly<Partial<Record<AgentCommand, (fields: Record<string, string>) => string>>> = {
@@ -47,6 +49,7 @@ const TOOL_LABELS: Readonly<Partial<Record<AgentCommand, (fields: Record<string,
   prepare_fl_studio_package: () => 'Build the FL Studio hand-off package',
   export_plugin_recipe: fields => fields.track ? `Save the ${fields.track} plugin chain recipe` : 'Save a plugin chain recipe',
   write_session_report: fields => fields.reader ? `Save a session note for your ${fields.reader}` : 'Save a session note',
+  prepare_send_package: fields => fields.author ? `Prepare the send package for ${fields.author}` : 'Prepare a send package',
 };
 
 const hasOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
