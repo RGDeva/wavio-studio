@@ -182,7 +182,8 @@ interface CommandDependencies {
     cachedAnalysis?: SendReadinessDeps['cachedAnalysis'];
     analyze: SendReadinessDeps['analyze'];
     measure: NoteFollowupDeps['measure'];
-    publishedAs: (projectId: string, checksum: string) => PublishedAs[];
+    /** Undefined when the records cannot be read (no known account): reported as not checked. */
+    publishedAs: (projectId: string, checksum: string) => PublishedAs[] | undefined;
   };
   /**
    * prepare_send_package (insights/sendPackage.ts): the disk checks and the render's size. Tests inject a
@@ -203,8 +204,11 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
     link?: { fingerprint: string; options: LinkOptions }; recipe?: { track: string; fingerprint: string; fileName: string };
     /** The exact Markdown the producer saw. The write puts these bytes on disk, nothing rebuilt. */
     report?: { fileName: string; content: string; sha256: string };
-    /** The exact package the preview listed: the render's checksum and size and each text file's bytes. */
-    sendPackage?: { approved: ApprovedPackage; collaborator?: string } }>();
+    /**
+     * The exact package the preview listed: the render's checksum and size and each text file's bytes. `recipient`
+     * is the name as said, for the receipt's words; `collaborator` only when Studio matched it to a note author.
+     */
+    sendPackage?: { approved: ApprovedPackage; collaborator?: string; recipient?: string } }>();
   type Approval = typeof approvals extends Map<string, infer A> ? A : never;
   /** Single-use, session- and project-bound, two-minute approval tokens shared by every mutating command. */
   const reserveApproval = (approval: Omit<Approval, 'expires'>): string | null => {
@@ -328,10 +332,10 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         const approval = consumeApproval(args.approvalToken as string, tool, session, projectId, project.source);
         if ('status' in approval) return approval;
         if (!approval.sendPackage) return { status: 'denied', reason: 'The approval does not match this command.' };
-        const { approved, collaborator } = approval.sendPackage;
+        const { approved, collaborator, recipient } = approval.sendPackage;
         const written = await writeSendPackage(path.dirname(project.source), approved, { disk: deps.sendPackage?.disk });
         if ('status' in written) return written;
-        const result = sendPackageReceipt(written, approved, collaborator);
+        const result = sendPackageReceipt(written, approved, recipient ?? collaborator);
         // The files are on disk by now; a receipt that hid that would be wrong.
         if (deps.session() !== session) return { status: 'denied', reason: `The Studio session changed after Studio prepared the send package. ${result.summary}` };
         return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, filePath: written.renderPath,
@@ -366,7 +370,8 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       }, { projectName: project.name, projectFolder: path.dirname(project.source), author });
       if ('status' in plan) return plan;
       const token = reserveApproval({ tool, session, projectId, source: project.source,
-        sendPackage: { approved: plan.approved, ...(plan.collaborator ? { collaborator: plan.collaborator } : {}) } });
+        sendPackage: { approved: plan.approved, ...(plan.collaborator ? { collaborator: plan.collaborator } : {}),
+          ...(plan.recipient ? { recipient: plan.recipient } : {}) } });
       if (!token) return { status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' };
       return { status: 'preview', approval: { token, summary: plan.summary, document: plan.document } };
     }

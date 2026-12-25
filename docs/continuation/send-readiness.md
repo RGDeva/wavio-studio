@@ -82,3 +82,12 @@ Full `matchAgentIntent` over 1180 phrases (every sentence-like string in `src/li
    no path, checksum or play command.
 6. In the companion, say "Is it ready to send to her?" after a receipt that verified Maya: routes to
    send_readiness with Maya.
+
+## Audit follow-ups (slice 21 audit)
+
+- A typed name that matches nobody with notes is never "ready to send to <name>" (did-you-mean, others' open
+  notes as something to check, or "not checked"); other collaborators' open notes are always named.
+- A mix gets a Format line (mono, under 44.1 kHz or under 16-bit is to check); a Delivery Check warning is to check.
+- Publish records are "not checked" when the account id is not known yet.
+- "Ready to send to Maya" routes with author Maya; "Ready to send to the label" is unmatched again.
+- Details in `docs/continuation/send-package.md` (Audit follow-ups).

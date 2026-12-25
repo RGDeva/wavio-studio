@@ -29,11 +29,11 @@ preview Studio puts everything needed to send the mix in one folder inside the p
 - Composer: no UI change. The existing Awaiting approval / Approve flow shows the summary and the document
   lines; after success the receipt's `filePath` is the copy, so the existing "Reveal WAV" button
   (`shell:revealInFinder` -> `shell.showItemInFolder`) reveals it. No shell command was added.
-- Watcher (`electron/watcher.ts`): `isWatcherIgnored` adds `Wavi Outbox` to the chokidar ignore rule and both
-  folder scans, and `handleFileEvent` / `onEvent` drop any outbox path, so Bounce Insight, the follow-up hint,
-  Stem Insight, Take Insight, missing-on-save and the renderer's bounce hint never see a copy, and
-  send_readiness never picks a copy as the newest render. `PUBLISH_EXCLUDE` and the Ableton folder scan skip
-  `Wavi Outbox` too.
+- Watcher (`electron/watcher.ts`): `isWatcherIgnored` adds the project's `Wavi Outbox` to the chokidar ignore
+  rule and both folder scans, and `handleFileEvent` / `onEvent` drop any outbox path, so Bounce Insight, the
+  follow-up hint, Stem Insight, Take Insight, missing-on-save and the renderer's bounce hint never see a copy.
+  `PUBLISH_EXCLUDE` and the Ableton folder scan skip `Wavi Outbox` too. Discovery and folder rescan
+  (`electron/discovery.ts`) did not until the audit follow-up below (F2).
 - Allowlists and contracts: `studioActions.ts` schema (`oneOf` preview args or `approvalToken`), permissions
   `read_review_notes, read_studio_insights, read_indexed_audio, write_project_folder`, statuses add `failed,
   preview, expired`. `remoteReceiver.ts` `REQUIRES_DESKTOP` (as export_plugin_recipe and
@@ -90,8 +90,9 @@ preview Studio puts everything needed to send the mix in one folder inside the p
 - The checklist is a snapshot at preview time; the folder is not updated if things change later.
 - Free space uses `fs.statfs` (`bavail * bsize`); on a network volume that reports nothing the package is refused.
 - The copy is a plain byte copy; Finder tags, extended attributes and the original's modified time are not kept.
-- A project name the composer can't resolve (for example "Prepare dinner for Maya" reads "dinner" as a project)
-  is asked about by the composer's usual project resolution; nothing is written.
+- The matcher can't know project names, so it passes the subject as said; the composer and the companion
+  resolve it (exact name, then one trailing mix/song/track/session word removed). "Prepare dinner for Maya"
+  routes here and ends as "which project?" with nothing previewed.
 - Companion confirm through the bridge was not exercised on a Mac (no xcodebuild here).
 
 ## Mac acceptance steps
@@ -112,3 +113,46 @@ preview Studio puts everything needed to send the mix in one folder inside the p
    under From your phone; choosing it shows the same preview; nothing is written until Approve.
 9. In the companion, say "Prepare v5 for Maya": it should show Studio's preview and ask for "Confirm send
    package"; after confirming, the receipt should present the Studio summary.
+
+## Audit follow-ups (slices 20 and 21, F1 to F12)
+
+- F1 (companion): commands with an author decode by tool. Only navigate_to_comment and play_section take the
+  review-note branch (`WaviStudioBridge.answersWithReviewNote`), so named send_readiness, prepare_send_package
+  (including its preview), note_followup and draft_note_reply work again. `isValid` accepts `collaborator` for
+  the tools that verify a person (`WaviAgentCommandResult.verifiesCollaborator`); any other tool naming one is
+  still rejected, and only send packages carry a path.
+- F2: discovery and folder rescan skip the project's Wavi Outbox (`isOutboxFolder` in `shouldSkipDir`), so a
+  copy is never imported, queued for upload or analysed.
+- F3: a name that matches nobody with notes on a published version is never "ready to send to <name>". The
+  notes line says Wavi found no notes from that name, suggests one close name ("did you mean Maya?", with
+  "Is this ready to send to Maya?" offered when it routes exactly), and lists who has open notes as something to
+  check; with nothing open it is "not checked". A verified collaborator with nothing open can be ready, and
+  other collaborators' open notes are still named. The package checklist inherits this.
+- F4 (companion): send_readiness and prepare_send_package wait 120 s. A timeout on prepare_send_package says
+  Studio may still be preparing and to check Wavi Outbox (after confirming) or that nothing was written
+  (preview); it is never "failed" and there is no automatic retry.
+- F5: "Ready to send to Maya" is author Maya; "Ready to send to the label/mastering/distribution" is unmatched
+  again, as before slice 20. Mirrored in Swift; corpus rows added.
+- F6: the receipt's `collaborator` is only a name matched to a note author; a typed name still names the folder
+  and the receipt's words ("for Bob") but is never bound to "she". The companion binds only through
+  `verifiedCollaborator(for:)`.
+- F7: a mix gets a Format line from the measurement (mono, under 44.1 kHz or under 16-bit is to check); a
+  Delivery Check warning on a master is to check, never clean.
+- F8: publish records read as "not checked" when the account id is not known yet (`publishedAsForAccount`).
+- F9: Studio records the identity of Wavi Outbox and of the package folder (opened with O_NOFOLLOW and held
+  open), checks both right before each write and each written file right after (plain file, real path inside
+  the folder). Node has no openat(), so a swap in the instant between a check and a write is reported, not
+  prevented.
+- F10: `safeFolderPart` strips control, format, bidi, default-ignorable, private-use and lone-surrogate
+  characters and slash look-alikes, counts 64 code points and at most 200 bytes, and suffixes Windows device
+  names; the write refuses a folder base the builder would not have made.
+- F11: the outbox rule is the folder named Wavi Outbox (any case) directly inside a folder that holds a DAW
+  project, at most two levels above the path; a relative path is resolved against the watched folder.
+- F12: the matcher still returns a free-form subject verbatim ("Prepare Glass Harbor for Maya" as at
+  27d40de). Resolving it (`sendPackageProject` in `src/lib/agentIntent.ts`, used by `resolveAgentProjectId`
+  for this tool only) tries the exact name first and, only if no project has that name, the name without one
+  trailing mix, song, track or session ("Glass Harbor mix" is Glass Harbor; never "project", so "Song Project"
+  stays whole; an exact "Night Mix" wins). Neither matching is not found: nothing is previewed or written
+  ("Prepare dinner for Maya"). Mirrored in the companion (`WaviAgentCommand.sendPackageProjectNames`,
+  `WaviStudioBridge.commandProjectId(for:in:)`). The matcher diff over 1226 phrases against 27d40de changes
+  only the five F5 "Ready to send to ..." phrases.

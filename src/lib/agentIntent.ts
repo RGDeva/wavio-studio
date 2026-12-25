@@ -662,9 +662,9 @@ export function matchReplyDraftIntent(command: string): { tool: 'draft_note_repl
 // "Is v5 ready to send?", "Can I send this mix to Maya?", "Ready to send Glass Harbor?", "What's left before
 // I send this?": a read-only checklist for the newest full render. It never sends anything, so the action
 // "Send v5 to Maya" is answered with a question that says so. Matched after Delivery Check, Stem Check and
-// Mix Check, so "ready to send to the label", "Are my stems ready to send?" and "ready for Spotify" keep
-// their tools; a platform or delivery word as the recipient is left to them. Mirrored in the companion's
-// WaviAgentCommand.swift.
+// Mix Check, so "Is it ready to send to the label?", "Are my stems ready to send?" and "ready for Spotify" keep
+// their tools; a platform or delivery word as the recipient is left to them ("Ready to send to the label" stays
+// unmatched, as before send readiness). Mirrored in the companion's WaviAgentCommand.swift.
 const SEND_RENDER = String.raw`(?:(?:the|my|our|this|that) (?:latest |newest |new |current |final )?(?:mix|master|mixdown|bounce|render|track|song|version)|this|it|that)`;
 const SEND_VERSION = String.raw`(?:(?:the |my |this )?(?:mix |master |bounce |render )?(?:v ?|version )(\d{1,3}))`;
 // The render or a version first, then a project name. Group 1: the version number, group 2: the project.
@@ -673,7 +673,8 @@ const SEND_TO = String.raw`(?: (?:to|over to) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}
 const SEND_PATTERNS = [
   new RegExp(String.raw`^(?:is|are) ${SEND_SUBJECT} (?:ready|good to go|good|ok|okay|all set) to send${SEND_TO}$`, 'iu'),
   new RegExp(String.raw`^(?:can|could|should) (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
-  new RegExp(String.raw`^ready to send(?: ${SEND_SUBJECT})?${SEND_TO}$`, 'iu'),
+  // "Ready to send to Maya": "to Maya" is the recipient, never a subject called "to Maya".
+  new RegExp(String.raw`^ready to send(?: (?!(?:to|over to) )${SEND_SUBJECT})?${SEND_TO}$`, 'iu'),
   new RegExp(String.raw`^what(?:['’]s| is) (?:still )?left (?:to (?:do|check|fix) )?before (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
   new RegExp(String.raw`^what (?:should|do) (?:i|we) (?:need to )?(?:check|do|fix) before (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
 ];
@@ -743,6 +744,9 @@ export function matchSendPackageIntent(command: string): { tool: 'prepare_send_p
   const version = m[1] ? String(Number(m[1])) : undefined;
   const named = m[2]?.trim();
   const recipient = m[3]?.trim();
+  // The subject as said: the matcher does not know project names. The composer resolves it exactly, then
+  // without one trailing "mix", "song", "track" or "session" (sendPackageProject); "Prepare dinner for Maya"
+  // matches no project and nothing is previewed.
   const project = named && /^(?:this|the|my|current) project$/i.test(named) ? undefined : named;
   if (project && (/^(?:the|my|our|this|that|a|an|these|those|all|every|everything|stems?|it all)\b/i.test(project) || NOT_A_SEND_SUBJECT.test(project))) return null;
   const fields = { ...(version ? { version } : {}), ...(project ? { project } : {}) };
@@ -1021,6 +1025,23 @@ export function resolveAgentProject<T extends { id: string; project_name: string
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+const SEND_SUBJECT_SUFFIX = / (?:mix|song|track|session)$/i;
+/**
+ * A send package's spoken subject resolved to a project: the exact name first, and only if that matches nothing,
+ * the name without one trailing "mix", "song", "track" or "session" ("Glass Harbor mix" is Glass Harbor). Never
+ * "project", which is part of real names ("Song Project"). Undefined for a subject that names no project, such as
+ * "dinner": the composer then asks which project, and nothing is previewed or written. Mirrored in the companion.
+ */
+export function sendPackageProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
+  const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim();
+  const exact = resolveAgentProject(name, projects);
+  // Only when the name as said matches no project at all; two projects with that name stay ambiguous.
+  if (exact || projects.some(p => canonical(p.project_name) === canonical(name) || canonical(p.project_name) === canonical(name.replace(/(?<!\.)\.$/, '')))) return exact;
+  const trailing = /[.]?$/.exec(name)?.[0] ?? '';
+  const base = name.slice(0, name.length - trailing.length);
+  return SEND_SUBJECT_SUFFIX.test(base) ? resolveAgentProject(base.replace(SEND_SUBJECT_SUFFIX, '') + trailing, projects) : undefined;
+}
+
 export function resolveAgentProjectId(
   intent: AgentIntent,
   projects: { id: string; project_name: string }[],
@@ -1028,7 +1049,7 @@ export function resolveAgentProjectId(
   noteProjectId: string | undefined,
   recentProjectId: string,
 ): string | undefined {
-  const candidate = intent.project ? resolveAgentProject(intent.project, projects)?.id
+  const candidate = intent.project ? (intent.tool === 'prepare_send_package' ? sendPackageProject(intent.project, projects) : resolveAgentProject(intent.project, projects))?.id
     : intent.context === 'note' ? noteProjectId
       : selected || recentProjectId || (projects.length === 1 ? projects[0].id : '');
   return projects.some(project => project.id === candidate) ? candidate : undefined;

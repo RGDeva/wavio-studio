@@ -94,12 +94,15 @@ function getProjectName(filePath: string): string {
 const STABILIZE_MS = 1500;
 const ignoredPath = /(^|[/\\])(\.|(node_modules|__MACOSX|Backup|Autosave|\.trash))/;
 /**
- * Paths the watcher never indexes or reports. "Wavi Outbox" holds copies prepare_send_package made of
- * renders Studio already knows; reporting one would raise Bounce Insight, the follow-up hint, Stem or
- * Take Insight for a file that is not new, and send_readiness would pick the copy as the newest render.
+ * Paths the watcher never indexes or reports. A project's "Wavi Outbox" (the folder directly inside a project
+ * folder) holds copies prepare_send_package made of renders Studio already knows; reporting one would raise
+ * Bounce Insight, the follow-up hint, Stem or Take Insight for a file that is not new, and send_readiness would
+ * pick the copy as the newest render. A relative path is resolved against the watched folder for that check.
  */
-export function isWatcherIgnored(relativeOrAbsolute: string): boolean {
-  return ignoredPath.test(relativeOrAbsolute) || isInOutbox(relativeOrAbsolute);
+export function isWatcherIgnored(relativeOrAbsolute: string, watchedRoot?: string): boolean {
+  if (ignoredPath.test(relativeOrAbsolute)) return true;
+  const absolute = path.isAbsolute(relativeOrAbsolute) ? relativeOrAbsolute : watchedRoot ? path.join(watchedRoot, relativeOrAbsolute) : null;
+  return !!absolute && isInOutbox(absolute);
 }
 
 export class WatcherManager {
@@ -163,7 +166,7 @@ export class WatcherManager {
       // Backup/ (Ableton auto-save history) and Autosave are excluded as unnecessary
       // size; macOS "Icon\r" resource-fork markers and dotfiles are excluded implicitly
       // because they never match the extension glob above.
-      ignored: (candidate: string) => isWatcherIgnored(candidate),
+      ignored: (candidate: string) => isWatcherIgnored(candidate, folderPath),
     });
 
     watcher
@@ -263,7 +266,7 @@ export class WatcherManager {
       for (const entry of entries) {
         if (this._stopped) return;
         const rel = path.relative(folderPath, path.join(dir, entry.name));
-        if (isWatcherIgnored(rel)) continue;
+        if (isWatcherIgnored(rel, folderPath)) continue;
 
         if (entry.isDirectory() && depth < MAX_DEPTH) {
           queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
@@ -733,7 +736,7 @@ export class WatcherManager {
     } catch { return; }
     for (const entry of entries) {
       if (this._stopped) return;
-      if (isWatcherIgnored(entry.name)) continue;
+      if (isWatcherIgnored(entry.name, dirPath)) continue;
       const fullPath = path.join(dirPath, entry.name);
       if (entry.isDirectory()) {
         await this.scanDir(fullPath, depth + 1);

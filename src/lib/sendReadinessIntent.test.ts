@@ -20,6 +20,9 @@ describe('send_readiness intent', () => {
     ['Is v5 ready to send to Maya?', { fields: { author: 'Maya', version: '5' } }],
     ['Is mix v5 ready to send to Maya Chen?', { fields: { author: 'Maya Chen', version: '5' } }],
     ['Ready to send Glass Harbor?', { project: 'Glass Harbor' }],
+    ['Ready to send to Maya', { fields: { author: 'Maya' } }],
+    ['Ready to send to Maya?', { fields: { author: 'Maya' } }],
+    ['Ready to send it to Maya', { fields: { author: 'Maya' } }],
     ['Is Glass Harbor ready to send to Maya?', { project: 'Glass Harbor', fields: { author: 'Maya' } }],
     ["What's left before I send Glass Harbor to Maya?", { project: 'Glass Harbor', fields: { author: 'Maya' } }],
   ])('routes %s to send_readiness', (utterance, expected) => {
@@ -35,6 +38,14 @@ describe('send_readiness intent', () => {
     expect(matchAgentIntent('Send v5 to Maya')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs v5 ready to send to Maya?\u201d, or \u201cPrepare v5 for Maya\u201d to put a copy in Wavi Outbox.' });
     expect(matchAgentIntent('Send this mix to Maya.')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs this mix ready to send to Maya?\u201d, or \u201cPrepare this mix for Maya\u201d to put a copy in Wavi Outbox.' });
     expect(matchSendReadinessIntent('Send it to Maya')).toEqual({ clarify: 'Wavi can\u2019t send mixes yet. Ask \u201cIs it ready to send to Maya?\u201d, or \u201cPrepare it for Maya\u201d to put a copy in Wavi Outbox.' });
+  });
+
+  it('never reads "to the label" or "to Maya" as a project after "Ready to send"', () => {
+    // Before send readiness these were unmatched; a recipient that is a destination stays unmatched.
+    for (const phrase of ['Ready to send to the label', 'ready to send to the label?', 'Ready to send to mastering', 'Ready to send to distribution', 'Ready to send over to the label']) {
+      expect(matchAgentIntent(phrase), phrase).toBeNull();
+    }
+    expect(matchSendReadinessIntent('Ready to send to Maya')).toEqual({ tool: 'send_readiness', author: 'Maya' });
   });
 
   it('leaves delivery destinations, platforms, stems and release to the tools that answer them', () => {

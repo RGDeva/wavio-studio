@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchAgentIntent, matchSendPackageIntent } from './agentIntent';
+import { matchAgentIntent, matchSendPackageIntent, resolveAgentProjectId, sendPackageProject } from './agentIntent';
 
 describe('prepare_send_package intent', () => {
   it.each([
@@ -10,6 +10,8 @@ describe('prepare_send_package intent', () => {
     ['Get Glass Harbor ready to send to Maya', { project: 'Glass Harbor', fields: { author: 'Maya' } }],
     ['Get Glass Harbor ready for Maya', { project: 'Glass Harbor', fields: { author: 'Maya' } }],
     ['Prepare Glass Harbor for Maya', { project: 'Glass Harbor', fields: { author: 'Maya' } }],
+    ['Prepare Glass Harbor mix for Maya', { project: 'Glass Harbor mix', fields: { author: 'Maya' } }],
+    ['Prepare this project for Maya', { fields: { author: 'Maya' } }],
     ['Get v5 ready for Maya', { fields: { author: 'Maya', version: '5' } }],
     ['Get it ready to send to Maya', { fields: { author: 'Maya' } }],
     ['Package the mix for Maya', { fields: { author: 'Maya' } }],
@@ -24,6 +26,30 @@ describe('prepare_send_package intent', () => {
     ['Put together a send', {}],
   ])('routes %s to prepare_send_package', (utterance, expected) => {
     expect(matchAgentIntent(utterance)).toEqual({ tool: 'prepare_send_package', ...expected });
+  });
+
+  it('resolves a spoken subject to a project exactly, then without one trailing mix, song, track or session word', () => {
+    const projects = [{ id: 'gh', project_name: 'Glass Harbor' }, { id: 'sp', project_name: 'Song Project' }, { id: 'mx', project_name: 'Night Mix' }];
+    const id = (text: string) => {
+      const intent = matchAgentIntent(text);
+      if (!intent || !('tool' in intent)) throw new Error(`no intent for ${text}`);
+      return resolveAgentProjectId(intent as never, projects, 'selected', undefined, '');
+    };
+    expect(id('Prepare Glass Harbor for Maya')).toBe('gh');
+    expect(id('Prepare Glass Harbor mix for Maya')).toBe('gh');
+    expect(id('Get Glass Harbor song ready for Maya')).toBe('gh');
+    expect(id('Prepare Song Project for Maya')).toBe('sp');
+    // The exact name wins: "Night Mix" is a project, so its trailing word is not removed.
+    expect(id('Prepare Night Mix for Maya')).toBe('mx');
+    expect(sendPackageProject('Glass Harbor project', projects)).toBeUndefined();
+    expect(sendPackageProject('Glass Harbor mix mix', projects)).toBeUndefined();
+    // Two projects named "Glass Harbor mix" stay ambiguous rather than falling back to Glass Harbor.
+    expect(sendPackageProject('Glass Harbor mix', [...projects, { id: 'a', project_name: 'Glass Harbor mix' }, { id: 'b', project_name: 'Glass Harbor Mix' }])).toBeUndefined();
+    // A subject that names no project resolves to nothing: the composer asks, nothing is previewed or written.
+    expect(id('Prepare dinner for Maya')).toBeUndefined();
+    expect(id('Prepare dinner mix for Maya')).toBeUndefined();
+    // Other tools keep the exact rule.
+    expect(resolveAgentProjectId({ tool: 'send_readiness', project: 'Glass Harbor mix' } as never, projects, 'selected', undefined, '')).toBeUndefined();
   });
 
   it('binds a pronoun recipient to the last verified collaborator', () => {

@@ -11,7 +11,7 @@ import { matchAgentIntent } from '../../src/lib/agentIntent';
 import { createInsightLog } from './insightLog';
 import type { PublishedRender } from './noteFollowup';
 import {
-  CHECKLIST_FILE, OUTBOX_FOLDER, REPLY_FILE, SPACE_MARGIN_BYTES, isInOutbox, packageFolderBase, realDisk, safeFolderPart,
+  CHECKLIST_FILE, OUTBOX_FOLDER, REPLY_FILE, SPACE_MARGIN_BYTES, isInOutbox, isOutboxFolder, packageFolderBase, realDisk, safeFolderPart,
   sha256File, writeSendPackage, type PackageDisk,
 } from './sendPackage';
 
@@ -303,11 +303,104 @@ describe('names', () => {
     expect(safeFolderPart('.hidden')).toBe('hidden');
   });
 
-  it('recognises paths inside Wavi Outbox at any depth, on either separator', () => {
-    expect(isInOutbox('/Users/sam/Glass Harbor/Wavi Outbox/2026-12-25 Maya/Glass Harbor Mix v5.wav')).toBe(true);
-    expect(isInOutbox('Wavi Outbox/2026-12-25 Maya/Mix.wav')).toBe(true);
-    expect(isInOutbox('C:\\Music\\Glass Harbor\\Wavi Outbox\\x.wav')).toBe(true);
-    expect(isInOutbox('/Users/sam/Glass Harbor/Bounces/Glass Harbor Mix v5.wav')).toBe(false);
-    expect(isInOutbox('/Users/sam/Wavi Outboxes/x.wav')).toBe(false);
+  it('drops invisible, bidi and look-alike characters, never leaves a lone surrogate, and counts by code point', () => {
+    expect(safeFolderPart('Maya\u00ad')).toBe('Maya');
+    expect(safeFolderPart('\u180eMaya')).toBe('Maya');
+    expect(safeFolderPart('Maya\u2215Chen')).toBe('MayaChen');
+    expect(safeFolderPart('Maya\u202eabc')).toBe('Mayaabc');
+    expect(safeFolderPart('Ma\u200dya\ufeff')).toBe('Maya');
+    expect(safeFolderPart('Ma\ud800ya')).toBe('Maya');
+    expect(safeFolderPart('Ma\u0301ya')).toBe('M\u00e1ya');
+    expect(safeFolderPart('\uff0e\uff0e\uff0fx')).toBe('x');
+    const lone = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+    const cut = safeFolderPart(`${'A'.repeat(63)}\u{1F600}tail`);
+    expect(cut).toBe(`${'A'.repeat(63)}\u{1F600}`);
+    expect(lone.test(cut)).toBe(false);
+    expect(Array.from(safeFolderPart('x'.repeat(200))).length).toBe(64);
+    // A folder name is at most 255 bytes: 64 four-byte emoji would not fit beside the date.
+    expect(Buffer.byteLength(packageFolderBase(new Date(NOW), '\u{1F600}'.repeat(70)) + ' (99)', 'utf8')).toBeLessThanOrEqual(255);
+    expect(safeFolderPart('CON')).toBe('CON_');
+    expect(safeFolderPart('lpt1.txt')).toBe('lpt1.txt_');
+    expect(safeFolderPart('Connor')).toBe('Connor');
+  });
+
+  it('refuses an approved folder name the folder builder would not have made', async () => {
+    for (const folderBase of ['2026-12-25 ..', '2026-12-25 .', '2026-12-25 Ma\u0000ya', '2026-12-25 Maya ', '2026-12-25 a/b', '2026-12-25 Ma\u202eya']) {
+      expect(await writeSendPackage(home, {
+        folderBase, render: { filePath: v5, fileName: 'Glass Harbor Mix v5.wav', size: MIX_BYTES.length, sha256: sha(MIX_BYTES) }, texts: [],
+      })).toMatchObject({ status: 'denied', reason: 'The approved folder name is not allowed.' });
+    }
+    expect(fs.existsSync(path.join(home, OUTBOX_FOLDER))).toBe(false);
+  });
+
+  it('treats only the Wavi Outbox directly inside a project folder as the outbox', () => {
+    const outbox = path.join(home, OUTBOX_FOLDER);
+    expect(isOutboxFolder(outbox)).toBe(true);
+    expect(isInOutbox(outbox)).toBe(true);
+    expect(isInOutbox(path.join(outbox, '2026-12-25 Maya'))).toBe(true);
+    expect(isInOutbox(path.join(outbox, '2026-12-25 Maya', 'Glass Harbor Mix v5.wav'))).toBe(true);
+    expect(isInOutbox(path.join(home, 'wavi outbox', '2026-12-25 Maya', 'x.wav'))).toBe(true);
+    expect(isInOutbox(path.join(home, 'Bounces', 'Glass Harbor Mix v5.wav'))).toBe(false);
+    expect(isInOutbox(path.join(home, 'Wavi Outboxes', 'x.wav'))).toBe(false);
+    // A relative path has no project to check.
+    expect(isInOutbox(`${OUTBOX_FOLDER}/2026-12-25 Maya/Mix.wav`)).toBe(false);
+    // A user's own folder called Wavi Outbox, with no project file beside it, is an ordinary folder.
+    expect(isInOutbox(path.join(outside, OUTBOX_FOLDER, 'Stuff', 'mix.wav'))).toBe(false);
+    // A watched root that happens to sit under a folder with that name is not hidden.
+    const deep = path.join(home, OUTBOX_FOLDER, 'Archive', 'Old Project', 'Bounces', 'mix.wav');
+    expect(isInOutbox(deep)).toBe(false);
+  });
+});
+
+describe('send package safety follow-ups', () => {
+  it('reports no collaborator for a typed name nobody has notes under, so a pronoun cannot bind to it', async () => {
+    const { exec } = executor({}, MAYA);
+    const approval = await preview(exec, { projectId: 'p1', author: 'Bob', version: '5' });
+    expect(approval.summary).toContain(`${OUTBOX_FOLDER}/2026-12-25 Bob/`);
+    expect(approval.summary).not.toMatch(/ready to send to Bob/);
+    const result = await exec('prepare_send_package', { projectId: 'p1', approvalToken: approval.token }, {});
+    if (result.status !== 'verified') throw new Error(JSON.stringify(result));
+    expect(result.receipt.collaborator).toBeUndefined();
+    expect('collaborator' in result.receipt).toBe(false);
+    // The words keep who it is for, as the preview said; only the collaborator field is withheld.
+    expect(result.receipt.summary).toMatch(/^Prepared Glass Harbor Mix v5\.wav for Bob in Wavi Outbox\./);
+    // The checklist written to disk inherits the send check: Maya's open note, no "ready".
+    const checklist = fs.readFileSync(path.join(home, OUTBOX_FOLDER, '2026-12-25 Bob', CHECKLIST_FILE), 'utf8');
+    expect(checklist).toContain('Collaborator notes: to check. Wavi found no notes from Bob on Glass Harbor; open notes to check on published v4: Maya.');
+    expect(checklist).not.toMatch(/looks ready/);
+  });
+
+  it('refuses when Wavi Outbox is swapped for a link after it was checked, before the package folder is made', async () => {
+    const outbox = path.join(home, OUTBOX_FOLDER);
+    fs.mkdirSync(outbox);
+    let swapped = false;
+    const disk: PackageDisk = { ...realDisk, freeBytes: async folder => {
+      if (!swapped && folder === outbox) { swapped = true; fs.renameSync(outbox, path.join(home, 'Moved Outbox')); fs.symlinkSync(outside, outbox); }
+      return 10 * 1024 ** 3;
+    } };
+    const result = await writeSendPackage(home, {
+      folderBase: '2026-12-25 Maya', render: { filePath: v5, fileName: 'Glass Harbor Mix v5.wav', size: MIX_BYTES.length, sha256: sha(MIX_BYTES) }, texts: [],
+    }, { disk });
+    expect(swapped).toBe(true);
+    expect(result).toMatchObject({ status: 'denied', reason: expect.stringContaining('changed while Studio was preparing') });
+    expect(listTree(outside)).toEqual([]);
+  });
+
+  it('stops writing when the package folder is swapped for a link part way, and writes nothing outside', async () => {
+    const folder = path.join(home, OUTBOX_FOLDER, '2026-12-25 Maya');
+    let calls = 0;
+    // The second hash is of the copy, after it landed: swap the folder for a link to somewhere else then.
+    const hash = async (filePath: string) => {
+      const sum = await sha256File(filePath);
+      if (++calls === 2) { fs.renameSync(folder, path.join(home, 'Moved')); fs.symlinkSync(outside, folder); }
+      return sum;
+    };
+    const result = await writeSendPackage(home, {
+      folderBase: '2026-12-25 Maya', render: { filePath: v5, fileName: 'Glass Harbor Mix v5.wav', size: MIX_BYTES.length, sha256: sha(MIX_BYTES) },
+      texts: [{ fileName: CHECKLIST_FILE, content: 'checklist\n', sha256: sha('checklist\n') }],
+    }, { hash });
+    expect(result).toMatchObject({ status: 'failed', reason: expect.stringContaining('changed while Studio was writing it') });
+    expect(listTree(outside)).toEqual([]);
+    expect(fs.readdirSync(path.join(home, 'Moved'))).toEqual(['Glass Harbor Mix v5.wav']);
   });
 });
