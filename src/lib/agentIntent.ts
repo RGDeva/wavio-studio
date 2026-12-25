@@ -921,6 +921,18 @@ export const collapseSpaces = (value: string) => value.replace(EDGE_SPACES, '').
  */
 export const foldProjectName = (value: string) => value.normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').replace(EDGE_SPACES, '');
 
+// The combining diacritical mark blocks (U+0300-036F, 1AB0-1AFF, 1DC0-1DFF, 20D0-20FF, FE20-FE2F): accents, not the
+// vowel signs other scripts write as marks, so stripping them never merges two words of those scripts.
+const COMBINING_DIACRITICS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/gu;
+/**
+ * The second, looser comparison a name falls back to only when the fold finds no project: the fold, then decomposed
+ * with the combining diacritics removed and ß read as ss, so "cafe" finds a lone "Café" and "strasse" a lone "Straße".
+ * Used only by resolveAgentProject (and through it sendPackageProject) after the exact fold finds nothing, and only
+ * when exactly one project matches. Mirrored in the companion's WaviAgentCommand.looseProjectName.
+ */
+export const looseProjectName = (value: string) =>
+  foldProjectName(value).normalize('NFD').replace(COMBINING_DIACRITICS, '').replace(/ß/gu, 'ss').normalize('NFC');
+
 /** Mirrored in the companion's WaviAgentCommand.swift. */
 export const DUPLICATE_PROJECT_NAME_QUESTION = (name: string) =>
   `More than one project is named “${name}”. Select it in Wavi Studio, then ask without the name.`;
@@ -1584,28 +1596,47 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   return null;
 }
 
+/**
+ * The project a said name runs on, in this order, the first step that finds any project deciding:
+ * 1. the matcher's own fold (foldProjectName, the companion's canonicalProjectName), so a name the matcher reads as
+ *    listed, or as a duplicate, is the same name here: a quoted "χαοσ" finds a project ΧΑΟΣ;
+ * 2. the same without one trailing dot ("Glass Harbor." at the end of a sentence);
+ * 3. and 4. only when the fold finds no project at all, looseProjectName (no accents, ß as ss) on the name and then
+ *    without the dot, so "cafe" finds a lone "Café".
+ * Two or more projects at the deciding step are ambiguous: undefined, never a pick. So an exact name always wins over a
+ * loose one ("Cafe" with Café and Cafe listed is Cafe) and two loose matches ("Café" and "Cafè" for "cafe") ask.
+ * Mirrored in the companion's WaviStudioCapabilities.commandProjectId(named:).
+ */
 export function resolveAgentProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
-  // The matcher's own fold (foldProjectName, the companion's canonicalProjectName), so a name the matcher reads as
-  // listed, or as a duplicate, is the same name here: a quoted "χαοσ" finds a project ΧΑΟΣ.
-  let matches = projects.filter(p => foldProjectName(p.project_name) === foldProjectName(name));
-  if (!matches.length && name.endsWith('.') && !name.endsWith('..')) {
-    matches = projects.filter(p => foldProjectName(p.project_name) === foldProjectName(name.slice(0, -1)));
-  }
+  const matches = agentProjectMatches(name, projects);
   return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** Every project the deciding step of resolveAgentProject finds (empty when none does). */
+function agentProjectMatches<T extends { id: string; project_name: string }>(name: string, projects: T[]): T[] {
+  const dotless = name.endsWith('.') && !name.endsWith('..') ? name.slice(0, -1) : undefined;
+  for (const fold of [foldProjectName, looseProjectName]) {
+    for (const candidate of dotless === undefined ? [name] : [name, dotless]) {
+      const said = fold(candidate);
+      const matches = projects.filter(p => fold(p.project_name) === said);
+      if (matches.length) return matches;
+    }
+  }
+  return [];
 }
 
 const SEND_SUBJECT_SUFFIX = / (?:mix|song|track|session)$/i;
 /**
- * A send package's spoken subject resolved to a project: the exact name first, and only if that matches nothing,
- * the name without one trailing "mix", "song", "track" or "session" ("Glass Harbor mix" is Glass Harbor). Never
- * "project", which is part of real names ("Song Project"). Undefined for a subject that names no project, such as
- * "dinner": the composer then asks which project, and nothing is previewed or written. Mirrored in the companion.
+ * A send package's spoken subject resolved to a project: the name as said first (resolveAgentProject: exact fold, then
+ * loose), and only if that matches no project at all, the name without one trailing "mix", "song", "track" or
+ * "session" (again exact, then loose): "Glass Harbor mix" is Glass Harbor. Never "project", which is part of real
+ * names ("Song Project"). Undefined for a subject that names no project, such as "dinner": the composer then asks
+ * which project, and nothing is previewed or written. Mirrored in the companion.
  */
 export function sendPackageProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
-  const canonical = foldProjectName;
-  const exact = resolveAgentProject(name, projects);
   // Only when the name as said matches no project at all; two projects with that name stay ambiguous.
-  if (exact || projects.some(p => canonical(p.project_name) === canonical(name) || canonical(p.project_name) === canonical(name.replace(/(?<!\.)\.$/, '')))) return exact;
+  const said = agentProjectMatches(name, projects);
+  if (said.length) return said.length === 1 ? said[0] : undefined;
   const trailing = /[.]?$/.exec(name)?.[0] ?? '';
   const base = name.slice(0, name.length - trailing.length);
   return SEND_SUBJECT_SUFFIX.test(base) ? resolveAgentProject(base.replace(SEND_SUBJECT_SUFFIX, '') + trailing, projects) : undefined;

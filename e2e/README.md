@@ -61,11 +61,13 @@ More than one project (slice 32, last, skip with `E2E_SKIP_MULTI_PROJECT=1`): th
 `addFolders`, copies of the Glass Harbor set named “The Wall”, “Master Plan” and “The V5”, and with Glass Harbor
 picked the composer must answer “What changed in Master Plan?” (not found: Master Plan has no published version),
 `Is "The Wall" ready to send?` (not found: no full mix of The Wall), “What should I fix next in the wall?” (verified,
-nothing open in The Wall), “Prepare the wall for Maya” (needs detail: put the name in quotes; no Approve, no Wavi
+nothing open in The Wall), `What changed in “Máster Plan”?` (Master Plan through the accent-free fallback: not found,
+no published version), “Prepare the wall for Maya” (needs detail: put the name in quotes; no Approve, no Wavi
 Outbox anywhere) and “Is the v5 ready to send?” (Glass Harbor's v5, never The V5). Then a folder whose set is “the
 wall” (the app keeps both rows) and “What changed in the wall?” and “Prepare the wall for Maya” must ask which (more
 than one project is named) and the quoted `Is "The Wall" ready to send?` must say the name matched no unique project;
-nothing is written. Each line prints `MULTI-PROJECT <command> => <receipt>`; any miss fails with
+nothing is written. Each sentence must get a new receipt of its own within 90 s (receipts already shown are marked
+first, so a repeated sentence cannot pass on the previous one). Each line prints `MULTI-PROJECT <command> => <receipt>`; any miss fails with
 `MULTI-PROJECT-WRONG`, else `MULTI-PROJECT-PASSED`. Screenshots `17-multi-project.png`, `18-multi-project-duplicate.png`.
 
 Requirements: Playwright (`require('playwright')`), the Electron binary
@@ -155,11 +157,15 @@ More than one project (slice 32, after the Quiet Room steps): folders for “The
 “Café” and “Cafe” are added through `addFolders`, and `--hint Master Plan` makes the harness read the new names. For
 each routed phrase the run checks the route's tool and project and that the one action posted carries that project's
 id: “What changed in Master Plan?”, `Is "The Wall" ready to send?`, “What should I fix next in the wall?”, “What
-changed in Café?” (Café) and “What changed in “Cafe”?” (Cafe). “Prepare the wall for Maya” must ask for quotes, send
+changed in Café?” (Café), “What changed in “Cafe”?” (Cafe) and `What changed in “Máster Plan”?` (Master Plan, through
+the accent-free fallback); `What changed in “Cafè”?` loosely equals both Café and Cafe, so it must be
+`error:ambiguous_project` with no action posted. “Prepare the wall for Maya” must ask for quotes, send
 Studio nothing and leave every Wavi Outbox as it was (a following “Confirm send package” finds nothing pending). “Is
 the v5 ready to send?” keeps version 5 and no project: with nothing selected in Studio it asks which project and posts
-nothing; with Glass Harbor picked in the composer it runs there. Then a folder whose set is “the wall”: the unquoted
-phrases naming it ask which (more than one project is named) and send nothing, and the quoted one posts no action.
+nothing; with Glass Harbor picked in the composer (the run waits until Studio's capabilities report it selected) it
+runs there. Then a folder whose set is “the wall”: the unquoted
+phrases naming it ask which (more than one project is named) and send nothing, and the quoted one is
+`error:ambiguous_project` with no action posted; no Wavi Outbox is written in Glass Harbor or any of the new folders.
 Misses print `COMPANION-WRONG multiple projects`.
 
 Each phrase prints `COMPANION <phrase> => <status> | <first line the panel shows>` and, when it reached

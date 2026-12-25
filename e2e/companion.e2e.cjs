@@ -640,11 +640,13 @@ function problems(expected, report, bridgeToken) {
       return dir;
     };
     const wall = projectFolder('The Wall'), plan = projectFolder('Master Plan'), v5Project = projectFolder('The V5');
-    // And "Café" next to "Cafe": two names the matcher keeps apart (no diacritic folding), so each must run on its own
-    // project. Before slice 32 the companion's resolver compared without diacritics and found both: ambiguous.
+    // And "Café" next to "Cafe": two names the matcher keeps apart, so each must run on its own project (an exact
+    // name always wins over the loose, accent-free fallback). Before slice 32 the companion's resolver compared without
+    // diacritics only and found both: ambiguous.
     const cafe = projectFolder('Café'), cafePlain = projectFolder('Cafe');
     await addFolders(win, [wall, plan, v5Project, cafe, cafePlain]);
-    const listedNames = async () => win.evaluate(async () => (await window.waviAPI.projects.getAll()).map(p => p.project_name)).catch(() => []);
+    // Names NFC, so a folder name the file system hands back decomposed (Cafe + U+0301) still reads as Café here.
+    const listedNames = async () => win.evaluate(async () => (await window.waviAPI.projects.getAll()).map(p => p.project_name.normalize('NFC'))).catch(() => []);
     let names = [];
     for (let waited = 0; waited < 60_000; waited += 2000) {
       names = await listedNames();
@@ -664,9 +666,10 @@ function problems(expected, report, bridgeToken) {
     // (and proves Studio knows Master Plan by that name).
     const warm = await askMulti('--hint Master Plan');
     if (warm.receiptStatus !== 'verified' || !/^No hint for Master Plan right now\. /.test(warm.receiptSummary || '')) wrong.push(`--hint Master Plan: ${warm.receiptStatus} ${warm.receiptSummary}`);
-    const outboxes = () => [project, wall, plan, v5Project, cafe, cafePlain].map(dir => fs.existsSync(path.join(dir, 'Wavi Outbox')) ? fs.readdirSync(path.join(dir, 'Wavi Outbox')).length : 0).join(',');
+    const outboxDirs = [project, wall, plan, v5Project, cafe, cafePlain];
+    const outboxes = () => outboxDirs.map(dir => fs.existsSync(path.join(dir, 'Wavi Outbox')) ? fs.readdirSync(path.join(dir, 'Wavi Outbox')).length : 0).join(',');
     const actionsOf = report => (report.requests || []).filter(request => request.path === '/v1/actions');
-    const projectIdOf = name => win.evaluate(async wanted => (await window.waviAPI.projects.getAll()).find(p => p.project_name === wanted)?.id ?? '', name).catch(() => '');
+    const projectIdOf = name => win.evaluate(async wanted => (await window.waviAPI.projects.getAll()).find(p => p.project_name.normalize('NFC') === wanted)?.id ?? '', name).catch(() => '');
     const ids = { 'Glass Harbor': projectId, 'The Wall': await projectIdOf('The Wall'), 'Master Plan': await projectIdOf('Master Plan'), 'The V5': await projectIdOf('The V5'),
       'Café': await projectIdOf('Café'), 'Cafe': await projectIdOf('Cafe') };
     const nameOfId = id => Object.entries(ids).find(([, value]) => value && value === id)?.[0];
@@ -674,13 +677,14 @@ function problems(expected, report, bridgeToken) {
     const routed = (label, report, { tool, project: routedProject, fields, postedFor, status, text }) => {
       const problemsHere = [];
       if (report.route?.kind !== 'execute' || report.route?.tool !== tool) problemsHere.push(`route ${JSON.stringify(report.route)}`);
-      if ((report.route?.project ?? null) !== routedProject) problemsHere.push(`route project ${report.route?.project}, expected ${routedProject}`);
+      if ((report.route?.project?.normalize('NFC') ?? null) !== routedProject) problemsHere.push(`route project ${report.route?.project}, expected ${routedProject}`);
       for (const [key, value] of Object.entries(fields || {})) if (report.route?.fields?.[key] !== value) problemsHere.push(`route field ${key} ${report.route?.fields?.[key]}`);
       const actions = actionsOf(report);
       if (actions.length !== 1 || actions[0].body?.tool !== tool) problemsHere.push(`actions ${JSON.stringify(actions.map(action => action.body?.tool))}`);
       else if (nameOfId(actions[0].body?.arguments?.projectId) !== postedFor) problemsHere.push(`posted for ${nameOfId(actions[0].body?.arguments?.projectId) ?? actions[0].body?.arguments?.projectId}, expected ${postedFor}`);
       if (status && !status.test(report.receiptStatus)) problemsHere.push(`status ${report.receiptStatus}`);
-      if (text && !text.test(String(report.presentationText || '').split('\n')[0])) problemsHere.push(`text "${String(report.presentationText || '').split('\n')[0].slice(0, 200)}"`);
+      // NFC first, so a name Studio or the harness sends decomposed (Cafe + U+0301) still matches the composed regex.
+      if (text && !text.test(String(report.presentationText || '').normalize('NFC').split('\n')[0])) problemsHere.push(`text "${String(report.presentationText || '').split('\n')[0].slice(0, 200)}"`);
       if (NO_PATH.test(report.presentationText || '')) problemsHere.push('text shows a path');
       if (problemsHere.length) wrong.push(`${label}: ${problemsHere.join('; ')}`);
     };
@@ -708,12 +712,26 @@ function problems(expected, report, bridgeToken) {
       if (confirm.receiptStatus !== 'no_pending_approval' || (confirm.requests || []).length || outboxes() !== before) wrong.push(`Confirm after the quote question: ${confirm.receiptStatus}, ${outboxes()}`);
     }
     routed('What changed in Café?', await askMulti('What changed in Café?'),
-      { tool: 'project_changes', project: 'Café', postedFor: 'Café', text: /^Café has no published version\b/ });
+      { tool: 'project_changes', project: 'Café', postedFor: 'Café', text: /^Café has no published version\b/u });
     routed('What changed in “Cafe”?', await askMulti('What changed in “Cafe”?'),
       { tool: 'project_changes', project: 'Cafe', postedFor: 'Cafe', text: /^Cafe has no published version\b/ });
+    // Audit fix: a quoted name no project folds to falls back to the accent-free comparison, and runs only when exactly
+    // one project matches. “Máster Plan” is Master Plan; “Cafè” loosely equals both Café and Cafe, so it asks and posts
+    // nothing.
+    routed('What changed in “Máster Plan”?', await askMulti('What changed in “Máster Plan”?'),
+      { tool: 'project_changes', project: 'Máster Plan', postedFor: 'Master Plan', text: /^Master Plan has no published version\b/ });
+    {
+      const before = outboxes();
+      const looseTwo = await askMulti('What changed in “Cafè”?');
+      if (looseTwo.route?.kind !== 'execute' || looseTwo.route?.project?.normalize('NFC') !== 'Cafè' || looseTwo.receiptStatus !== 'error:ambiguous_project'
+        || actionsOf(looseTwo).length || outboxes() !== before) {
+        wrong.push(`What changed in “Cafè”?: ${looseTwo.receiptStatus}, route ${JSON.stringify(looseTwo.route)}, ${actionsOf(looseTwo).length} action(s)`);
+      }
+    }
     // M1: "the v5" stays version 5 of the selected project with a project named "The V5" listed.
-    // With no project selected in Studio and five indexed, the selected-project reading has nowhere to run: the companion
-    // asks which project and posts nothing (it never picks The V5 because the words sound like it).
+    // With no project selected in Studio and seven indexed (Glass Harbor, Quiet Room and the five above), the
+    // selected-project reading has nowhere to run: the companion asks which project and posts nothing (it never picks
+    // The V5 because the words sound like it).
     {
       const unselected = await askMulti('Is the v5 ready to send?', 'Is the v5 ready to send? (no project selected)');
       if (unselected.route?.kind !== 'execute' || unselected.route?.tool !== 'send_readiness' || unselected.route?.project != null
@@ -726,12 +744,22 @@ function problems(expected, report, bridgeToken) {
     const PICKER = 'select[aria-label="Command project"]';
     const glassOption = await win.evaluate(([sel, id]) => [...(document.querySelector(sel)?.options ?? [])].some(option => option.value === id) ? id : '', [PICKER, projectId]).catch(() => '');
     if (glassOption) await win.selectOption(PICKER, glassOption);
-    await win.waitForTimeout(1500);
+    // Wait until Studio's capabilities (what the harness reads) name Glass Harbor as the selected project, rather than a
+    // fixed pause: the picker change reaches main over IPC.
+    let selectedSeen = false;
+    for (let waited = 0; waited < 15_000 && !selectedSeen; waited += 250) {
+      const capabilities = await fetch(`http://127.0.0.1:${BRIDGE_PORT}/v1/capabilities`, { headers: { 'X-Wavi-Token': bridgeToken } })
+        .then(res => res.ok ? res.json() : null).catch(() => null);
+      selectedSeen = !!glassOption && capabilities?.host?.selectedProjectId === glassOption;
+      if (!selectedSeen) await win.waitForTimeout(250);
+    }
+    if (!selectedSeen) wrong.push('Studio did not report Glass Harbor as its selected project after it was picked in the composer');
     routed('Is the v5 ready to send?', await askMulti('Is the v5 ready to send?', 'Is the v5 ready to send? (Glass Harbor selected)'),
       { tool: 'send_readiness', project: null, fields: { version: '5' }, postedFor: 'Glass Harbor', text: /^(?!.*The V5)/ });
 
     // The duplicate: a second folder whose set is "the wall".
     const wallTwo = projectFolder('the wall', 'Wall Demos Project');
+    outboxDirs.push(wallTwo);
     await addFolders(win, [wallTwo]);
     for (let waited = 0; waited < 60_000; waited += 2000) {
       names = await listedNames();
@@ -750,8 +778,7 @@ function problems(expected, report, bridgeToken) {
       // Quoted, the name is the project as quoted; with two such projects nothing may run on either.
       const quoted = await askMulti('Is "The Wall" ready to send?', 'Is "The Wall" ready to send? (duplicate)');
       const quotedActions = actionsOf(quoted);
-      if (quoted.route?.project !== 'The Wall' || quotedActions.some(action => ['The Wall', undefined].includes(nameOfId(action.body?.arguments?.projectId)) && action.body?.arguments?.projectId)
-        || /^verified$/.test(quoted.receiptStatus)) wrong.push(`quoted duplicate: ${quoted.receiptStatus}, route ${JSON.stringify(quoted.route)}, actions ${JSON.stringify(quotedActions.map(action => action.body))}`);
+      if (quoted.route?.project !== 'The Wall' || quotedActions.length || quoted.receiptStatus !== 'error:ambiguous_project') wrong.push(`quoted duplicate: ${quoted.receiptStatus}, route ${JSON.stringify(quoted.route)}, actions ${JSON.stringify(quotedActions.map(action => action.body))}`);
       if (outboxes() !== dupBefore) wrong.push('Wavi Outbox changed on the duplicate questions');
     }
     if (NO_PATH.test(JSON.stringify(reports.slice(-20)))) wrong.push('a path in the report');

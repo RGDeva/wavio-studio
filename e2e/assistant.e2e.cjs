@@ -479,7 +479,7 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
   // the names it lists, so each receipt must be for the project named; the quote question and the duplicate question
   // write nothing. Then a folder whose set is "the wall": two projects whose names fold equal (the app keeps one row
   // per folder), and the composer must ask rather than pick one. Last, so nothing above changes.
-  if (!process.env.E2E_SKIP_MULTI_PROJECT) {
+  if (process.env.E2E_SKIP_MULTI_PROJECT !== '1') {
     const multiFail = async message => {
       console.log('MULTI-PROJECT-WRONG', message);
       fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
@@ -503,14 +503,21 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     const glass = await win.evaluate(sel => [...(document.querySelector(sel)?.options ?? [])].find(option => option.textContent === 'Glass Harbor')?.value ?? '', PICKER).catch(() => '');
     if (!glass) await multiFail('Glass Harbor is not in the project picker');
     await win.selectOption(PICKER, glass);
-    const outboxes = () => [project, wall, plan, v5Project].map(dir => fs.existsSync(path.join(dir, 'Wavi Outbox')) ? fs.readdirSync(path.join(dir, 'Wavi Outbox')).length : 0).join(',');
-    // Sends one sentence and waits for its own receipt (the newest receipt's text is the sentence as sent).
+    const outboxDirs = [project, wall, plan, v5Project];
+    const outboxes = () => outboxDirs.map(dir => fs.existsSync(path.join(dir, 'Wavi Outbox')) ? fs.readdirSync(path.join(dir, 'Wavi Outbox')).length : 0).join(',');
+    // Sends one sentence and waits for its own receipt: every receipt already shown is marked first, so the newest
+    // receipt must be a new, unmarked one whose text is the sentence as sent (a repeated sentence cannot pass on the
+    // previous identical receipt). A timeout fails the run.
     const send = async command => {
+      await win.evaluate(sel => document.querySelectorAll(`${sel} details li`).forEach(li => li.setAttribute('data-e2e-seen', '')), AGENT);
       await win.fill('#wavi-agent-input', command);
       await win.click('button[aria-label="Run command"]');
-      await win.waitForFunction(([sel, sent]) => document.querySelector(`${sel} details li strong`)?.textContent === sent
-        && /^(Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported|Awaiting approval)\b/.test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? ''),
-      [AGENT, command], { timeout: 90000 }).catch(() => undefined);
+      const answered = await win.waitForFunction(([sel, sent]) => {
+        const newest = document.querySelector(`${sel} details li`);
+        return !!newest && !newest.hasAttribute('data-e2e-seen') && newest.querySelector('strong')?.textContent === sent
+          && /^(Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported|Awaiting approval)\b/.test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? '');
+      }, [AGENT, command], { timeout: 90000 }).then(() => true, () => false);
+      if (!answered) await multiFail(`${command}: no new receipt for this sentence within 90 s`);
       const line = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
       console.log('MULTI-PROJECT', command, '=>', line.slice(0, 300));
       transcript.push(`> ${command}\n${line}\n`);
@@ -530,6 +537,8 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     await expectLine('What changed in Master Plan?', /^Not found · Master Plan has no published version, so there is nothing to compare against\./);
     await expectLine('Is "The Wall" ready to send?', /^Not found · No full mix or master of The Wall is indexed\./);
     await expectLine('What should I fix next in the wall?', /^Verified · Nothing open in The Wall that Wavi has measured this session\./);
+    // Audit fix: a quoted name no project folds to falls back to the accent-free comparison when exactly one matches.
+    await expectLine('What changed in “Máster Plan”?', /^Not found · Master Plan has no published version, so there is nothing to compare against\./);
     await expectAsked('Prepare the wall for Maya', /^Needs detail · “The Wall” is a project name, but those words could mean something else here\. Put the name in quotes to use that project\.$/);
     // M1: with "The V5" listed, "the v5" stays version 5 of the selected Glass Harbor.
     const v5Line = await send('Is the v5 ready to send?');
@@ -537,6 +546,7 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     await win.locator(AGENT).screenshot({ path: path.join(out, '17-multi-project.png') });
 
     const wallTwo = projectFolder('the wall', 'Wall Demos Project');
+    outboxDirs.push(wallTwo);
     await addFolders(win, [wallTwo]);
     await win.waitForFunction(sel => [...(document.querySelector(sel)?.options ?? [])].filter(option => (option.textContent ?? '').toLowerCase() === 'the wall').length === 2,
       PICKER, { timeout: 60000 }).catch(() => undefined);

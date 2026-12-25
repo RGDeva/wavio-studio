@@ -672,9 +672,12 @@ export class StudioRemoteReceiver {
   private namesSelectedProject(named: string | undefined, projectId: unknown): boolean {
     if (named === undefined) return true;
     const local = typeof projectId === 'string' ? this.localProjectFor(projectId) : null;
-    // The matcher's fold (src/lib/agentIntent.ts foldProjectName: NFKC, lowercase, final sigma), so the selected
-    // project's own name, quoted as typed, is still that project.
-    const canonical = (value: string) => value.normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').trim().replace(/[.!?]+$/, '');
+    // The composer's loose comparison (src/lib/agentIntent.ts looseProjectName: the matcher's fold, NFKC, lowercase,
+    // final sigma, then no combining diacritics and ß as ss), so the selected project's own name, quoted as typed or
+    // said without its accents, is still that project. Only one project can match here (the selected one), so the
+    // loose rule's exactly-one condition always holds; fold-equal names are loose-equal too.
+    const canonical = (value: string) => value.normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').trim().replace(/[.!?]+$/, '')
+      .normalize('NFD').replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/gu, '').replace(/ß/gu, 'ss').normalize('NFC');
     return local?.status === 'found' && canonical(local.project.project_name ?? '') === canonical(named);
   }
 
