@@ -25,6 +25,15 @@ const PHRASES = [
     text: /^Since you published v4 of Glass Harbor \(bounce\.wav, [^)]+\): 1 new render, Glass Harbor Mix v5\.wav\. Over the whole file it is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v4\b.*open collaborator notes? on v4: Maya at 1:12/,
     next: ["Did I address Maya's note on Glass Harbor?"] },
   { phrase: 'Check my mix', status: 'verified', tool: 'check_mix', valid: true, text: /^Picked Glass Harbor Mix v5\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ },
+  // Slice 25: the measuring tools for a named project. `project` is the name the companion's route kept.
+  { phrase: 'Check my mix in Glass Harbor', status: 'verified', tool: 'check_mix', valid: true, project: 'Glass Harbor',
+    text: /^Picked Glass Harbor Mix v5\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ },
+  { phrase: 'Check delivery for Glass Harbor', status: 'verified', tool: 'check_delivery', valid: true, project: 'Glass Harbor',
+    text: /^Picked Glass Harbor Mix v5\.wav: .*Checked for distribution\./ },
+  { phrase: 'Compare the last two mixes in Glass Harbor', status: 'verified', tool: 'compare_mix_versions', valid: true, project: 'Glass Harbor',
+    text: /Glass Harbor Mix v5\.wav with Glass Harbor Mix v3\.wav/ },
+  { phrase: 'Check my mix in Moonlight Parade', status: 'error:not_found', noAction: true, project: 'Moonlight Parade',
+    text: /^Unavailable: No accessible Studio project named “Moonlight Parade”\./ },
   { phrase: 'What should I fix next?', status: 'verified', tool: 'next_fixes', valid: true, text: /^\d+ things? to fix in Glass Harbor\b.*Maya's note on published v4 \(1:12/,
     // Studio's own next commands from the fix list, in its order (v3's note first, then v4's).
     next: ['What did Maya say?', 'Play from 1:12 in Glass Harbor'] },
@@ -36,7 +45,7 @@ const PHRASES = [
     next: ['Is Glass Harbor ready to send to Maya?'] },
   { phrase: 'Is Glass Harbor ready to send to Maya?', status: 'verified', tool: 'send_readiness', valid: true, collaborator: 'Maya',
     text: /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check| looks ready to send to Maya)/,
-    nextFirst: /^(?:Draft a reply to Maya's note|Prepare Glass Harbor for Maya)$/ },
+    nextFirst: /^(?:Draft a reply to Maya's note on Glass Harbor|Prepare Glass Harbor for Maya)$/ },
   // `document` matches what the panel's "Show what Studio would write" holds before Confirm: the reply draft and checklist.
   { phrase: 'Prepare Glass Harbor for Maya', status: 'preview', tool: 'prepare_send_package', valid: true, awaiting: 'Confirm send package',
     document: /^folder \| Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/\n[\s\S]*\nReply draft\.txt \| \d+ bytes:\nHey Maya, [\s\S]*\nSend checklist\.txt \| \d+ bytes:\n/,
@@ -93,6 +102,7 @@ function problems(expected, report, bridgeToken) {
   if (expected.notText && expected.notText.test(report.presentationText || '')) wrong.push('text makes a claim Wavi must not make');
   if (NO_PATH.test(report.presentationText || '')) wrong.push('text shows a path');
   if (expected.tool && report.receiptTool !== expected.tool) wrong.push(`tool ${report.receiptTool}, expected ${expected.tool}`);
+  if (expected.project !== undefined && report.route?.project !== expected.project) wrong.push(`route project ${report.route?.project}, expected ${expected.project}`);
   if (expected.valid && report.valid !== true) wrong.push(`companion isValid ${report.valid}`);
   if (expected.collaborator && report.receiptCollaborator !== expected.collaborator) wrong.push(`collaborator ${report.receiptCollaborator}`);
   if (expected.boundAuthor && report.route?.boundAuthor !== expected.boundAuthor) wrong.push(`"her" bound to ${report.route?.boundAuthor}`);
@@ -296,6 +306,48 @@ function problems(expected, report, bridgeToken) {
     if (action) console.log('COMPANION-TIMING', 'Check my mix (long render)', `${action.elapsedMs} ms`);
     const wrong = longIndexed ? problems(expected, report, bridgeToken) : ['Studio never indexed the render'];
     if (wrong.length) { failed.push('Check my mix (long render)'); console.log('COMPANION-WRONG', 'Check my mix (long render)', '::', wrong.join('; ')); }
+
+    // Slice 25: Cancel while Studio measures the long render (the harness's --cancel-after-ms presses the panel's Cancel).
+    // The request already reached Studio, so the companion must say it stopped waiting and that Studio may still finish,
+    // never "Nothing was sent"; it must not retry; and the next request must run normally. Then the same for a send
+    // package preview: Studio reserves a token nobody receives, and a second preview still works.
+    const cancelCases = [
+      { label: 'Check my mix (cancelled)', line: `--cancel-after-ms ${Number(process.env.E2E_CANCEL_AFTER_MS) || 1500} Check my mix`,
+        then: { phrase: 'Check my mix', status: 'verified', tool: 'check_mix', valid: true,
+          text: /^Picked Glass Harbor Mix v6\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ } },
+      { label: 'Prepare Glass Harbor for Maya (cancelled)', line: `--cancel-after-ms ${Number(process.env.E2E_CANCEL_AFTER_MS) || 1500} Prepare Glass Harbor for Maya`,
+        then: { phrase: 'Prepare Glass Harbor for Maya', status: 'preview', tool: 'prepare_send_package', valid: true, awaiting: 'Confirm send package',
+          text: /^Prepare Glass Harbor Mix v6\.wav for Maya in Glass Harbor.s project folder\?/ } },
+    ];
+    for (const cancelCase of cancelCases) {
+      const outboxBefore = fs.existsSync(outbox) ? fs.readdirSync(outbox).length : 0;
+      const cancelled = JSON.parse(await companion.ask(cancelCase.line).catch(error => JSON.stringify({ receiptStatus: 'harness-error', presentationText: error.message })));
+      reports.push(cancelled);
+      const cancelledLine = String(cancelled.presentationText || '').split('\n')[0];
+      console.log(`COMPANION ${cancelCase.label} => ${cancelled.receiptStatus} | ${cancelledLine}`);
+      console.log('COMPANION-CANCEL', cancelCase.label, JSON.stringify(cancelled.cancellation || null));
+      transcript.push(`COMPANION ${cancelCase.label} => ${cancelled.receiptStatus} | ${cancelledLine}`, JSON.stringify({ requests: cancelled.requests, cancellation: cancelled.cancellation }), '');
+      const actions = (cancelled.requests || []).filter(request => request.path === '/v1/actions');
+      const cancelWrong = [];
+      if (cancelled.receiptStatus !== 'cancelled') cancelWrong.push(`status ${cancelled.receiptStatus}, expected cancelled`);
+      if (cancelledLine !== 'Stopped waiting. Studio may still finish it.') cancelWrong.push(`text "${cancelledLine}"`);
+      if (/nothing was sent/i.test(cancelled.presentationText || '')) cancelWrong.push('says nothing was sent after the request reached Studio');
+      if (cancelled.cancellation?.commandWasSent !== true || typeof cancelled.cancellation?.pressedAfterMs !== 'number') cancelWrong.push('Cancel was not pressed while the command was out');
+      // At most once: one action posted, and it was the one cancelled.
+      if (actions.length !== 1 || actions[0].httpStatus !== undefined) cancelWrong.push(`actions ${JSON.stringify(actions.map(a => a.httpStatus ?? a.transportError))}`);
+      if (cancelled.awaitingConfirmation) cancelWrong.push('an approval is pending after Cancel');
+      const followed = JSON.parse(await companion.ask(cancelCase.then.phrase).catch(error => JSON.stringify({ receiptStatus: 'harness-error', presentationText: error.message })));
+      reports.push(followed);
+      const followedLine = String(followed.presentationText || '').split('\n')[0];
+      console.log(`COMPANION ${cancelCase.then.phrase} (after Cancel) => ${followed.receiptStatus} | ${followedLine}`);
+      transcript.push(`COMPANION ${cancelCase.then.phrase} (after Cancel) => ${followed.receiptStatus} | ${followedLine}`, '');
+      const followedAction = (followed.requests || []).filter(request => request.path === '/v1/actions').pop();
+      if (followedAction) console.log('COMPANION-TIMING', `${cancelCase.then.phrase} (after Cancel)`, `${followedAction.elapsedMs} ms`);
+      cancelWrong.push(...problems(cancelCase.then, followed, bridgeToken).map(problem => `after Cancel: ${problem}`));
+      // Neither the cancelled preview nor the one after it wrote anything.
+      if ((fs.existsSync(outbox) ? fs.readdirSync(outbox).length : 0) !== outboxBefore) cancelWrong.push('Wavi Outbox changed without a confirmation');
+      if (cancelWrong.length) { failed.push(cancelCase.label); console.log('COMPANION-WRONG', cancelCase.label, '::', cancelWrong.join('; ')); }
+    }
   }
   await companion.close();
   fs.writeFileSync(path.join(out, 'companion-harness-stderr.txt'), companion.stderr());

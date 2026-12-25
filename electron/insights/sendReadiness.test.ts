@@ -197,6 +197,16 @@ describe('sendReadiness', () => {
     expect(v3.summary).not.toContain('Check the latest mix');
   });
 
+  it('names the project in the reply command, and drops the command when the matcher would not keep that name', async () => {
+    // Slice 25: "Draft a reply to Maya's note" ran on the selected project, which may not be the one just checked.
+    const named = await ok(run(deps({}, MAYA)));
+    expect(named.next[0]).toBe("Draft a reply to Maya's note on Glass Harbor");
+    expect(named.evidence).toContain("next | Draft a reply to Maya's note on Glass Harbor");
+    // "on My Song" reads as the selected project ("my song"), so the named phrase would lose the project: not offered.
+    const unkept = await ok(run(deps({}, MAYA), { projectName: 'My Song' }));
+    expect(unkept.next.some(command => command.startsWith('Draft a reply'))).toBe(false);
+  });
+
   it('reuses Bounce Insight\u2019s measurement of the same bytes instead of measuring again', async () => {
     const analyze = vi.fn(async () => analysis(-16, -2));
     const cachedAnalysis = vi.fn((filePath: string, checksum: string) => (filePath === V5 && checksum === NEW_SUM ? analysis(-15, -3) : null));
@@ -211,7 +221,7 @@ describe('sendReadiness', () => {
     expect(status(result).notes).toBe('to_check');
     expect(result.summary).toMatch(/^Glass Harbor Mix v5\.wav: 1 thing to check before you send\./);
     expect(result.summary).toContain('Collaborator notes: to check. Maya: 1 open note on published v4 (1:12 \u201cvocal too loud in the chorus\u201d); around 1:12 (1:00 to 1:24), this render measures 1.8 LU quieter than v4.');
-    expect(result.summary).toMatch(/Next: Draft a reply to Maya's note\. Play from 1:12 in Glass Harbor\. What should I fix next\?$/);
+    expect(result.summary).toMatch(/Next: Draft a reply to Maya's note on Glass Harbor\. Play from 1:12 in Glass Harbor\. What should I fix next\?$/);
     expect(result.evidence).toContain('3b | notes | to check | note_followup | measured Maya\'s note at 1:12 | Glass Harbor Mix v5.wav against bounce.wav, the file Studio published as v4 | 1:00 to 1:24 | loudness -1.8 LU, true peak -0.9 dB');
     expect(result.summary.replace(NOT_CLAIMED, '')).not.toMatch(/\bfix(?:ed)?\b(?! next)|resolved|addressed|vocal (?:is|was)/i);
   });
@@ -260,7 +270,7 @@ describe('sendReadiness', () => {
     const result = await ok(run(deps({}, MAYA), { remote: true }));
     expect(JSON.stringify(result)).not.toMatch(LEAKS);
     expect(result.summary).not.toContain('Play from');
-    expect(result.summary).toContain('Next: Draft a reply to Maya\'s note.');
+    expect(result.summary).toContain('Next: Draft a reply to Maya\'s note on Glass Harbor.');
     const desktop = await ok(run(deps({}, MAYA)));
     expect(desktop.evidence[0]).toMatch(/^render \| Glass Harbor Mix v5\.wav \| sha256 bbbbbbbbbbbb \| the newest of 3 full mix or master renders/);
     expect(JSON.stringify(desktop)).not.toMatch(/\/Users\//);

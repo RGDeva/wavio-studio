@@ -404,3 +404,35 @@ describe('send package safety follow-ups', () => {
     expect(fs.readdirSync(path.join(home, 'Moved'))).toEqual(['Glass Harbor Mix v5.wav']);
   });
 });
+
+// Slice 25: the companion can stop waiting on a preview. Studio still answers into a closed connection, so the token it
+// reserved reaches nobody. It must not stay usable forever or get in the way of the next preview.
+describe('a send package preview the companion stopped waiting for', () => {
+  it('leaves a token nobody holds that expires at two minutes, and the next preview and approval work', async () => {
+    let clock = NOW;
+    const { exec } = executor({ now: () => clock });
+    const abandoned = await preview(exec);
+    clock += 10_000;
+    const next = await preview(exec);
+    expect(next.token).not.toBe(abandoned.token);
+    const written = await exec('prepare_send_package', { projectId: 'p1', approvalToken: next.token }, {});
+    expect(written).toMatchObject({ status: 'verified' });
+    expect(fs.readdirSync(path.join(home, OUTBOX_FOLDER))).toEqual(['2026-12-25 Maya']);
+    // The abandoned token was never delivered; it still expires on the usual two-minute clock and writes nothing.
+    clock = NOW + 120_000;
+    expect(await exec('prepare_send_package', { projectId: 'p1', approvalToken: abandoned.token }, {})).toMatchObject({ status: 'expired' });
+    expect(fs.readdirSync(path.join(home, OUTBOX_FOLDER))).toEqual(['2026-12-25 Maya']);
+  });
+
+  it('does not let abandoned previews pile up: expired ones are dropped before a new token is reserved', async () => {
+    let clock = NOW;
+    const { exec } = executor({ now: () => clock });
+    for (let count = 0; count < 32; count++) await preview(exec);
+    // 32 unexpired tokens is the cap, so a 33rd preview inside the two minutes is refused rather than growing the map.
+    expect(await exec('prepare_send_package', { projectId: 'p1', author: 'Maya', version: '5' }, {}))
+      .toMatchObject({ status: 'unavailable', reason: 'Too many pending approvals. Wait for an approval to expire.' });
+    clock += 120_001;
+    const fresh = await preview(exec);
+    expect(await exec('prepare_send_package', { projectId: 'p1', approvalToken: fresh.token }, {})).toMatchObject({ status: 'verified' });
+  });
+});

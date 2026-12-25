@@ -104,8 +104,10 @@ const normalizeName = (name: string) => name.normalize('NFKC').trim().toLowerCas
 const list = (items: string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
 // Phrases the composer already routes (agentIntent.ts). Offered only once the matcher confirms the exact route.
-const draftCommand = (author: string): Candidate => ({ command: `Draft a reply to ${author}'s note`,
-  route: { tool: 'draft_note_reply', fields: { author }, project: { name: undefined } } });
+// The reply names the project so it is drafted for the project just checked, not whichever one is selected; a
+// name that doesn't round-trip through the matcher drops the command rather than losing the project.
+const draftCommand = (author: string, projectName: string): Candidate => ({ command: `Draft a reply to ${author}'s note on ${projectName}`,
+  route: { tool: 'draft_note_reply', fields: { author }, project: { name: projectName } } });
 const playCommand = (position: string, projectName: string): Candidate => ({ command: `Play from ${position} in ${projectName}`,
   route: { tool: 'play_section', fields: { position }, project: { name: projectName } } });
 const deliveryCommand = (file: string): Candidate => ({ command: `Check \u201c${file}\u201d for distribution`,
@@ -439,7 +441,7 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
       const candidates: Candidate[] = [];
       if (about) {
         const routed = notesRead.status === 'read' ? selectNote(notesRead.versions, about.author) : null;
-        if (routed && !('status' in routed) && routed.note.commentId === about.note.commentId) candidates.push(draftCommand(about.author));
+        if (routed && !('status' in routed) && routed.note.commentId === about.note.commentId && !QUOTE_CHAR.test(projectName)) candidates.push(draftCommand(about.author, projectName));
         if (!remote && !QUOTE_CHAR.test(projectName)) candidates.push(playCommand(noteClock(about.note.timestampSeconds), projectName));
       }
       notes = { key: 'notes', label: collaborator ? `${collaborator}'s notes` : 'Collaborator notes', status: 'to_check', text: `${shown.join('; ')}; ${measured}${also ? `; ${also}` : ''}`,

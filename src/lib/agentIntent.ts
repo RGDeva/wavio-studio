@@ -320,6 +320,11 @@ export function matchMixVersionsIntent(command: string): AgentIntent | null {
   if ((m = /^compare ["“]([^"“”]+\.(?:wav|wave|aiff?|aifc))["”] (?:to|with|against) ["“]([^"“”]+\.(?:wav|wave|aiff?|aifc))["”]$/iu.exec(command))) {
     return intent({ from: m[2].trim(), to: m[1].trim() });
   }
+  // "Compare the last two mixes": the newest render against the one before it. "Compare the last two
+  // versions" names no render word, so it keeps its diff_versions route (project versions).
+  if (r(String.raw`^compare (?:the |my |our )?(?:last|latest|newest|most recent) two (?:mixes|masters|mixdowns|bounces|renders|mix versions|versions of (?:the |my |our )?(?:mix|master))$`).test(command)) {
+    return intent();
+  }
   // "Compare this mix to the last version", "compare the new bounce with the old one".
   if (r(String.raw`^compare ${OWNER}(?:new |newest |latest |current )?${RENDER_NOUN} (?:to|with|against) ${EARLIER_VERSION}$`).test(command)
       || r(String.raw`^compare ${NEW_VERSION} (?:to|with|against) ${EARLIER_VERSION}$`).test(command)) {
@@ -819,6 +824,41 @@ export function matchSendPackageIntent(command: string): { tool: 'prepare_send_p
   return { tool: 'prepare_send_package', ...fields, author: recipient };
 }
 
+// ── Project-scoped measuring commands ──
+// "Check my mix in Glass Harbor", "Check delivery for Glass Harbor", "Compare the last two mixes in Glass Harbor":
+// a Mix Check, Delivery Check or Mix Version Compare phrase followed by "in", "for" or "on" and a project name.
+// The words after the last such word that leave a phrase those matchers route are the project; the platform,
+// delivery, problem and render words those tools already read ("for Spotify", "for clipping", "for the label")
+// are never a project, so those phrases keep what they meant. Mirrored in the companion's WaviAgentCommand.swift.
+const SCOPED_TOOLS = new Set(['check_mix', 'check_delivery', 'compare_mix_versions']);
+const NOT_A_SCOPED_PROJECT = [
+  new RegExp(String.raw`^(?:him|them|me|us)${WORD_END}`, 'iu'),
+  /^(?:spotify|apple(?: music)?|itunes|youtube(?: music)?|yt|tidal|amazon(?: music)?|soundcloud|ebu(?: r128)?|r128|broadcast|tv|club|cd|loud(?: master)?|dj|vinyl)$/iu,
+  new RegExp(String.raw`${WORD_START}(?:mastering|premaster|pre-master|labels?|deliver(?:y|ed|ing|able)?|distribution|distributors?|distro|dsps?|release)${WORD_END}`, 'iu'),
+  new RegExp(String.raw`^(?:clipping|clips|distortion|overs|peaks|dc offset|phase|mono|loudness|levels?|lufs|mixing|review|feedback)${WORD_END}`, 'iu'),
+  /["“”]/u,
+];
+
+/** The project a scoped measuring phrase names: `{}` for "this project", null when the words are not a project. */
+export function scopedMeasuringTarget(target: string): { project?: string } | null {
+  const named = changesTarget(target);
+  if (!named?.project) return named;
+  return NOT_A_SCOPED_PROJECT.some(pattern => pattern.test(named.project!)) ? null : named;
+}
+
+export function matchScopedMeasuringIntent(command: string): AgentIntent | null {
+  const splits = [...command.matchAll(/ (?:in|for|on) /giu)].reverse();
+  for (const split of splits) {
+    const base = command.slice(0, split.index);
+    const named = scopedMeasuringTarget(command.slice(split.index! + split[0].length));
+    if (!named) continue;
+    const intent = matchDeliveryIntent(base) ?? matchMixVersionsIntent(base) ?? matchMixCheckIntent(base);
+    if (!intent || !('tool' in intent) || !SCOPED_TOOLS.has(intent.tool)) continue;
+    return named.project ? { ...intent, project: named.project } : intent;
+  }
+  return null;
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -874,6 +914,14 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   // ── Take Review: measures the producer's own takes; never judges a performance ──
   const takeIntent = matchTakeReviewIntent(command, now);
   if (takeIntent) return takeIntent;
+  // ── A measuring command for a named project, before the unscoped matchers below so "Check the master for
+  // distribution in Glass Harbor" keeps the project instead of reading it as part of the preset ──
+  const scopedIntent = matchScopedMeasuringIntent(command);
+  if (scopedIntent) {
+    const named = scopedIntent.project ? project(scopedIntent.project)?.replace(/[?!]+$/, '') : undefined;
+    const { project: _said, ...unscoped } = scopedIntent;
+    return named ? { ...unscoped, project: named } : unscoped;
+  }
   // ── Delivery Check: a render against a delivery spec, before Mix Check so "the label" is not a platform ──
   const deliveryIntent = matchDeliveryIntent(command);
   if (deliveryIntent) return deliveryIntent;

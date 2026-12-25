@@ -86,3 +86,50 @@ describe('bridge request timeout', () => {
     expect(response.status).toBe(504);
   });
 });
+
+describe('a caller that stops waiting (the companion’s Cancel)', () => {
+  it('lets the handler finish into the closed connection without an error, and the next request is answered', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    let release!: () => void;
+    const released = new Promise<void>(resolve => { release = resolve; });
+    let handlerStarted!: () => void;
+    const started = new Promise<void>(resolve => { handlerStarted = resolve; });
+    let finished!: () => void;
+    const handlerDone = new Promise<void>(resolve => { finished = resolve; });
+    let calls = 0;
+    server = http.createServer(withBridgeTimeout(async (_req, res) => {
+      calls += 1;
+      if (calls === 1) {
+        handlerStarted();
+        await released;
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'verified', call: calls }));
+      if (calls === 1) finished();
+    }));
+    await new Promise<void>(resolve => server!.listen(0, '127.0.0.1', () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const post = () => new Promise<{ status: number; body: string }>((resolve, reject) => {
+      const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/v1/actions' }, res => {
+        let body = '';
+        res.on('data', chunk => { body += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      req.on('error', reject);
+      req.end('{}');
+    });
+    // The first caller gives up while the handler is still working, as URLSession does when its task is cancelled.
+    const abandoned = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/v1/actions' });
+    abandoned.on('error', () => undefined);
+    abandoned.end('{}');
+    await started;
+    abandoned.destroy();
+    await new Promise(resolve => setTimeout(resolve, 50));
+    release();
+    await handlerDone;
+    const next = await post();
+    expect(next.status).toBe(200);
+    expect(JSON.parse(next.body)).toMatchObject({ status: 'verified' });
+    expect(errors).not.toHaveBeenCalled();
+  });
+});
