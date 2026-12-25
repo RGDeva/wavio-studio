@@ -218,6 +218,50 @@ function problems(expected, report, bridgeToken) {
 
   const outbox = path.join(project, 'Wavi Outbox');
   const failed = [];
+
+  // Slice 26: the companion's hint chip after the v5 bounce. Studio's top hint for Glass Harbor is whatever the desktop
+  // composer shows (the follow-up after Maya's note), word for word; its suggested command names the project and routes
+  // and verifies; once dismissed, the same hint is not shown again although Studio still has it.
+  {
+    const desktopHint = await win.locator(AGENT).textContent().then(text => (text || '').match(/Glass Harbor Mix v5\.wav after Maya's note at [^?]*\?/)?.[0] ?? null, () => null);
+    console.log('DESKTOP-HINT', desktopHint ?? 'none');
+    const ask = async line => {
+      const report = JSON.parse(await companion.ask(line).catch(error => JSON.stringify({ phrase: line, receiptStatus: 'harness-error', presentationText: error.message })));
+      reports.push(report);
+      transcript.push(`COMPANION ${line} => ${report.receiptStatus} | ${report.presentationText || report.receiptSummary || ''}`,
+        JSON.stringify({ chip: report.chip, studioHint: report.studioHint, studioNextCommands: report.studioNextCommands, hiddenAsDismissed: report.hiddenAsDismissed, requests: report.requests }), '');
+      return report;
+    };
+    const wrongs = [];
+    const shown = await ask('--hint');
+    console.log(`COMPANION --hint => ${shown.receiptStatus} | ${shown.chip ? `${shown.chip.text} [${shown.chip.event}] -> ${shown.chip.suggestedCommand}` : 'no chip'}`);
+    if (shown.receiptStatus !== 'verified' || shown.valid !== true) wrongs.push(`status ${shown.receiptStatus}, valid ${shown.valid}`);
+    if (!shown.chip || !/^hint_[0-9a-f]{16}$/.test(shown.chip.id)) wrongs.push('no chip with an opaque id');
+    if (shown.chip?.event !== 'followup_insight') wrongs.push(`event ${shown.chip?.event}`);
+    if (!/^Glass Harbor Mix v5\.wav after Maya's note at 1:12: that section is \d+\.\d LU quieter than v4\. Draft a reply\?$/.test(shown.chip?.text || '')) wrongs.push(`text "${shown.chip?.text}"`);
+    if (!desktopHint || shown.chip?.text !== desktopHint) wrongs.push(`desktop shows "${desktopHint}"`);
+    if (shown.chip?.suggestedCommand !== "Draft a reply to Maya's note on Glass Harbor") wrongs.push(`command ${shown.chip?.suggestedCommand}`);
+    if (NO_PATH.test(JSON.stringify(shown)) || /[0-9a-f]{12,}/.test(JSON.stringify(shown.studioHint || {}).replace(/hint_[0-9a-f]{16}/, ''))) wrongs.push('a path or checksum in the report');
+    if (bridgeToken && JSON.stringify(shown).includes(bridgeToken)) wrongs.push('the bridge token in the report');
+    if (wrongs.length) { failed.push('--hint'); console.log('COMPANION-WRONG --hint ::', wrongs.join('; ')); }
+    // The chip's command, sent the normal way (the producer clicks, reads it in the field, sends it).
+    if (shown.chip?.suggestedCommand) {
+      const followed = await ask(shown.chip.suggestedCommand);
+      const firstLine = String(followed.presentationText || '').split('\n')[0];
+      console.log(`COMPANION ${shown.chip.suggestedCommand} (from the hint) => ${followed.receiptStatus} | ${firstLine}`);
+      const wrong = problems({ status: 'verified', tool: 'draft_note_reply', valid: true, collaborator: 'Maya', project: 'Glass Harbor',
+        text: /Hey Maya,.*Draft only\. Wavi didn.t send it\./, notText: /\bfix(?:ed|es)?\b|resolved/i }, followed, bridgeToken);
+      if (wrong.length) { failed.push('hint command'); console.log('COMPANION-WRONG hint command ::', wrong.join('; ')); }
+    }
+    const dismissed = await ask('--dismiss-hint');
+    const again = await ask('--hint');
+    console.log(`COMPANION --dismiss-hint => ${dismissed.receiptStatus} | then --hint => ${again.receiptStatus} | chip ${again.chip ? again.chip.id : 'none'}, hidden as dismissed ${again.hiddenAsDismissed ?? 'none'}`);
+    const dismissWrong = [];
+    if (dismissed.receiptStatus !== 'dismissed' || dismissed.dismissed !== shown.chip?.id) dismissWrong.push(`dismiss ${dismissed.receiptStatus}`);
+    if (again.receiptStatus !== 'verified' || again.chip !== null) dismissWrong.push(`chip after dismissal ${JSON.stringify(again.chip)}`);
+    if (again.studioHint?.id !== shown.chip?.id || again.hiddenAsDismissed !== shown.chip?.id) dismissWrong.push('Studio no longer had the same hint, so the dismissal was not tested');
+    if (dismissWrong.length) { failed.push('--dismiss-hint'); console.log('COMPANION-WRONG --dismiss-hint ::', dismissWrong.join('; ')); }
+  }
   for (const expected of PHRASES) {
     if (expected.phrase === 'Confirm send package') {
       // The preview wrote nothing, and the desktop shows no approval of its own for a companion request:
@@ -375,6 +419,24 @@ function problems(expected, report, bridgeToken) {
       if ((fs.existsSync(outbox) ? fs.readdirSync(outbox).length : 0) !== outboxBefore) cancelWrong.push('Wavi Outbox changed without a confirmation');
       if (cancelWrong.length) { failed.push(cancelCase.label); console.log('COMPANION-WRONG', cancelCase.label, '::', cancelWrong.join('; ')); }
     }
+  }
+  // Slice 26: a project Studio has seen nothing worth a hint in (no bounce, save, takes, stems or note since it was
+  // added). current_hint says so plainly: verified, no hint id, no command, and the companion shows no chip.
+  {
+    const quietProject = path.join(home, 'Music', 'Quiet Room Project');
+    fs.mkdirSync(quietProject, { recursive: true });
+    fs.copyFileSync(path.join(project, 'Glass Harbor.als'), path.join(quietProject, 'Quiet Room.als'));
+    await addFolders(win, [quietProject]);
+    await win.waitForTimeout(8000);
+    const empty = JSON.parse(await companion.ask('--hint Quiet Room').catch(error => JSON.stringify({ receiptStatus: 'harness-error', error: error.message })));
+    reports.push(empty);
+    console.log(`COMPANION --hint Quiet Room (nothing to say) => ${empty.receiptStatus} | ${empty.receiptSummary ?? empty.error ?? ''}`);
+    transcript.push(`COMPANION --hint Quiet Room => ${empty.receiptStatus} | ${empty.receiptSummary ?? empty.error ?? ''}`, JSON.stringify(empty.requests), '');
+    const wrong = [];
+    if (empty.receiptStatus !== 'verified' || empty.valid !== true) wrong.push(`status ${empty.receiptStatus}, valid ${empty.valid}`);
+    if (!/^No hint for Quiet Room right now\. /.test(empty.receiptSummary || '')) wrong.push(`summary "${empty.receiptSummary}"`);
+    if (empty.chip !== null || empty.studioHint || empty.studioNextCommands) wrong.push('a hint or command came back');
+    if (wrong.length) { failed.push('--hint (nothing to say)'); console.log('COMPANION-WRONG --hint (nothing to say) ::', wrong.join('; ')); }
   }
   await companion.close();
   fs.writeFileSync(path.join(out, 'companion-harness-stderr.txt'), companion.stderr());

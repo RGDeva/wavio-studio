@@ -131,6 +131,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
     object({ projectId, approvalToken: text(128) }),
   ] },
   project_changes: object({ projectId, version: { type: 'string', maxLength: 3, pattern: '^[0-9]{1,3}$' } }, ['projectId']),
+  current_hint: object({ projectId }),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -167,6 +168,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'prepare_send_package' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio', 'write_project_folder']
     // The published versions and notes, Studio's publish record, the index's modified times and the two renders it measures.
     : tool === 'project_changes' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
+    // The hint the desktop composer would show, from what Studio's background checks already found. Measures nothing.
+    : tool === 'current_hint' ? ['read_studio_insights']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

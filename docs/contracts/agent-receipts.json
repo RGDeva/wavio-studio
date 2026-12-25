@@ -1749,6 +1749,35 @@
       },
       {
         "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "read_studio_insights"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "current_hint"
+      },
+      {
+        "argumentSchema": {
           "oneOf": [
             {
               "additionalProperties": false,
@@ -2453,6 +2482,66 @@
         "status": "verified"
       },
       "tool": "cross_daw_blockers"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "current_hint.followup",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [
+            "Studio measured Glass Harbor Mix v5.wav against the file it published as v4, around Maya's note at 0:12, the way “Did I address Maya's note?” does. These are measurements of the whole mix; Wavi can’t hear individual instruments and doesn’t mark notes resolved. Details fills a reply draft; nothing is sent."
+          ],
+          "hint": {
+            "event": "followup_insight",
+            "id": "hint_9595ae3e107935e7"
+          },
+          "nextCommands": [
+            "Draft a reply to Maya's note on Glass Harbor"
+          ],
+          "projectId": "p1",
+          "summary": "Glass Harbor Mix v5.wav after Maya's note at 0:12: that section is 3.0 LU quieter than v4. Draft a reply?",
+          "tool": "current_hint"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "currentHint",
+      "tool": "current_hint"
+    },
+    {
+      "arguments": {
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "current_hint.none",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [],
+          "projectId": "p2",
+          "summary": "No hint for Empty Room right now. Studio offers one when something it measured or read in the last 10 minutes is worth a look (a bounce, a save, new takes or stems, a collaborator’s note).",
+          "tool": "current_hint"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "currentHint",
+      "tool": "current_hint"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "current_hint.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Studio’s hints are unavailable.",
+        "status": "unavailable"
+      },
+      "tool": "current_hint"
     },
     {
       "arguments": {

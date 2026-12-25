@@ -104,6 +104,10 @@ Payload:
   checklist into "Wavi Outbox" in the project folder after approval on the computer; it sends nothing. The phone
   receipt is the refusal with names only (the tool and the reason), never a preview, the draft, a path or a token,
   and nothing is written until the producer approves the preview in Studio.
+- Not offered at all (`denied`, "Studio Remote does not offer this assistant tool."): `current_hint`, the desktop
+  composer's proactive hint for the Wavi Agent companion. It can carry the follow-up after a bounce and the return
+  digest, which never reach the phone; the executor also refuses a remote call. "What did Wavi notice?" stays the
+  phone's way to read what Studio found.
 
 ### `workflow_proposal`
 

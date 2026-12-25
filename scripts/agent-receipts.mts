@@ -14,9 +14,10 @@
  * What is real: the action executor, argument checks, approvals, every receipt's wording, Mix Check's analyser
  * on the fixture WAVs, the manifest reader on the fixture set, the recipe reader, the Room lookup and the send
  * package writer. What is a fixture: the index rows (Studio's SQLite rows, kept in memory), the published review
- * notes, the publish records, and four integrations that need the network, a DAW or the database (Project Links,
- * the FL Studio package builder, Ableton's set check and the recent-projects query). Receipts that went through
- * one of those say so in `stubbedDependency`.
+ * notes, the publish records, the Studio window's hint history, and four integrations that need the network, a DAW or
+ * the database (Project Links, the FL Studio package builder, Ableton's set check and the recent-projects query).
+ * Receipts that went through one of those, or through the window's hint code run here (currentHint), say so in
+ * `stubbedDependency`.
  */
 // Receipts print local clock times; the contract is written in UTC whatever the machine's zone is.
 // This must run before any Date is formatted, and only works where TZ can still change (not a worker thread).
@@ -39,6 +40,8 @@ import { findRoomContribution } from '../electron/roomContributionLookup.ts';
 import type { MixFileRow } from '../electron/mixCheck/mixCheck.ts';
 import type { LibraryFile } from '../electron/sampleScout/sampleScout.ts';
 import { matchAgentIntent } from '../src/lib/agentIntent.ts';
+import { answerCompanionHint } from '../src/lib/companionHint.ts';
+import { FOLLOWUP_INSIGHT_TYPE, recordEvent } from '../src/lib/proactiveHints.ts';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CONTRACT_PATH = path.join(REPO, 'docs', 'contracts', 'agent-receipts.json');
@@ -177,6 +180,11 @@ async function generateIn(base: string): Promise<Generated> {
   log.record({ type: 'note_insight', projectId: 'p1', key: 'n1', author: 'Maya', versionId: 'pv-4', versionNumber: 4, count: 1, measuredAt: at(13, 31),
     notes: [{ seconds: 12, text: 'vocal too loud in the chorus' }] });
 
+  // The Studio window's hint history: the follow-up hint main sent after Mix v5 was measured (followupHint.ts), 5 s
+  // before the clock. current_hint runs the window's real hint code (companionHint.ts) over it; only the event is a fixture.
+  const windowHintEvents = recordEvent([], { type: FOLLOWUP_INSIGHT_TYPE, projectId: 'p1', filePath: v5, fileName: 'Glass Harbor Mix v5.wav',
+    key: 'c1:5a5a5a5a5a5a', author: 'Maya', versionNumber: 4, noteSeconds: 12, loudnessDeltaLu: -3.04, truePeakDeltaDb: -2.9, caveats: [] }, NOW - 5000);
+
   const analyze = (filePath: string) => analyzeMixFile(filePath);
   const measure = (filePath: string, window: { startSeconds: number; endSeconds: number }) => analyzeMixFile(filePath, window);
   const mixRows = { projectFiles: filesOf, libraryFiles: () => [...projectRows, ...libraryRows] as MixFileRow[], analyze };
@@ -235,6 +243,8 @@ async function generateIn(base: string): Promise<Generated> {
     noteFollowup: { published: (_p, versionId) => (versionId === 'pv-4' ? published : null), hash: sha256File, probe: probeMixFile, measure },
     sendReadiness: { analyze, measure, publishedAs: (_p, checksum) => (checksum === published.checksum
       ? [{ versionNumber: 4, fileName: published.fileName, publishedAt: published.publishedAt }] : []) },
+    // Stub: main.ts asks the Studio window (remoteIntentBridge createRendererHintReader); this runs the window's answer here.
+    currentHint: async (projectId, projectName) => answerCompanionHint(windowHintEvents, { projectId, projectName }, NOW),
   });
   // Only what every Studio has: shows the "unavailable" and "unsupported" answers of tools whose integration is off.
   // Not used for list_recent_projects or find_room_contribution: main.ts always wires both, and their "unsupported"
@@ -361,6 +371,10 @@ async function generateIn(base: string): Promise<Generated> {
   await run('project_changes.wrong_version', 'project_changes', { ...p1, version: '9' });
   await run('project_changes.not_found', 'project_changes', p2);
   await run('project_changes.unavailable', 'project_changes', p1, { executor: 'bare' });
+  // The desktop composer's hint for the companion's chip: the follow-up with its project-scoped reply command, none, no window.
+  await run('current_hint.followup', 'current_hint', p1, { stub: 'currentHint' });
+  await run('current_hint.none', 'current_hint', p2, { stub: 'currentHint' });
+  await run('current_hint.unavailable', 'current_hint', p1, { executor: 'bare' });
   const maya = await run('prepare_send_package.maya_preview', 'prepare_send_package', { ...p1, author: 'Maya', version: '5' });
   await run('prepare_send_package.wrong_project_token', 'prepare_send_package', { ...p2, approvalToken: maya.approval.token });
   await run('prepare_send_package.maya_confirmed', 'prepare_send_package', { ...p1, approvalToken: maya.approval.token });

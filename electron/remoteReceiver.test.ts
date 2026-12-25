@@ -550,6 +550,16 @@ describe('remote allowlist covers the newer read-only tools', () => {
     expect(JSON.stringify(acks[1])).not.toContain(home);
   });
 
+  it('does not offer the desktop composer hint to the phone, and never parks it for the computer', async () => {
+    const { REMOTE_READ_ONLY_TOOLS } = await import('./remoteReceiver');
+    expect(REMOTE_READ_ONLY_TOOLS.has('current_hint')).toBe(false);
+    const agentCommand = vi.fn();
+    const { receiver, acks } = remote({ action: 'agent_command', payload: { tool: 'current_hint', projectId }, agentCommand });
+    await receiver.pollAndExecute();
+    expect(acks[acks.length - 1].receipt).toMatchObject({ status: 'denied', reason: 'Studio Remote does not offer this assistant tool.' });
+    expect(agentCommand).not.toHaveBeenCalled();
+  });
+
   it('never forwards an approval token to or from the phone, even if a report preview carried one', async () => {
     const agentCommand = vi.fn().mockResolvedValue({ status: 'preview', approval: { token: 'secret-token', summary: 'Write session notes?' } });
     const leaked = remote({ action: 'agent_command', payload: { tool: 'preview_session_report', projectId }, agentCommand });

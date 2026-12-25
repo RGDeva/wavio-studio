@@ -168,6 +168,17 @@ contextBridge.exposeInMainWorld('waviAPI', {
         ipcRenderer.send('remote:match-intent-result', { requestId: message.requestId, result });
       });
     },
+    // Main asks the window for the composer's top hint for one project (current_hint, companionHint.ts). Same
+    // request id rule as onMatchIntent: the page answers only the request it was given.
+    onCurrentHint: (handler: (request: { projectId?: unknown; projectName?: unknown } | null) => unknown) => {
+      ipcRenderer.removeAllListeners('remote:current-hint');
+      ipcRenderer.on('remote:current-hint', (_event, message: { requestId?: unknown; projectId?: unknown; projectName?: unknown }) => {
+        if (typeof message?.requestId !== 'string') return;
+        let result: unknown = null;
+        try { result = handler({ projectId: message.projectId, projectName: message.projectName }) ?? null; } catch { result = null; }
+        ipcRenderer.send('remote:current-hint-result', { requestId: message.requestId, result });
+      });
+    },
     reviewReferenceTake: (takeId: string, decision: string, notes?: string) =>
       ipcRenderer.invoke('remote:reviewReferenceTake', takeId, decision, notes),
   },

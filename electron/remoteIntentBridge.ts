@@ -34,8 +34,32 @@ export function createRendererIntentMatcher(deps: {
   ipcMain: IpcMainLike;
   timeoutMs?: number;
 }): (text: string) => Promise<unknown> {
+  const ask = createRendererRequest(deps, MATCH_INTENT_REQUEST, MATCH_INTENT_RESULT);
+  return (text: string) => ask({ text });
+}
+
+/**
+ * The desktop composer's top proactive hint for one project, read through the window for the companion's
+ * current_hint (src/lib/companionHint.ts). Same reason as the matcher: the hint code lives in src/lib, which the
+ * main build cannot import. The answer is untrusted; insights/currentHint.ts checks it before anything is returned.
+ */
+export const CURRENT_HINT_REQUEST = 'remote:current-hint';
+export const CURRENT_HINT_RESULT = 'remote:current-hint-result';
+
+export function createRendererHintReader(deps: {
+  getWindow: () => WindowLike | null;
+  ipcMain: IpcMainLike;
+  timeoutMs?: number;
+}): (projectId: string, projectName: string) => Promise<unknown> {
+  const ask = createRendererRequest(deps, CURRENT_HINT_REQUEST, CURRENT_HINT_RESULT);
+  return (projectId: string, projectName: string) => ask({ projectId, projectName });
+}
+
+/** One request to the window on `requestChannel`, answered once, by that window only, on `resultChannel`. */
+function createRendererRequest(deps: { getWindow: () => WindowLike | null; ipcMain: IpcMainLike; timeoutMs?: number },
+  requestChannel: string, resultChannel: string): (payload: Record<string, unknown>) => Promise<unknown> {
   const pending = new Map<string, { sender: WebContentsLike; resolve: (value: unknown) => void }>();
-  deps.ipcMain.on(MATCH_INTENT_RESULT, (event, message) => {
+  deps.ipcMain.on(resultChannel, (event, message) => {
     if (!message || typeof message !== 'object') return;
     const { requestId, result } = message as { requestId?: unknown; result?: unknown };
     if (typeof requestId !== 'string') return;
@@ -46,7 +70,7 @@ export function createRendererIntentMatcher(deps: {
     waiting.resolve(result === undefined ? null : result);
   });
 
-  return (text: string) => new Promise((resolve, reject) => {
+  return (payload: Record<string, unknown>) => new Promise((resolve, reject) => {
     const win = deps.getWindow();
     if (!win || win.isDestroyed() || win.webContents.isDestroyed() || win.webContents.isLoading()) {
       reject(new Error('No Studio window to read the request.'));
@@ -59,7 +83,7 @@ export function createRendererIntentMatcher(deps: {
     }, deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     pending.set(requestId, { sender: win.webContents, resolve: value => { clearTimeout(timer); resolve(value); } });
     try {
-      win.webContents.send(MATCH_INTENT_REQUEST, { requestId, text });
+      win.webContents.send(requestChannel, { ...payload, requestId });
     } catch (error) {
       clearTimeout(timer);
       pending.delete(requestId);

@@ -24,6 +24,7 @@ import { draftNoteReply } from './insights/noteReplyDraft';
 import { sendReadiness, type PublishedAs, type SendReadinessDeps } from './insights/sendReadiness';
 import { planSendPackage, sendPackageReceipt, writeSendPackage, type ApprovedPackage, type PackageDisk } from './insights/sendPackage';
 import { projectChanges } from './insights/projectChanges';
+import { currentHint } from './insights/currentHint';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -60,7 +61,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'draft_note_reply'
   | 'send_readiness'
   | 'prepare_send_package'
-  | 'project_changes';
+  | 'project_changes'
+  | 'current_hint';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -73,7 +75,12 @@ export type AgentCommandResult =
      * (next_fixes, note_followup, send_readiness, project_changes). The companion reads its Next row from this
      * field only, never from summary or evidence text, which can quote a collaborator's note verbatim.
      */
-    nextCommands?: string[] } }
+    nextCommands?: string[];
+    /**
+     * current_hint only, when Studio has a hint: an opaque id that stays the same while the hint does (the companion's
+     * dismissals key on it) and the event the hint came from. Never a path or a checksum (insights/currentHint.ts).
+     */
+    hint?: { id: string; event: string } } }
   | { status: 'preview'; approval: { token: string; summary: string;
     /** The tool the token confirms, when it is not the previewing tool itself (preview_session_report -> write_session_report). */
     confirmTool?: AgentCommand;
@@ -200,12 +207,17 @@ interface CommandDependencies {
    * read-only folder or a full disk; Studio uses the real file system.
    */
   sendPackage?: { disk?: PackageDisk; size?: (filePath: string) => Promise<number | null> };
+  /**
+   * current_hint (insights/currentHint.ts): the desktop composer's top hint for one project, asked of the window
+   * (remoteIntentBridge createRendererHintReader). Untrusted; checked before anything is returned. Read-only.
+   */
+  currentHint?: (projectId: string, projectName: string) => Promise<unknown>;
   now?: () => number;
 }
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
 /** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
-const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply', 'send_readiness', 'project_changes']);
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply', 'send_readiness', 'project_changes', 'current_hint']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -415,6 +427,22 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       }, { projectName: project.name, version, remote: context.remote === true });
       if ('status' in result) return result;
       return receipt(result.summary, result.evidence, result.next);
+    }
+    if (tool === 'current_hint') {
+      // Read-only: the hint the desktop composer would show for this project, from what Studio's background checks
+      // already measured or read. Measures nothing. The follow-up and the return digest are desktop-only, so the phone
+      // is refused here as well as in remoteReceiver.
+      if (context.remote) return { status: 'denied', reason: 'Studio’s hints are about what it just saw on your computer, so they show in Wavi Studio and the Wavi Agent companion. Ask “What did Wavi notice?” instead.' };
+      const read = deps.currentHint;
+      if (!read) return { status: 'unavailable', reason: 'Studio’s hints are unavailable.' };
+      const result = await currentHint({
+        read: () => read(projectId, project.name),
+        matchIntent: deps.matchIntent,
+        current: () => deps.session() === session,
+      }, { projectId, projectName: project.name });
+      if ('status' in result) return result;
+      return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
+        ...nextCommands(result.next), ...(result.hint ? { hint: result.hint } : {}) } };
     }
     if (INTELLIGENCE_TOOLS.has(tool)) {
       const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>
