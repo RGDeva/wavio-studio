@@ -19,6 +19,7 @@ import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessi
 import { MAX_PER_PROJECT, recentInsightsReceipt, type InsightSnapshot } from './insights/insightLog';
 import { MAX_FIXES, collectFixes, nextFixesReceipt, offerNextCommands, readNotes } from './insights/nextFixes';
 import { noteFollowup, type NoteFollowupDeps } from './insights/noteFollowup';
+import { draftNoteReply } from './insights/noteReplyDraft';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -51,12 +52,15 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'preview_session_report' | 'write_session_report'
   | 'recent_insights'
   | 'next_fixes'
-  | 'note_followup';
+  | 'note_followup'
+  | 'draft_note_reply';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
     /** Collaborator the receipt verified, so a follow-up “she” resolves to a real author. */
-    collaborator?: string } }
+    collaborator?: string;
+    /** draft_note_reply on the desktop: the reply text the composer's Copy action copies. Never sent anywhere. */
+    draft?: string } }
   | { status: 'preview'; approval: { token: string; summary: string;
     /** The tool the token confirms, when it is not the previewing tool itself (preview_session_report -> write_session_report). */
     confirmTool?: AgentCommand;
@@ -169,7 +173,7 @@ interface CommandDependencies {
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
 /** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
-const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup']);
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -239,13 +243,15 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         notChecked: collected.notChecked, unchecked: offered.unchecked }, now());
       return receipt(result.summary, result.evidence);
     }
-    if (tool === 'note_followup') {
+    if (tool === 'note_followup' || tool === 'draft_note_reply') {
       // Read-only: the collaborator's newest open note, the file Studio published that version from
       // (still hashing the same) and a newer local render, measured over the note's stretch.
       const followup = deps.noteFollowup;
-      if (!followup || !deps.insights || !deps.mixCheck) return { status: 'unavailable', reason: 'Note follow-up is unavailable.' };
+      if (!followup || !deps.insights || !deps.mixCheck) {
+        return { status: 'unavailable', reason: tool === 'note_followup' ? 'Note follow-up is unavailable.' : 'Reply drafts are unavailable.' };
+      }
       const { reviewVersions, insights, mixCheck } = deps;
-      const result = await noteFollowup({
+      const followupDeps: NoteFollowupDeps = {
         notes: () => readNotes(reviewVersions && (() => reviewVersions(projectId))),
         published: versionId => followup.published(projectId, versionId),
         insights: () => insights(projectId),
@@ -254,7 +260,17 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
         matchIntent: deps.matchIntent,
         current: () => deps.session() === session,
         now,
-      }, { projectName: project.name, author: typeof args.author === 'string' ? args.author : undefined, remote: context.remote === true });
+      };
+      const input = { projectName: project.name, author: typeof args.author === 'string' ? args.author : undefined, remote: context.remote === true };
+      if (tool === 'draft_note_reply') {
+        // Words a reply from note_followup's facts only and sends nothing. The phone reads the draft in
+        // the summary; only the desktop gets the draft field its Copy action copies.
+        const drafted = await draftNoteReply(followupDeps, input);
+        if ('status' in drafted) return drafted;
+        return { status: 'verified', receipt: { tool, projectId, summary: drafted.summary, evidence: drafted.evidence, collaborator: drafted.collaborator,
+          ...(input.remote ? {} : { draft: drafted.draft }) } };
+      }
+      const result = await noteFollowup(followupDeps, input);
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, collaborator: result.collaborator } };
     }

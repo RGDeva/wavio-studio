@@ -124,6 +124,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   recent_insights: object({ projectId, limit: { type: 'string', maxLength: 2, pattern: '^[1-9][0-9]?$' } }, ['projectId']),
   next_fixes: object({ projectId }),
   note_followup: object({ projectId, author: text(128) }, ['projectId']),
+  draft_note_reply: object({ projectId, author: text(128) }, ['projectId']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -152,6 +153,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'next_fixes' ? ['read_studio_insights', 'read_review_notes']
     // The published review notes, Studio's own publish records, and the two renders it measures.
     : tool === 'note_followup' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
+    // note_followup's reads, worded as a reply. Nothing is written or sent, so no write permission.
+    : tool === 'draft_note_reply' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

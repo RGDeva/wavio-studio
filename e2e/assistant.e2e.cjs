@@ -336,6 +336,35 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     // Required: a verified receipt with a measured comparison around 1:12, and none of the claims Wavi must not make.
     const FOLLOWUP = /^Verified\b.*Around 1:12 \(1:00 to 1:24\), Glass Harbor Mix v5\.wav is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v\d+, and its true peak is \d+\.\d dB lower\. Wavi can.t hear individual instruments; listen to confirm\./;
     if (!FOLLOWUP.test(followup) || /\bis resolved\b|\/Users\/|[\\/]home[\\/]/.test(followup)) await fail(`FOLLOWUP-MISSING: no verified measured receipt, got "${followup.slice(0, 300)}"`);
+    // Reply draft: the same facts worded as a reply the producer sends themselves. Nothing is sent; the
+    // draft must carry the LU figure FOLLOWUP measured and no path. Not one of the 28 transcript commands.
+    if (!process.env.E2E_SKIP_REPLY_DRAFT) {
+      const measuredLu = /is (\d+\.\d) LU quieter than bounce\.wav/.exec(followup)?.[1];
+      await win.fill('#wavi-agent-input', "Draft a reply to Maya's note");
+      await win.click('button[aria-label="Run command"]');
+      // The line still shows FOLLOWUP's Verified receipt until this one lands, so wait for the draft's own words.
+      await win.waitForFunction(sel => {
+        const line = document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? '';
+        return /^Verified\b.*Draft only/.test(line) || /^(Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/.test(line);
+      }, AGENT, { timeout: 60000 }).catch(() => undefined);
+      const replied = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      const draft = /\u201c(Hey Maya,.*?for you\?)\u201d/.exec(replied)?.[1] ?? '';
+      console.log('REPLY-DRAFT', draft || replied.slice(0, 400));
+      await win.locator(AGENT).screenshot({ path: path.join(out, '13-reply-draft.png') });
+      if (!/^Verified\b/.test(replied) || !measuredLu || !draft.includes(`${measuredLu} LU quieter than v`)
+        || !/Draft only\. Wavi didn.t send it\./.test(replied) || /\/Users\/|[\\/]home[\\/]|sha256/.test(replied)) {
+        await fail(`REPLY-DRAFT-MISSING: no verified draft with ${measuredLu ?? 'the measured'} LU, got "${replied.slice(0, 300)}"`);
+      }
+      // Copy is local: the draft goes to this computer's clipboard. Under xvfb the clipboard may not be
+      // readable, which is reported, not failed.
+      const copy = win.locator(`${AGENT} button[aria-label="Copy draft reply"]`);
+      if (await copy.count()) {
+        await copy.first().click({ timeout: 5000 }).catch(() => undefined);
+        await win.waitForTimeout(500);
+        const clip = await app.evaluate(({ clipboard }) => clipboard.readText()).catch(() => '');
+        console.log(clip === draft ? 'REPLY-COPIED' : `REPLY-COPY-UNVERIFIED (${clip ? 'clipboard differs' : 'clipboard not readable'})`);
+      } else console.log('REPLY-COPY-UNVERIFIED (no Copy button)');
+    }
   }
   fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
   fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));

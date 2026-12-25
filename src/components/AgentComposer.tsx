@@ -20,6 +20,9 @@ type Receipt = {
   filePath?: string;
   // Latest state of a multi-step workflow; its decisions are the only buttons offered.
   workflow?: WorkflowRun;
+  // A reply draft_note_reply worded. Copy puts it on this computer's clipboard; nothing is sent.
+  draft?: string;
+  copied?: 'Copied' | 'Couldn’t copy';
 };
 type Project = { id: string; project_name: string };
 type Version = { id: string; label: string; confirmed: number; version_type: string };
@@ -222,6 +225,8 @@ export function AgentComposer() {
           lastRecipe.current = { projectId, path: result.receipt.filePath };
         }
         update(id, 'Verified', result.receipt.summary, result.receipt.evidence, undefined, result.receipt.filePath);
+        const draft = action.tool === 'draft_note_reply' && typeof result.receipt.draft === 'string' ? result.receipt.draft : undefined;
+        if (draft) setReceipts(rows => rows.map(row => row.id === id ? { ...row, draft } : row));
       } else if (result.status === 'seek_verified') {
         if (typeof projectId === 'string') recentProject.current = projectId;
         const daw = result.target === 'fl_studio' ? 'FL Studio' : 'Ableton Live';
@@ -248,6 +253,16 @@ export function AgentComposer() {
         setBusy(false);
       }
     }
+  }
+
+  /** Local only: the draft goes to this computer's clipboard, as the share sheet copies a link. */
+  function copyDraft(row: Receipt) {
+    if (!row.draft) return;
+    const generation = epoch.current;
+    const mark = (copied: Receipt['copied']) => {
+      if (generation === epoch.current) setReceipts(rows => rows.map(item => item.id === row.id ? { ...item, copied } : item));
+    };
+    void navigator.clipboard.writeText(row.draft).then(() => mark('Copied'), () => mark('Couldn’t copy'));
   }
 
   function decideWorkflow(row: Receipt, decision: Decision) {
@@ -448,6 +463,9 @@ export function AgentComposer() {
             {latest.filePath && <button type="button" className="ml-2 underline" onClick={() => void api.shell.revealInFinder(latest.filePath!)}>
               {latest.filePath.toLowerCase().endsWith('.wav') ? 'Reveal WAV' : 'Reveal file'}
             </button>}
+            {latest.draft && <button type="button" className="ml-2 cursor-pointer underline" aria-label="Copy draft reply"
+              onClick={() => copyDraft(latest)}>Copy draft</button>}
+            {latest.draft && latest.copied && <span role="status" className="ml-2">{latest.copied}</span>}
           </div>
         )}
         <form className="flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (!latest?.approval) { settleAnsweredHint(input); submit(); } }}>

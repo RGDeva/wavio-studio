@@ -614,6 +614,39 @@ export function matchNoteFollowupIntent(command: string): { tool: 'note_followup
   return null;
 }
 
+// ── Reply draft ──
+// "Draft a reply to Maya's note", "Write back to Maya", "Help me reply to Maya on Glass Harbor", "Draft a
+// reply to her note": note_followup's facts worded as a reply the producer sends themselves. Needs a
+// drafting verb (draft, write, compose, help me reply), so "Did I address Maya's note?" stays
+// note_followup, "What did Maya say?" collaborator_activity and "Resolve Maya's notes" the workflow.
+// Mirrored in the companion's WaviAgentCommand.swift.
+const REPLY_LEAD = String.raw`(?:(?:draft|write|compose|prepare|start|make) (?:a |an |my )?(?:quick |short )?(?:reply|response|answer) to|write back to|help me (?:reply|respond|write back|answer) to)`;
+// The possessive form first: the name pattern allows apostrophes ("Maya O'Brien"), so without it
+// "Maya's note" would read as a two-word name.
+const REPLY_PATTERNS = [
+  new RegExp(String.raw`^${REPLY_LEAD} ${FOLLOWUP_NAME}['’]s ${FOLLOWUP_NOTE}${FOLLOWUP_PROJECT}$`, 'iu'),
+  new RegExp(String.raw`^${REPLY_LEAD} ${FOLLOWUP_NAME}${FOLLOWUP_PROJECT}$`, 'iu'),
+];
+const REPLY_PRONOUN = new RegExp(String.raw`^${REPLY_LEAD} (?:her|him|them|their|his)(?: ${FOLLOWUP_NOTE})?$`, 'iu');
+const REPLY_NO_AUTHOR = new RegExp(String.raw`^${REPLY_LEAD} (?:the|this|that|a|my) ${FOLLOWUP_NOTE}$`, 'iu');
+
+/** Reply draft: the author as said and, when one is named, the raw project; or a question when nobody is named. */
+export function matchReplyDraftIntent(command: string): { tool: 'draft_note_reply'; author?: string; project?: string; pronoun?: true } | { clarify: string } | null {
+  if (REPLY_PRONOUN.test(command)) return { tool: 'draft_note_reply', pronoun: true };
+  if (REPLY_NO_AUTHOR.test(command)) return { clarify: 'Whose note? For example “Draft a reply to Maya’s note”.' };
+  let m: RegExpExecArray | null = null;
+  for (const pattern of REPLY_PATTERNS) if ((m = pattern.exec(command))) break;
+  if (!m) return null;
+  const author = m[1].trim();
+  // "Write back to me", "Draft a reply to the label" or "to yesterday's note" names no collaborator, and
+  // "Maya's message" is a possessive the note words did not match, not a name.
+  if (FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(author)) || /^(?:me|myself|everyone|everybody|all)$/i.test(author)
+    || /['’]s(?:\s|$)/u.test(author)) return null;
+  const target = m[2]?.trim();
+  if (!target || /^(?:this|the|my|current) (?:project|song|track|mix|session)$/i.test(target)) return { tool: 'draft_note_reply', author };
+  return { tool: 'draft_note_reply', author, project: target };
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -727,6 +760,14 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
       || /^what(?:['’]s| is) in this (?:project|session)$/i.test(command)
       || /^(?:session|project) summary$/i.test(command)) {
     return { tool: 'project_summary' };
+  }
+  // ── Reply draft: note_followup's facts worded as a reply; nothing is sent ──
+  const reply = matchReplyDraftIntent(command);
+  if (reply) {
+    if ('clarify' in reply) return reply;
+    if (reply.pronoun) return { tool: 'draft_note_reply', context: 'collaborator' };
+    const named = reply.project ? project(reply.project)?.replace(/[?!]+$/, '') : undefined;
+    return named ? { tool: 'draft_note_reply', project: named, fields: { author: reply.author! } } : { tool: 'draft_note_reply', fields: { author: reply.author! } };
   }
   // ── Note follow-up: a collaborator's newest open note against a newer local render, measured ──
   const followup = matchNoteFollowupIntent(command);

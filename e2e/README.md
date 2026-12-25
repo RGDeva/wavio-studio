@@ -47,7 +47,13 @@ added to that published version by the `versionId` the publish answered, a quiet
 is bounced into Bounces, the run waits until Studio has indexed it (printed as `FOLLOWUP-BOUNCE`, with whether its bounce hint showed, which is not required), and “Did I address Maya's note?” is sent; the receipt is printed as `FOLLOWUP`, and the
 run fails with `FOLLOWUP-MISSING` unless it is a verified, measured comparison around 1:12 (1:00 to 1:24) of the
 new mix against `bounce.wav` with the “listen to confirm” line, and no path or resolved claim; skip with
-`E2E_SKIP_FOLLOWUP=1`; not one of the 28 transcript commands), `app.log`. The added note is real data for the later commands too, so
+`E2E_SKIP_FOLLOWUP=1`; not one of the 28 transcript commands), `13-reply-draft.png` (right after that, “Draft a
+reply to Maya's note” is sent and the draft is printed as `REPLY-DRAFT`; the run fails with `REPLY-DRAFT-MISSING`
+unless the receipt is verified, the draft carries the LU figure `FOLLOWUP` measured (“... measures N.N LU quieter
+than vN”), says “Draft only. Wavi didn't send it.” and has no path or checksum; nothing is sent. The run then clicks
+Copy draft and reads Electron's clipboard in the main process: `REPLY-COPIED` when it holds exactly the draft,
+otherwise `REPLY-COPY-UNVERIFIED` with the reason, which does not fail the run (the clipboard may not be readable
+under xvfb); skip with `E2E_SKIP_REPLY_DRAFT=1`; not one of the 28 transcript commands), `app.log`. The added note is real data for the later commands too, so
 “What did Maya and Jordan change?” and “Summarize this session.” now mention Maya's note on v3. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 
