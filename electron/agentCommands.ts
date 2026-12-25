@@ -25,7 +25,7 @@ import { sendReadiness, type PublishedAs, type SendReadinessDeps } from './insig
 import { planSendPackage, sendPackageReceipt, writeSendPackage, type ApprovedPackage, type PackageDisk } from './insights/sendPackage';
 import { projectChanges } from './insights/projectChanges';
 import { currentHint, parseDismissed } from './insights/currentHint';
-import { createDismissalLimit, createIssuedHints, dismissStudioHint, type DismissOutcome } from './insights/dismissHint';
+import { createDismissalLimit, createIssuedHints, dismissStudioHint, type DismissalCapStore, type DismissOutcome } from './insights/dismissHint';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -222,7 +222,8 @@ interface CommandDependencies {
   currentHint?: (projectId: string, projectName: string, depth: number) => Promise<unknown>;
   /**
    * dismiss_hint (insights/dismissHint.ts): asks the window to record a hint current_hint issued in the composer's
-   * dismissal set (remoteIntentBridge createRendererHintDismisser). Window memory only; nothing written or sent.
+   * dismissal set (remoteIntentBridge createRendererHintDismisser). Kept on this computer only (the window saves its
+   * dismissals through insights/hintDismissalFile.ts); nothing is sent.
    */
   dismissHint?: (request: { projectId: string; projectName: string; composerId: string; at: number }) => Promise<unknown>;
   /**
@@ -230,6 +231,8 @@ interface CommandDependencies {
    * ids are kept by it so a token refresh does not forget them; without it they are kept by `session`.
    */
   hintSession?: () => string | null;
+  /** Where the companion dismissal cap's times survive a restart (insights/hintDismissalFile.ts). Without it, memory only. */
+  dismissalCaps?: DismissalCapStore;
   now?: () => number;
 }
 
@@ -273,7 +276,7 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
   /** The hints current_hint gave the companion, so dismiss_hint can find the composer's hint behind an opaque id. */
   const issuedHints = createIssuedHints(now);
   /** How many companion dismissals reached the desktop, per session and project (dismissHint.ts COMPANION_DISMISSALS_MAX). */
-  const dismissalLimit = createDismissalLimit(now);
+  const dismissalLimit = createDismissalLimit(now, deps.dismissalCaps);
   /**
    * The session current_hint's ids belong to: the sign-in generation when main gives it, so a routine access-token
    * refresh (which changes `session`) does not make dismiss_hint forget a hint it just issued. Sign-out and account

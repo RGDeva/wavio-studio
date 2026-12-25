@@ -1,10 +1,12 @@
 /**
  * dismiss_hint: the companion dismisses a Studio hint, and the desktop composer stops showing it too.
  *
- * Changes only the composer's in-memory dismissal set in Studio's window (src/lib/hintDismissalStore.ts): no file,
- * no network, nothing another person can see, gone after a restart or an account switch. It is the same kind of state
- * the composer's own x button changes with one click, so there is no preview or approval token: the companion's x click
- * is the producer's explicit choice, and the change is local UI state (docs/ACTIONS_CONTRACT.md).
+ * Changes only the composer's dismissal set in Studio's window (src/lib/hintDismissalStore.ts), which Studio also keeps
+ * in one small file on this computer so it survives a restart (insights/hintDismissalFile.ts: salted hashes and times,
+ * never a path, name or hint text): no network, nothing another person can see, cleared on sign-out and account
+ * switch. It is the same kind of state the composer's own x button changes with one click, so there is no preview or
+ * approval token: the companion's x click is the producer's explicit choice, and the change is local UI state
+ * (docs/ACTIONS_CONTRACT.md).
  *
  * What it changes on the desktop is narrower than the composer's own x: a companion dismissal is recorded as made from
  * the companion and holds only for the event that hint came from (and older ones). A later event that reuses the
@@ -33,19 +35,49 @@ export const ISSUED_HINTS_MAX = 200;
 export const COMPANION_DISMISSALS_MAX = 6;
 export const COMPANION_DISMISSALS_WINDOW_MS = 10 * 60 * 1000;
 
-/** Dismissals the companion made on the desktop, by session and project, in the rolling window. Main-process memory only. */
-export function createDismissalLimit(now: () => number) {
+/**
+ * Where the cap's times are kept across a restart (hintDismissalFile.ts, for the signed-in account): read once per
+ * session and project, written on every dismissal that counts. Without it the cap is main-process memory only.
+ */
+export type DismissalCapStore = {
+  load: (projectId: string) => number[];
+  save: (projectId: string, times: readonly number[]) => void;
+};
+
+/**
+ * Dismissals the companion made on the desktop, by session and project, in the rolling window. With `saved`, a new
+ * session (a restart, which starts a new sign-in generation) starts from the times saved for the project, so quitting
+ * and relaunching Studio does not reset the cap. Sign-out and account switches clear what is saved.
+ */
+export function createDismissalLimit(now: () => number, saved?: DismissalCapStore) {
   const recent = new Map<string, number[]>();
+  const seeded = new Set<string>();
   const live = (key: string) => {
     const times = (recent.get(key) ?? []).filter(at => at > now() - COMPANION_DISMISSALS_WINDOW_MS);
     if (times.length) recent.set(key, times); else recent.delete(key);
     return times;
   };
+  const seed = (key: string, projectId: string) => {
+    if (!saved || seeded.has(key)) return;
+    seeded.add(key);
+    let times: number[] = [];
+    try { times = saved.load(projectId).filter(at => typeof at === 'number' && Number.isFinite(at)); } catch { times = []; }
+    if (times.length) recent.set(key, [...new Set([...times, ...(recent.get(key) ?? [])])].sort((a, b) => a - b));
+    // Only keys seen this run, and a run has few sessions; a key read again merges the same times, never doubles them.
+    if (seeded.size > 1000) seeded.delete(seeded.values().next().value as string);
+  };
   return {
-    allowed: (session: string, projectId: string) => live(`${session}\u0000${projectId}`).length < COMPANION_DISMISSALS_MAX,
+    allowed: (session: string, projectId: string) => {
+      const key = `${session}\u0000${projectId}`;
+      seed(key, projectId);
+      return live(key).length < COMPANION_DISMISSALS_MAX;
+    },
     record(session: string, projectId: string) {
       const key = `${session}\u0000${projectId}`;
-      recent.set(key, [...live(key), now()]);
+      seed(key, projectId);
+      const times = [...live(key), now()];
+      recent.set(key, times);
+      try { saved?.save(projectId, times); } catch { /* the cap still holds in memory */ }
       // Sessions and projects that went quiet are dropped, so this never grows past the live ones.
       for (const other of [...recent.keys()]) live(other);
     },
@@ -125,7 +157,7 @@ export async function dismissStudioHint(deps: DismissHintDeps, input: { projectI
     deps.limit?.record(deps.session, projectId);
     return {
       summary: `Dismissed in Studio too: Wavi Studio won’t show this hint for ${projectName} again. A newer bounce of the same file or the next digest still shows there.`,
-      evidence: ['Changed only which hints Studio’s window shows, in its memory. No file was written and nothing was sent.'],
+      evidence: ['Changed only which hints Studio shows, kept on this computer so it holds after a restart. Nothing was sent.'],
       dismissal: { id: hintId, outcome: 'dismissed' },
     };
   }

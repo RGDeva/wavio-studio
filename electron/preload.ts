@@ -335,6 +335,12 @@ contextBridge.exposeInMainWorld('waviAPI', {
     take: (id: string) => ipcRenderer.invoke('handoff:take', id),
     dismiss: (id: string) => ipcRenderer.invoke('handoff:dismiss', id),
   },
+  // The composer's hint dismissals, kept across restarts for the signed-in account (src/lib/hintDismissalStore.ts).
+  // Salted hashes and times only; main checks the shape and the account.
+  hints: {
+    loadDismissals: () => ipcRenderer.invoke('hints:loadDismissals'),
+    saveDismissals: (account: string, payload: unknown) => ipcRenderer.invoke('hints:saveDismissals', account, payload),
+  },
 
   // Copilot
   copilot: {

@@ -35,6 +35,7 @@ export default defineConfig({
       'src/lib/proactiveSampleHint.test.ts',
       'src/lib/proactiveNoteHint.test.ts',
       'src/lib/proactiveFollowupHint.test.ts', 'src/lib/companionHint.test.ts', 'src/lib/hintDismissalSync.test.ts', 'electron/insights/currentHint.test.ts', 'electron/insights/dismissHint.test.ts',
+      'src/lib/hintDismissalPersist.test.ts', 'electron/insights/hintDismissalFile.test.ts',
       'src/lib/proactiveReturnDigest.test.ts',
       'src/lib/reviewNotePollSchedule.test.ts',
       'src/lib/noteHintPin.test.ts',

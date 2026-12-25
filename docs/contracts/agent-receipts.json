@@ -2754,7 +2754,7 @@
             "outcome": "dismissed"
           },
           "evidence": [
-            "Changed only which hints Studio’s window shows, in its memory. No file was written and nothing was sent."
+            "Changed only which hints Studio shows, kept on this computer so it holds after a restart. Nothing was sent."
           ],
           "projectId": "p1",
           "summary": "Dismissed in Studio too: Wavi Studio won’t show this hint for Glass Harbor again. A newer bounce of the same file or the next digest still shows there.",
