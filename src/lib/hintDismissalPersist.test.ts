@@ -57,7 +57,7 @@ async function startStudio() {
 }
 
 describe('slice 33: hint dismissals survive a restart', () => {
-  it('keeps a desktop dismissal after a restart, by the composer\'s rule, and the same event\'s companion id is unchanged', async () => {
+  it('keeps a desktop dismissal after a restart for the same content only, and the same event\'s companion id is unchanged', async () => {
     const run1 = await startStudio();
     const at = run1.arrive(digest);
     expect(run1.desktop()?.id).toBe('digest:p1');
@@ -73,11 +73,69 @@ describe('slice 33: hint dismissals survive a restart', () => {
     expect(run2.desktop()).toBeNull();
     expect(run2.companionHints()).toEqual([]);
     expect(run2.companion.answerCompanionHint(run2.events(), request, now)?.dismissedBy).toBe('desktop');
-    // The composer's rule: a later digest with other content stays quiet on the desktop too, and shows in the companion.
+    // After a restart a saved desktop dismissal covers only content identical to the event it dismissed: a digest with
+    // new content is a new hint, on the desktop and in the companion.
     now = T + 180_000;
     run2.arrive(newerDigest);
-    expect(run2.desktop()).toBeNull();
+    expect(run2.desktop()?.id).toBe('digest:p1');
     expect(run2.companionHints().map(hint => hint.id)).toEqual(['digest:p1']);
+    expect(run2.store.desktopHides('digest:p1', now)).toBeNull();
+  });
+
+  it('keeps the composer\'s by-id rule within a run: a later digest with new content stays quiet on the desktop', async () => {
+    const run1 = await startStudio();
+    const at = run1.arrive(digest);
+    expect(run1.store.dismissHint('digest:p1', at)).toBe(true);
+    now = T + 60_000;
+    run1.arrive(newerDigest);
+    expect(run1.desktop()).toBeNull();
+    expect(run1.store.desktopHides('digest:p1', now)).toBe('desktop');
+    expect(run1.companionHints().map(hint => hint.id)).toEqual(['digest:p1']);
+    // And the same in the run after a restart, for a dismissal made in that run.
+    await run1.settle();
+    now = T + 120_000;
+    const run2 = await startStudio();
+    const later = run2.arrive(newerDigest);
+    expect(run2.desktop()?.id).toBe('digest:p1');
+    run2.store.dismissHint('digest:p1', later);
+    now = T + 180_000;
+    run2.arrive({ ...digest, total: 4 });
+    expect(run2.desktop()).toBeNull();
+  });
+
+  it('after a restart, shows a re-render over the same file that now clips, though the clean one was dismissed on the desktop', async () => {
+    const run1 = await startStudio();
+    run1.arrive(detected);
+    now = T + 500;
+    run1.arrive(clean);
+    now = T + 5000;
+    const shown = run1.desktop();
+    expect(shown?.id).toBe(`bounce:${V5}`);
+    const at = run1.companionHints()[0].at;
+    expect(run1.store.dismissHint(shown!.id, at)).toBe(true);
+    await run1.settle();
+    now = T + 60_000;
+    const run2 = await startStudio();
+    run2.arrive(detected);
+    now = T + 60_500;
+    run2.arrive({ ...clean, integratedLufs: -8.1, truePeakDbtp: 0.4, clipping: { runs: 3, samples: 9 } });
+    now = T + 65_000;
+    expect(run2.desktop()?.id).toBe(`bounce:${V5}`);
+    expect(run2.companionHints()[0]?.id).toBe(`bounce:${V5}`);
+  });
+
+  it('after a restart, shows a plain bounce over the same file again rather than guess it is the one dismissed', async () => {
+    const run1 = await startStudio();
+    const at = run1.arrive(detected);
+    now = T + 5000;
+    expect(run1.desktop()?.id).toBe(`bounce:${V5}`);
+    run1.store.dismissHint(`bounce:${V5}`, at);
+    await run1.settle();
+    now = T + 60_000;
+    const run2 = await startStudio();
+    expect(run2.arrive(detected)).toBe(now);
+    now = T + 65_000;
+    expect(run2.desktop()?.id).toBe(`bounce:${V5}`);
   });
 
   it('keeps a companion dismissal for its event only, and lets a new event\'s hint show after the restart', async () => {
@@ -216,6 +274,36 @@ describe('slice 33: hint dismissals survive a restart', () => {
     const run5 = await startStudio();
     run5.store.dismissHint('digest:p1', run5.arrive(digest));
     expect(run5.saves).toEqual([]);
+  });
+
+  it('never saves a dismissal made while signed out under the account that signs in next', async () => {
+    account = null;
+    const run1 = await startStudio();
+    const at = run1.arrive(digest);
+    expect(run1.store.dismissHint('digest:p1', at, 'companion', undefined, now)).toBe(true);
+    run1.store.dismissHint('digest:p1', at);
+    expect(run1.saves).toEqual([]);
+    // B signs in: main sends the account, the window clears and loads B's (empty) saved ones.
+    account = B;
+    run1.store.clearHintDismissals();
+    await run1.store.loadHintDismissals(() => now);
+    expect(run1.saves).toEqual([]);
+    // Even a sign-in that only loads (no clear first) does not carry them over.
+    vi.resetModules();
+    account = null;
+    const store = (await import('./hintDismissalStore'));
+    const file = createHintDismissalFile({ dir, now: () => now });
+    const saves: unknown[] = [];
+    store.setHintDismissalPersistence({ load: async () => file.load(account), save: async (forAccount, payload) => { saves.push(payload); return file.save(account, forAccount, payload); } });
+    await store.loadHintDismissals(() => now);
+    store.dismissHint('digest:p1', at);
+    account = B;
+    await store.loadHintDismissals(() => now);
+    expect(saves).toEqual([]);
+    now = T + 60_000;
+    const run2 = await startStudio();
+    expect(run2.arrive(digest)).toBe(now);
+    expect(run2.desktop()?.id).toBe('digest:p1');
   });
 
   it('saves a dismissal made before the saved ones were read, once they are', async () => {

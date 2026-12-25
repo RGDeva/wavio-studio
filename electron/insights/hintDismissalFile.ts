@@ -12,11 +12,13 @@
  * (projectLinkService toRendererAccountHandle), the salt is random per account and per file.
  *
  * Bounded and safe: everything the window sends is checked against these shapes and anything else is dropped; expired
- * entries are pruned on load and on every write; at most HINT_FILE_MAX hints and events (oldest dropped first) and
+ * entries are pruned on load and on every write, and so is any whose event time `at` is after its own `exp` or more
+ * than AT_SKEW_MS ahead of the clock; at most HINT_FILE_MAX hints and events (oldest dropped first) and
  * CAP_PROJECTS_MAX projects. Writes go to a temporary file in the same folder and are renamed over the old one, so a
- * crash leaves the old file or the new one, never half of one. A file that cannot be read or parsed, or belongs to
- * another account, is ignored and replaced on the next write; the log says so without any of its content. Nothing here
- * throws to the caller.
+ * crash leaves the old file or the new one, never half of one; temporary files left by a crash are removed on the first
+ * read and on clear. A file over HINT_FILE_MAX_BYTES is not read at all. A file that cannot be read or parsed, or
+ * belongs to another account, is ignored and replaced on the next write; the log says so without any of its content.
+ * With nothing saved and no file yet, a load writes nothing. Nothing here throws to the caller.
  *
  * Scoped to one signed-in account: sign-out and account switches delete the file (main.ts clearDesktopSession and
  * captureAccountId), and a file written for another account is never read.
@@ -35,6 +37,10 @@ export const HINT_FILE_TTL_MAX_MS = 7 * 24 * 60 * 60 * 1000;
 /** dismissHint.ts COMPANION_DISMISSALS_WINDOW_MS and COMPANION_DISMISSALS_MAX, repeated so this module stays standalone. */
 const CAP_WINDOW_MS = 10 * 60 * 1000;
 const CAP_TIMES_MAX = 6;
+/** An event time may be at most this far ahead of the clock (and never after its own `exp`); anything later is dropped. */
+export const AT_SKEW_MS = 60_000;
+/** A real file is well under 100 KB (500 hints, 500 events, 200 projects); anything bigger is ignored unread. */
+export const HINT_FILE_MAX_BYTES = 256 * 1024;
 
 const HASH = /^[0-9a-f]{16}$/;
 const SALT = /^[0-9a-f]{32}$/;
@@ -51,6 +57,8 @@ type FileState = { v: 1; account: string; salt: string; hints: FileHint[]; event
 export type LoadAnswer = { account: string; salt: string; hints: FileHint[]; events: FileEvent[] } | { account: null };
 
 const isTime = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
+/** Live and believable: not expired, kept no longer than the ceiling, and its event not after its expiry or in the future. */
+const isLive = (at: number, exp: number, now: number) => exp > now && exp <= now + HINT_FILE_TTL_MAX_MS && at <= Math.min(exp, now + AT_SKEW_MS);
 
 function cleanHints(value: unknown, now: number): FileHint[] {
   if (!Array.isArray(value)) return [];
@@ -58,7 +66,7 @@ function cleanHints(value: unknown, now: number): FileHint[] {
   for (const row of value.slice(-HINT_FILE_MAX * 2)) {
     const { k, by, at, exp } = (row ?? {}) as Record<string, unknown>;
     if (typeof k !== 'string' || !HASH.test(k) || (by !== 'desktop' && by !== 'companion') || !isTime(at) || !isTime(exp)) continue;
-    if (exp <= now || exp > now + HINT_FILE_TTL_MAX_MS) continue;
+    if (!isLive(at, exp, now)) continue;
     rows.delete(`${by}:${k}`);
     rows.set(`${by}:${k}`, { k, by, at, exp });
   }
@@ -71,7 +79,7 @@ function cleanEvents(value: unknown, now: number): FileEvent[] {
   for (const row of value.slice(-HINT_FILE_MAX * 2)) {
     const { f, at, exp } = (row ?? {}) as Record<string, unknown>;
     if (typeof f !== 'string' || !HASH.test(f) || !isTime(at) || !isTime(exp)) continue;
-    if (exp <= now || exp > now + HINT_FILE_TTL_MAX_MS) continue;
+    if (!isLive(at, exp, now)) continue;
     rows.delete(f);
     rows.set(f, { f, at, exp });
   }
@@ -107,13 +115,32 @@ export function createHintDismissalFile(deps: HintDismissalFileDeps) {
   let cached: FileState | null = null;
   let read = false;
   let stale = false;
+  // Whether a file was there when it was read (readable or not), so an empty first load need not write one.
+  let existed = false;
+
+  /** Temporary files a crash or a failed rename left behind (`<file>.<pid>.<hex>.tmp`). Never throws. */
+  const sweepTemps = () => {
+    let names: string[] = [];
+    try { names = fs.readdirSync(deps.dir); } catch { return; }
+    for (const name of names) {
+      if (!name.startsWith(`${HINT_FILE_NAME}.`) || !name.endsWith('.tmp')) continue;
+      try { fs.rmSync(path.join(deps.dir, name), { force: true }); } catch { log('could not remove a leftover temporary file'); }
+    }
+  };
 
   const readFile = (): FileState | null => {
     if (read) return cached;
     read = true;
+    existed = false;
+    sweepTemps();
     let text: string;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') log('could not read the file; starting with no saved dismissals');
+    try {
+      const size = fs.statSync(file).size;
+      existed = true;
+      if (size > HINT_FILE_MAX_BYTES) { log('the file is too large to be saved dismissals; ignoring it'); return cached = null; }
+      text = fs.readFileSync(file, 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') { existed = true; log('could not read the file; starting with no saved dismissals'); }
       return cached = null;
     }
     try {
@@ -141,6 +168,7 @@ export function createHintDismissalFile(deps: HintDismissalFileDeps) {
       fs.mkdirSync(deps.dir, { recursive: true });
       fs.writeFileSync(temp, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
       fs.renameSync(temp, file);
+      existed = true;
     } catch {
       log('could not save dismissals; they hold until Studio quits');
       try { fs.rmSync(temp, { force: true }); } catch { /* nothing to clean */ }
@@ -164,8 +192,10 @@ export function createHintDismissalFile(deps: HintDismissalFileDeps) {
       if (!account || !ACCOUNT.test(account)) return { account: null };
       const before = readFile();
       const state = stateFor(account);
-      // A new salt, another account's file or pruned entries: write now so the file matches what the window holds.
-      if (stale || !before || before.account !== account || before.hints.length !== state.hints.length || before.events.length !== state.events.length) write(state);
+      // Nothing saved and no file: keep the new salt in memory and write nothing until there is something to save.
+      if (!before && !existed) cached = state;
+      // A new salt over an unreadable or another account's file, or pruned entries: write now so the file matches what the window holds.
+      else if (stale || !before || before.account !== account || before.hints.length !== state.hints.length || before.events.length !== state.events.length) write(state);
       else cached = state;
       return { account, salt: state.salt, hints: state.hints, events: state.events };
     },
@@ -199,7 +229,9 @@ export function createHintDismissalFile(deps: HintDismissalFileDeps) {
     clear() {
       cached = null;
       read = true;
+      existed = false;
       try { fs.rmSync(file, { force: true }); } catch { log('could not remove the saved dismissals file'); }
+      sweepTemps();
     },
   };
 }

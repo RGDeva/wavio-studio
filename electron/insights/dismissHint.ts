@@ -157,7 +157,7 @@ export async function dismissStudioHint(deps: DismissHintDeps, input: { projectI
     deps.limit?.record(deps.session, projectId);
     return {
       summary: `Dismissed in Studio too: Wavi Studio won’t show this hint for ${projectName} again. A newer bounce of the same file or the next digest still shows there.`,
-      evidence: ['Changed only which hints Studio shows, kept on this computer so it holds after a restart. Nothing was sent.'],
+      evidence: ['Changed only which hints Studio shows, kept on this computer until this hint would have expired. Nothing was sent.'],
       dismissal: { id: hintId, outcome: 'dismissed' },
     };
   }

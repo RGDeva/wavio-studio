@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HINT_FILE_MAX, HINT_FILE_NAME, createHintDismissalFile } from './hintDismissalFile';
+import { AT_SKEW_MS, HINT_FILE_MAX, HINT_FILE_MAX_BYTES, HINT_FILE_NAME, createHintDismissalFile } from './hintDismissalFile';
 import { COMPANION_DISMISSALS_MAX, createDismissalLimit } from './dismissHint';
 
 const A = `acct_${'a'.repeat(20)}`;
@@ -144,5 +144,73 @@ describe('the saved hint dismissals file', () => {
     // A project id that is not an id is never stored.
     reopened.saveCapTimes(A, '/Users/sam/Glass Harbor', [now]);
     expect(JSON.stringify(onDisk())).not.toMatch(/Users/);
+  });
+
+  it('drops an entry whose event time is after its own expiry or far in the future, on save and on load', () => {
+    const file = open();
+    file.load(A);
+    file.save(A, A, {
+      hints: [
+        { k: k(1), by: 'desktop', at: T - 5, exp: T + 60_000 },
+        { k: k(2), by: 'companion', at: T + 120_000, exp: T + 60_000 },
+        { k: k(3), by: 'desktop', at: T + AT_SKEW_MS + 1, exp: T + 3600_000 },
+        { k: k(4), by: 'desktop', at: T + AT_SKEW_MS, exp: T + 3600_000 },
+      ],
+      events: [{ f: k(5), at: T, exp: T + 1000 }, { f: k(6), at: T + 5000, exp: T + 1000 }, { f: k(7), at: T + 24 * 3600_000, exp: T + 48 * 3600_000 }],
+    });
+    expect(onDisk().hints.map((row: { k: string }) => row.k)).toEqual([k(1), k(4)]);
+    expect(onDisk().events.map((row: { f: string }) => row.f)).toEqual([k(5)]);
+    // A file written by hand (or by an older build) with such rows: dropped on load, and the file is rewritten without them.
+    const state = onDisk();
+    fs.writeFileSync(path.join(dir, HINT_FILE_NAME), JSON.stringify({ ...state,
+      hints: [...state.hints, { k: k(8), by: 'desktop', at: T + 10 * 24 * 3600_000, exp: T + 3600_000 }],
+      events: [...state.events, { f: k(9), at: T + 3 * 60_000, exp: T + 3600_000 }] }));
+    expect(open().load(A)).toMatchObject({ hints: [{ k: k(1) }, { k: k(4) }], events: [{ f: k(5) }] });
+    expect(onDisk().hints).toHaveLength(2);
+    expect(onDisk().events).toHaveLength(1);
+  });
+
+  it('removes temporary files a crash left behind, on the first read and on sign-out', () => {
+    const file = open();
+    file.load(A);
+    file.save(A, A, { hints: [{ k: k(1), by: 'desktop', at: T, exp: T + 60_000 }], events: [] });
+    const left = [`${HINT_FILE_NAME}.123.abcdef012345.tmp`, `${HINT_FILE_NAME}.9.000000000000.tmp`];
+    for (const name of left) fs.writeFileSync(path.join(dir, name), '{"partial":');
+    fs.writeFileSync(path.join(dir, 'other.json.1.tmp'), 'not ours');
+    // A restart: the first read sweeps them, and the saved file is untouched.
+    expect(open().load(A)).toMatchObject({ hints: [{ k: k(1) }] });
+    expect(fs.readdirSync(dir).sort()).toEqual([HINT_FILE_NAME, 'other.json.1.tmp']);
+    // Sign-out sweeps them too.
+    for (const name of left) fs.writeFileSync(path.join(dir, name), '{"partial":');
+    file.clear();
+    expect(fs.readdirSync(dir)).toEqual(['other.json.1.tmp']);
+  });
+
+  it('does not read a file larger than any real one, and logs no content', () => {
+    const big = JSON.stringify({ v: 1, account: A, salt: 'a'.repeat(32), hints: [{ k: k(1), by: 'desktop', at: T, exp: T + 60_000 }], events: [], caps: [],
+      pad: '/Users/sam/Music/'.repeat(Math.ceil(HINT_FILE_MAX_BYTES / 17)) });
+    expect(big.length).toBeGreaterThan(HINT_FILE_MAX_BYTES);
+    fs.writeFileSync(path.join(dir, HINT_FILE_NAME), big);
+    const file = open();
+    expect(file.load(A)).toMatchObject({ account: A, hints: [], events: [] });
+    expect(lines).toEqual(['[hint-dismissals] the file is too large to be saved dismissals; ignoring it']);
+    // Replaced by a normal file with a new salt.
+    expect(fs.statSync(path.join(dir, HINT_FILE_NAME)).size).toBeLessThan(1000);
+    expect(onDisk().salt).not.toBe('a'.repeat(32));
+  });
+
+  it('writes nothing on a first load with nothing saved, and keeps that salt for the first save', () => {
+    const file = open();
+    const { salt } = file.load(A) as { salt: string };
+    expect(fs.readdirSync(dir)).toEqual([]);
+    // Loading again in the same run (a window reload) keeps the same salt, still without a file.
+    expect((file.load(A) as { salt: string }).salt).toBe(salt);
+    expect(fs.readdirSync(dir)).toEqual([]);
+    file.save(A, A, { hints: [{ k: k(1), by: 'desktop', at: T, exp: T + 60_000 }], events: [] });
+    expect(onDisk().salt).toBe(salt);
+    // After sign-out the next account's first load writes nothing either.
+    file.clear();
+    file.load(B);
+    expect(fs.readdirSync(dir)).toEqual([]);
   });
 });

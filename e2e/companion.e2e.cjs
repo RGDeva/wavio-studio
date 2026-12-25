@@ -794,7 +794,8 @@ function problems(expected, report, bridgeToken) {
   // back with the same content after a restart (Maya's notes are still open on the mock), so: relaunch, select Glass
   // Harbor, dismiss the digest on the desktop; quit and relaunch again, select Glass Harbor, and the same digest stays
   // dismissed (the companion's current_hint says it was dismissed in Wavi Studio, which proves Studio had it), while a new
-  // bounce's hint still shows on both surfaces. The saved file holds no path, name or hint text.
+  // bounce's hint still shows on both surfaces. Then a new note from Leo changes the digest's content, and after a third relaunch
+  // that digest shows. The saved file holds no path, name or hint text.
   {
     const wrong = [];
     const digestLine = /Back on Glass Harbor: \d+ things? open, most urgent: .*? Fix list\?/;
@@ -880,8 +881,23 @@ function problems(expected, report, bridgeToken) {
     await again.close();
     if (restartToken && JSON.stringify(reports.slice(-8)).includes(restartToken)) wrong.push('the bridge token in the report');
     if (NO_PATH.test(JSON.stringify(reports.slice(-8)))) wrong.push('a path in the report');
+
+    // A saved desktop dismissal covers only the same content after a restart: another collaborator adds a note (a new
+    // group on the fix list; another note from Maya on the same version would join her group and leave the digest as it
+    // was), so the next digest for Glass Harbor has new content, and after one more relaunch it shows on the desktop
+    // although the earlier one was dismissed (before the audit fix the hashed id alone hid it for a day).
+    const added = await harness('/__e2e/notes', { action: 'add', projectName: 'Glass Harbor', versionId: published?.versionId, author: 'Leo',
+      text: 'kick drum masks the bass in the drop', timestampSeconds: 140 });
+    console.log('RESTART-3 note added', added.status);
+    await relaunch('a digest with new content shows');
+    const newText = await showGlass(text => digestLine.test(text), 150_000);
+    const newDigest = newText.match(digestLine)?.[0] ?? null;
+    console.log('RESTART-3 digest', newDigest ? `shows: "${newDigest}"` : `not shown; the composer shows "${newText.slice(0, 200)}"`);
+    if (!newDigest) wrong.push('a digest with new content did not show on the desktop after the restart');
+    else if (newDigest === digest) wrong.push('the digest after the new note has the same content as the dismissed one');
+    await win.screenshot({ path: path.join(out, 'companion-07-new-digest-after-restart.png') });
     if (wrong.length) { failed.push('dismissals after a restart'); console.log('COMPANION-WRONG dismissals after a restart ::', wrong.join(' || ')); }
-    else console.log('RESTART-PASSED the digest dismissed before the restart stays dismissed; the new bounce shows');
+    else console.log('RESTART-PASSED the digest dismissed before the restart stays dismissed; the new bounce and a digest with new content show');
   }
   await finish();
   if (failed.length) throw new Error(`COMPANION-FAILED ${failed.join(' | ')}`);
