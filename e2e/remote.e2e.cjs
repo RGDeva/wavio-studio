@@ -255,6 +255,22 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
       'recent_insights tells the phone about the bounce Studio measured in this run', insightSummary || receiptOf(insights).reason);
     check(!insights.raw.includes(home), 'the recent_insights receipt carries no home folder path');
 
+    // "Is this ready to send?" from the phone: the newest full render's checklist. It sends and publishes
+    // nothing, and the phone gets names only: no path, no checksum prefix, no play command.
+    const sendQueued = await phone('queue-command', { sessionId, actionType: 'agent_command', payload: { tool: 'send_readiness', projectId: cloud.id, fields: {} } });
+    const sendDone = await settle(sendQueued.data.command.id, 90000);
+    raws.push(sendDone.got.raw);
+    note(`\n> phone agent_command send_readiness (send check)\nraw: ${sendDone.got.raw}`);
+    const sendCheck = { command: sendDone.got.data.command, raw: sendDone.got.raw };
+    const sendSummary = receiptOf(sendCheck).receipt?.summary ?? '';
+    check(receiptOf(sendCheck).status === 'verified' && /^Glass Harbor Mix v\d+\.wav(?:: | looks ready)/.test(sendSummary)
+      && /(?:Levels|Delivery Check \(distribution\)): /.test(sendSummary) && /Published: /.test(sendSummary) && /Wavi didn.t send or publish anything\./.test(sendSummary),
+      'send_readiness gives the phone a checklist for the newest mix', sendSummary || receiptOf(sendCheck).reason);
+    // Summary and evidence only: the receipt's projectId is a UUID whose last group is 12 hex characters.
+    const sendWords = [sendSummary, ...(receiptOf(sendCheck).receipt?.evidence ?? [])].join(' | ');
+    check(!sendCheck.raw.includes(home) && !/sha256|\b[a-f0-9]{12,}\b|Play from/.test(sendWords),
+      'the send_readiness receipt carries names only: no path, checksum or play command', sendWords.slice(0, 300));
+
     // Receipts go to the cloud record: absolute paths are shown below `~`, never with the home folder.
     check(raws.length > 10 && raws.every(raw => !raw.includes(home)), 'no receipt sent to the backend contains the home folder path',
       `${raws.filter(raw => raw.includes(home)).length} of ${raws.length} leaked`);

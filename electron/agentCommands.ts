@@ -20,6 +20,7 @@ import { MAX_PER_PROJECT, recentInsightsReceipt, type InsightSnapshot } from './
 import { MAX_FIXES, collectFixes, nextFixesReceipt, offerNextCommands, readNotes } from './insights/nextFixes';
 import { noteFollowup, type NoteFollowupDeps } from './insights/noteFollowup';
 import { draftNoteReply } from './insights/noteReplyDraft';
+import { sendReadiness, type PublishedAs, type SendReadinessDeps } from './insights/sendReadiness';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -53,7 +54,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'recent_insights'
   | 'next_fixes'
   | 'note_followup'
-  | 'draft_note_reply';
+  | 'draft_note_reply'
+  | 'send_readiness';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -168,12 +170,23 @@ interface CommandDependencies {
     probe: NoteFollowupDeps['probe'];
     measure: NoteFollowupDeps['measure'];
   };
+  /**
+   * send_readiness (insights/sendReadiness.ts), next to noteFollowup's reads: Bounce Insight's measurement
+   * of exact bytes, Mix Check's analyser over a whole file and over one stretch at background priority, and
+   * the signed-in account's publish records by checksum. Read-only.
+   */
+  sendReadiness?: {
+    cachedAnalysis?: SendReadinessDeps['cachedAnalysis'];
+    analyze: SendReadinessDeps['analyze'];
+    measure: NoteFollowupDeps['measure'];
+    publishedAs: (projectId: string, checksum: string) => PublishedAs[];
+  };
   now?: () => number;
 }
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
 /** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
-const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply']);
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup', 'draft_note_reply', 'send_readiness']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -273,6 +286,30 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const result = await noteFollowup(followupDeps, input);
       if ('status' in result) return result;
       return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, collaborator: result.collaborator } };
+    }
+    if (tool === 'send_readiness') {
+      // Read-only, sends nothing: a checklist for the newest full render from what Studio already has.
+      const followup = deps.noteFollowup;
+      const readiness = deps.sendReadiness;
+      if (!followup || !readiness || !deps.insights || !deps.mixCheck) return { status: 'unavailable', reason: 'Send checks are unavailable.' };
+      const { reviewVersions, insights, mixCheck } = deps;
+      const version = typeof args.version === 'string' && /^[0-9]{1,3}$/.test(args.version) ? Number(args.version) : undefined;
+      const result = await sendReadiness({
+        projectFiles: () => mixCheck.projectFiles(projectId),
+        insights: () => insights(projectId),
+        notes: () => readNotes(reviewVersions && (() => reviewVersions(projectId))),
+        hash: followup.hash,
+        cachedAnalysis: readiness.cachedAnalysis,
+        analyze: readiness.analyze,
+        publishedAs: checksum => readiness.publishedAs(projectId, checksum),
+        followup: { published: versionId => followup.published(projectId, versionId), probe: followup.probe, measure: readiness.measure },
+        matchIntent: deps.matchIntent,
+        current: () => deps.session() === session,
+        now,
+      }, { projectName: project.name, author: typeof args.author === 'string' ? args.author : undefined, version, remote: context.remote === true });
+      if ('status' in result) return result;
+      return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence,
+        ...(result.collaborator ? { collaborator: result.collaborator } : {}) } };
     }
     if (INTELLIGENCE_TOOLS.has(tool)) {
       const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>

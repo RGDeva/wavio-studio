@@ -147,6 +147,11 @@ export interface BounceInsight {
   handle: (event: unknown) => Promise<void>;
   /** Forgets what was measured, for an account switch. */
   reset: () => void;
+  /**
+   * The whole-file measurement this pass made of a path, only when it came from content with exactly
+   * this checksum, so send_readiness (insights/sendReadiness.ts) never reads numbers for other bytes.
+   */
+  cached: (filePath: string, checksum: string) => MixAnalysis | null;
 }
 
 export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
@@ -284,6 +289,10 @@ export function createBounceInsight(deps: BounceInsightDeps): BounceInsight {
       }).finally(() => { pending.delete(candidate.filePath); });
       chain = run;
       return run;
+    },
+    cached(filePath, checksum) {
+      const hit = measured.get(filePath) ?? [...measured].find(([key]) => path.normalize(key) === path.normalize(filePath))?.[1];
+      return hit && hit.checksum === checksum ? hit.analysis : null;
     },
     reset() {
       generation++;

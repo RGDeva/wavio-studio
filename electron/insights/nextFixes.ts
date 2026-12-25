@@ -45,7 +45,7 @@ import { LOG_SCOPE, clock, deliveryText, noteMoments, stemCounts, takeProblems, 
 export const MAX_FIXES = 7;
 // The composer's ceiling note (src/lib/proactiveHints.ts formatBounceMeasurement): streaming
 // platforms recommend -1 dBTP, and lossy encoding can clip above it.
-const TRUE_PEAK_CEILING_DBTP = -1;
+export const TRUE_PEAK_CEILING_DBTP = -1;
 
 const RANK = { delivery: 1, notes: 2, missing: 3, stems: 4, takes: 5, clipping: 6 } as const;
 export type FixKind = keyof typeof RANK;
@@ -188,6 +188,25 @@ export async function readNotes(read?: () => Promise<NotesAnswer>): Promise<Note
 
 export type CollectedFixes = { items: FixItem[]; notChecked: string[] };
 
+export const MISSING_NOT_CHECKED = 'the project was not re-read for missing plugins or files';
+
+/**
+ * Missing on save's newest entry per project file, newest first: what Studio last read about missing
+ * plugins and files. An entry with an empty list is a clean save that makes the older list history.
+ * Shared by next_fixes and send_readiness (sendReadiness.ts) so both read the same source the same way.
+ */
+export function latestSaves(snapshot: InsightSnapshot): Array<{ fileName: string; missing: string[]; at: number | null }> {
+  const seen = new Set<string>();
+  const saves: Array<{ fileName: string; missing: string[]; at: number | null }> = [];
+  for (const entry of newestFirst(snapshot.entries.filter((item): item is Of<'missing_on_save'> => item.kind === 'missing_on_save'))) {
+    const file = baseName(entry.fileName);
+    if (seen.has(file.toLowerCase())) continue;
+    seen.add(file.toLowerCase());
+    saves.push({ fileName: file, missing: entry.missing, at: time(entry.measuredAt) });
+  }
+  return saves;
+}
+
 /**
  * Every open item, ranked, before the cap. Superseded items are dropped here:
  *   - Bounces: only the newest master counts for delivery, and only the newest mix for clipping.
@@ -225,19 +244,17 @@ export function collectFixes(input: { projectName: string; snapshot: InsightSnap
     notChecked.push(`review notes could not be read (${notes.reason})`);
   }
 
-  const seenSaves = new Set<string>();
-  for (const entry of ofKind('missing_on_save')) {
-    const file = baseName(entry.fileName);
-    if (seenSaves.has(file.toLowerCase())) continue;
-    seenSaves.add(file.toLowerCase());
+  const saves = latestSaves(snapshot);
+  for (const save of saves) {
     // The newest save Studio read had nothing missing: the older list is history.
-    if (!entry.missing.length) continue;
-    items.push({ kind: 'missing', subject: file, at: time(entry.measuredAt),
-      headline: `${file} saved with ${plural(entry.missing.length, 'missing item')}: ${entry.missing.join(', ')}`,
-      fact: `${file} | ${entry.missing.join(', ')} | from the last save Studio read, not re-read now; a plugin counts as missing when no installed plugin matches its name`,
+    if (!save.missing.length) continue;
+    const file = save.fileName;
+    items.push({ kind: 'missing', subject: file, at: save.at,
+      headline: `${file} saved with ${plural(save.missing.length, 'missing item')}: ${save.missing.join(', ')}`,
+      fact: `${file} | ${save.missing.join(', ')} | from the last save Studio read, not re-read now; a plugin counts as missing when no installed plugin matches its name`,
       candidates: [MISSING] });
   }
-  if (!seenSaves.size) notChecked.push('the project was not re-read for missing plugins or files');
+  if (!saves.length) notChecked.push(MISSING_NOT_CHECKED);
 
   const stems = ofKind('stems')[0];
   if (stems?.fails.length) {

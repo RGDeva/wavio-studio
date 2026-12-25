@@ -658,6 +658,59 @@ export function matchReplyDraftIntent(command: string): { tool: 'draft_note_repl
   return { tool: 'draft_note_reply', author, project: target };
 }
 
+// ── Send readiness ──
+// "Is v5 ready to send?", "Can I send this mix to Maya?", "Ready to send Glass Harbor?", "What's left before
+// I send this?": a read-only checklist for the newest full render. It never sends anything, so the action
+// "Send v5 to Maya" is answered with a question that says so. Matched after Delivery Check, Stem Check and
+// Mix Check, so "ready to send to the label", "Are my stems ready to send?" and "ready for Spotify" keep
+// their tools; a platform or delivery word as the recipient is left to them. Mirrored in the companion's
+// WaviAgentCommand.swift.
+const SEND_RENDER = String.raw`(?:(?:the|my|our|this|that) (?:latest |newest |new |current |final )?(?:mix|master|mixdown|bounce|render|track|song|version)|this|it|that)`;
+const SEND_VERSION = String.raw`(?:(?:the |my |this )?(?:mix |master |bounce |render )?(?:v ?|version )(\d{1,3}))`;
+// The render or a version first, then a project name. Group 1: the version number, group 2: the project.
+const SEND_SUBJECT = String.raw`(?:${SEND_VERSION}|${SEND_RENDER}|(.+?))`;
+const SEND_TO = String.raw`(?: (?:to|over to) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?))?`;
+const SEND_PATTERNS = [
+  new RegExp(String.raw`^(?:is|are) ${SEND_SUBJECT} (?:ready|good to go|good|ok|okay|all set) to send${SEND_TO}$`, 'iu'),
+  new RegExp(String.raw`^(?:can|could|should) (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
+  new RegExp(String.raw`^ready to send(?: ${SEND_SUBJECT})?${SEND_TO}$`, 'iu'),
+  new RegExp(String.raw`^what(?:['’]s| is) (?:still )?left (?:to (?:do|check|fix) )?before (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
+  new RegExp(String.raw`^what (?:should|do) (?:i|we) (?:need to )?(?:check|do|fix) before (?:i|we) send ${SEND_SUBJECT}${SEND_TO}$`, 'iu'),
+];
+const SEND_ACTION = new RegExp(String.raw`^send (${SEND_VERSION.replace('(\\d{1,3})', '\\d{1,3}')}|${SEND_RENDER}) (?:to|over to) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?)$`, 'iu');
+
+/**
+ * Send readiness: the version, the raw project and the recipient as said, a pronoun recipient, or a
+ * question for the action "Send v5 to Maya". Null when the sentence is not one, or names a platform or a
+ * delivery destination that Mix Check or Delivery Check answers.
+ */
+export function matchSendReadinessIntent(command: string): { tool: 'send_readiness'; version?: string; project?: string; author?: string; pronoun?: true } | { clarify: string } | null {
+  // A trailing time word is not part of the recipient's name ("Can I send it to Maya yet?").
+  command = command.replace(/ (?:yet|now|today|tonight|tomorrow)$/i, '');
+  const action = SEND_ACTION.exec(command);
+  if (action) {
+    const who = action[2].trim();
+    if (PRONOUNS.test(who) || FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(who)) || resolveTarget(who) || deliveryPreset(who)) return null;
+    return { clarify: `Wavi can’t send mixes yet. Ask “Is ${action[1].trim()} ready to send to ${who}?”` };
+  }
+  let m: RegExpExecArray | null = null;
+  for (const pattern of SEND_PATTERNS) if ((m = pattern.exec(command))) break;
+  if (!m) return null;
+  const version = m[1] ? String(Number(m[1])) : undefined;
+  const named = m[2]?.trim();
+  const recipient = m[3]?.trim();
+  // "this project" is the selected one; "the kick", "my vocal" and "everything" name no project, and
+  // "the stems" belong to Stem Check.
+  const project = named && /^(?:this|the|my|current) (?:project|session)$/i.test(named) ? undefined : named;
+  if (project && /^(?:the|my|our|this|that|a|an|these|those|all|every|everything|stems?|it all)\b/i.test(project)) return null;
+  if (!recipient) return { tool: 'send_readiness', ...(version ? { version } : {}), ...(project ? { project } : {}) };
+  if (/^(?:her|him|them)$/i.test(recipient)) return { tool: 'send_readiness', ...(version ? { version } : {}), ...(project ? { project } : {}), pronoun: true };
+  // A platform or a delivery destination is Mix Check's or Delivery Check's question, not a collaborator's.
+  if (resolveTarget(recipient) || deliveryPreset(recipient) || /^(?:me|myself|us|everyone|everybody|all|you)$/i.test(recipient)) return null;
+  const author = FOLLOWUP_NOT_A_PERSON.some(pattern => pattern.test(recipient)) ? undefined : recipient;
+  return { tool: 'send_readiness', ...(version ? { version } : {}), ...(project ? { project } : {}), ...(author ? { author } : {}) };
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -722,6 +775,16 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   // ── Mix Check: measures the producer's own render; never alters audio ──
   const mixIntent = matchMixCheckIntent(command);
   if (mixIntent) return mixIntent;
+  // ── Send readiness: a checklist for the newest full render before it goes out; sends nothing ──
+  const send = matchSendReadinessIntent(command);
+  if (send) {
+    if ('clarify' in send) return send;
+    // A question mark is the question, not part of the project name, as for the fix list.
+    const named = send.project ? project(send.project)?.replace(/[?!]+$/, '') : undefined;
+    const fields = { ...(send.author ? { author: send.author } : {}), ...(send.version ? { version: send.version } : {}) };
+    return { tool: 'send_readiness', ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
+      ...(send.pronoun ? { context: 'collaborator' as const } : {}) };
+  }
   // ── Plugin chain recipes: export previews first; checking is read-only ──
   if ((m = /^(?:share|export|save) (?:the |my |this )?(.+?) (?:plugin |fx |effects? )?chain$/i.exec(command))
       || (m = /^(?:share|export|save) (?:the |my |this )?(?:plugin |fx |effects? )?chain (?:on|from|for|of) (?:the |my )?(.+?)(?: track| channel)?$/i.exec(command))) {
