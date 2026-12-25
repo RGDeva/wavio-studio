@@ -101,6 +101,8 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'project_changes',
   // The phone reads the report text only: the executor answers a remote preview without an approval token.
   'preview_session_report',
+  // Not current_hint: it reads the desktop composer's hints, and the follow-up and the return digest are
+  // desktop-only. Left out here rather than in REQUIRES_DESKTOP, which would park the request for the computer.
 ]);
 
 /** Tools that write locally, are visible to others, or drive this computer. The phone is told why instead. */
