@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DUPLICATE_PROJECT_NAME_QUESTION, PROJECT_OR_SELECTED_QUESTION, WHICH_PROJECT_QUESTION, matchAgentIntent, resolveMeaningAnswer } from './agentIntent';
+import { DUPLICATE_PROJECT_NAME_QUESTION, PROJECT_OR_SELECTED_QUESTION, QUOTE_PROJECT_NAME_QUESTION, WHICH_PROJECT_QUESTION, matchAgentIntent, resolveMeaningAnswer } from './agentIntent';
 import type { MeaningChoice } from './agentIntent';
 
 // Slice 31: quoted and listed names in the fix list, project changes, recent insights, send readiness, the send
@@ -8,6 +8,11 @@ const route = (text: string, known: string[] = []) => matchAgentIntent(text, fal
 const project = (text: string, known: string[] = []) => {
   const answer = route(text, known);
   return answer && 'tool' in answer ? [answer.tool, answer.project] : answer;
+};
+const choiceOf = (text: string, known: string[]) => {
+  const answer = route(text, known);
+  expect(answer && 'chooseMeaning' in answer).toBe(true);
+  return (answer as MeaningChoice).chooseMeaning;
 };
 
 describe('listed names the routes refused before', () => {
@@ -108,12 +113,6 @@ describe('my song, the track: the/my names', () => {
 });
 
 describe('the send package writes, so it asks', () => {
-  const choiceOf = (text: string, known: string[]) => {
-    const answer = route(text, known);
-    expect(answer && 'chooseMeaning' in answer).toBe(true);
-    return (answer as MeaningChoice).chooseMeaning;
-  };
-
   it('asks before using a the/my name that could be the selected project', () => {
     const choice = choiceOf('Prepare my song for Maya', ['My Song']);
     expect(choice.question).toBe('Did you mean the project “My Song”, or the selected project?');
@@ -124,9 +123,10 @@ describe('the send package writes, so it asks', () => {
     expect(resolveMeaningAnswer('selected', choice.options)).toBe(choice.options[1]);
   });
 
-  it('asks even where the old words had no reading ("the stems", "The Wall")', () => {
-    expect(choiceOf('Prepare The Wall for Maya', ['The Wall']).options[0].command).toBe('Prepare “The Wall” for Maya');
-    expect(choiceOf('Package the stems for Maya', ['The Stems']).options[1].command).toBe('Package this project for Maya');
+  it('asks for quotes where the old words had no reading ("the stems", "The Wall"), never offering the selected project', () => {
+    expect(route('Prepare The Wall for Maya', ['The Wall'])).toEqual({ clarify: QUOTE_PROJECT_NAME_QUESTION('The Wall') });
+    expect(route('Package the stems for Maya', ['The Stems'])).toEqual({ clarify: QUOTE_PROJECT_NAME_QUESTION('The Stems') });
+    expect(route('Prepare “The Wall” for Maya', ['The Wall'])).toEqual({ tool: 'prepare_send_package', project: 'The Wall', fields: { author: 'Maya' } });
   });
 
   it('runs a name said clearly: quoted, or not a the/my name', () => {
@@ -173,6 +173,51 @@ describe('no project changes for phrases that routed before', () => {
     // remoteReceiver passes only the selected project's name, so another listed project is never read from the words.
     expect(route('What changed in Master Plan?', ['Glass Harbor'])).toBeNull();
     expect(project('What changed in Master Plan?', ['Master Plan'])).toEqual(['project_changes', 'Master Plan']);
+  });
+});
+
+describe('audit fixes', () => {
+  it('a the/my name replaces the selected project only when everything else the route read stays (M1)', () => {
+    expect(route('Is the v5 ready to send?', ['The V5'])).toEqual({ tool: 'send_readiness', fields: { version: '5' } });
+    expect(route('Is my v5 ready to send to Maya?', ['My V5'])).toEqual({ tool: 'send_readiness', fields: { author: 'Maya', version: '5' } });
+    expect(route('Is the mix v5 ready to send?', ['The Mix V5'])).toEqual({ tool: 'send_readiness', fields: { version: '5' } });
+    expect(route('Can I send the mix v2 to Maya?', ['The Mix v2'])).toEqual({ tool: 'send_readiness', fields: { author: 'Maya', version: '2' } });
+    expect(route('Can I send the mix to Maya?', ['The Mix to Maya'])).toEqual({ tool: 'send_readiness', fields: { author: 'Maya' } });
+    // The same name still works where it keeps the rest.
+    expect(route('Is the mix ready to send to Maya?', ['The Mix'])).toEqual({ tool: 'send_readiness', project: 'The Mix', fields: { author: 'Maya' } });
+  });
+
+  it('the send package offers the selected project only when the words read it (L1)', () => {
+    expect(route('Prepare the label for Maya', ['The Label'])).toEqual({ clarify: QUOTE_PROJECT_NAME_QUESTION('The Label') });
+    expect(route('Prepare the stems for Maya', ['The Stems'])).toEqual({ clarify: QUOTE_PROJECT_NAME_QUESTION('The Stems') });
+    expect(route('Prepare the label for Maya')).toBeNull();
+    expect(choiceOf('Prepare my song for Maya', ['My Song']).options[1].command).toBe('Prepare this project for Maya');
+  });
+
+  it('all/every names are the/my names: asked on the send package, never silently used (L2)', () => {
+    expect(route('Prepare every mix for Maya', ['Every Mix'])).toEqual({ clarify: QUOTE_PROJECT_NAME_QUESTION('Every Mix') });
+    expect(route('Prepare all mixes for Maya', ['All Mixes'])).toEqual({ clarify: QUOTE_PROJECT_NAME_QUESTION('All Mixes') });
+    expect(route('Prepare “Every Mix” for Maya', ['Every Mix'])).toEqual({ tool: 'prepare_send_package', project: 'Every Mix', fields: { author: 'Maya' } });
+    // "all of it" points at the selected project, like "it all".
+    expect(route('Is all of it ready to send?', ['All Of It'])).toBeNull();
+    expect(route('Is “All Of It” ready to send?', ['All Of It'])).toEqual({ tool: 'send_readiness', project: 'All Of It' });
+    // A read route reaches a listed all/every name said whole, as it does a the/my name.
+    expect(project('What changed in All Mixes?', ['All Mixes'])).toEqual(['project_changes', 'All Mixes']);
+  });
+
+  it('an adversarial overlapping list stays fast and keeps the route’s own reading (M2)', () => {
+    const xs = (count: number) => Array(count).fill('x').join(' ');
+    const names = Array.from({ length: 240 }, (_, index) => xs(index + 1));
+    const start = performance.now();
+    expect(route(`What's left on ${xs(240)}`, names)).toEqual({ tool: 'next_fixes', project: xs(240) });
+    expect(route(`Prepare ${xs(240)} for Maya`, names)).toEqual({ tool: 'prepare_send_package', project: xs(240), fields: { author: 'Maya' } });
+    route(`Did I address Maya’s note on ${xs(230)}`, names);
+    route(`What did Wavi notice in ${xs(240)}`, names);
+    // Measured locally at about 60 ms for all four; generous for CI.
+    expect(performance.now() - start).toBeLessThan(1500);
+    // Under the span cap the longest listed name still wins.
+    expect(project(`What's left on ${xs(5)}`, names.slice(0, 5))).toEqual(['next_fixes', xs(5)]);
+    expect(project(`What's left on ${xs(3)} now`, names.slice(0, 3))).toEqual(['next_fixes', `${xs(3)} now`]);
   });
 });
 

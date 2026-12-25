@@ -1,7 +1,8 @@
 # Slice 31: known project names in every scoped route
 
 Studio: `feature/known-names-all-routes` from `feature/reachable-project-names` (`53982c5`). Companion (wavi-agent):
-`feature/known-names-all-routes` from `feature/reachable-project-names` (`d5a3f97`). Uncommitted, for review.
+`feature/known-names-all-routes` from `feature/reachable-project-names` (`d5a3f97`). Heads are on the PRs: Studio #102,
+wavi-agent #39.
 
 ## The gap
 
@@ -102,3 +103,55 @@ Fresh mock per run, StudioLiveHarness rebuilt from the companion's slice 31 sour
 companion 49 phrases passed (adds `What changed in “Glass Harbor”?`, project_changes on Glass Harbor, and "Is GLASS
 HARBOR ready to send to Maya?", send_readiness with the listed spelling Glass Harbor), remote ALL PASSED, assistant
 passed; all exit 0.
+
+## Audit fixes
+
+The slice 31 audit found two medium and two low issues. All four are fixed the same way in `namedProjectRoute` here and
+in the companion's `WaviAgentCommand.swift`.
+
+- **M1, the rest of the reading.** When the route read the selected project, a the/my name replaced it without checking
+  what else the route read: "Is the v5 ready to send?" with a listed "The V5" dropped version 5, and "Can I send the mix
+  to Maya?" with "The Mix to Maya" dropped the recipient. Now a the/my name is taken only when the name reading's fields
+  and context (version, author or recipient, collaborator) equal the old reading's; otherwise the old reading stands.
+  "Is the mix ready to send to Maya?" with "The Mix" still reads The Mix with Maya.
+- **M2, overlapping lists.** Every listed span was slotted through every route, so names "x", "x x", ... said as one long
+  run slowed the companion to 6.5 s at n=40 and 28.8 s at n=80 (debug build). Spans are now tried longest first: the
+  spans of one length are slotted together and the first length where any slots is the best, in the sentence's order,
+  so ties and fold-equal duplicates still ask exactly as before. And a sentence holding more than 64 listed spans
+  (`MAX_LISTED_SPANS` / `maxListedSpans`) keeps the routes' own readings, as without the list; a quoted name still works.
+  Companion route binary (debug) after: n=40 about 40 ms, n=80 50 to 75 ms, n=240 about 150 ms (before: n=80 about
+  21 s on this machine, n=240 over 100 s). Studio was already fast and stays at 2 to 8 ms at n=235.
+- **L1, no reading the words did not have.** The send package offered "Prepare this project for Maya" for words the
+  route refused as a subject ("Prepare the label for Maya" with "The Label", "Prepare the stems for Maya"). The selected
+  project is now offered only when the route itself read it ("Prepare my song for Maya" keeps the choice); otherwise
+  the name asks to be quoted (`QUOTE_PROJECT_NAME_QUESTION` / `quoteProjectNameQuestion`). "Prepare The Wall for Maya"
+  with "The Wall" now asks that too (it offered the choice before).
+- **L2, all and every.** "Prepare every mix for Maya" with "Every Mix" and "Prepare all mixes for Maya" with "All
+  Mixes" ran silently. all/every now lead a name the way the/my do (`DETERMINER_LED` / `isDeterminerLed`): asked on the
+  send package, the exact-listed rule on the read routes ("What changed in All Mixes?" still reads All Mixes). "all of
+  it" joined the deictic words ("it all", "everything"), so "Is all of it ready to send?" never reads a listed "All Of
+  It"; quote it.
+- **Info, quoted duplicates.** A quoted name with two fold-equal listed projects still runs with the quoted spelling,
+  as slice 30's quoted measuring phrases do; Studio's resolver then finds two projects and does not guess. Left as is.
+
+Behaviour change against the slice 31 head on the 35,448 generated phrases: 81, all "Prepare The Wall / the wall for
+Maya" moving from the choice to the quote question (L1). The M1, L2 and M2 cases are not in that set; they are in the new
+tests and corpus rows.
+
+Results after the fixes:
+
+- `src/lib/knownNamesAllRoutes.test.ts`: 45 tests (4 new in "audit fixes", one changed for L1). Full `timeout 1300 npx
+  vitest run`: 169 files, 3,413 tests, all pass. Both `tsc --noEmit` configs clean.
+- Companion `swift test` (Linux package): 192 tests pass (3 new: `aTheOrMyNameKeepsTheRestOfTheReading`,
+  `theSendPackageNeverOffersAReadingTheWordsDidNotHave`, `anOverlappingListStaysFast`, the n=240 guard: 0.22 s alone,
+  under 1 s with every suite in parallel, bound 5 s). One of five full runs failed slice 30's warm guard
+  (`aLongListStaysFast`, 0.40 s against 250 ms with every suite in parallel); it passed alone and in the other four runs.
+- Corpus: 280 rows (11 new `known_names_all_routes` rows for M1, L1 and L2; "Prepare The Wall for Maya" now expects
+  clarify). Studio vs the rebuilt route binary: 0 mismatches.
+- Parity probe, 35,448 phrases: 0 mismatches after the same normalizations (837, 78, 36). Audit fuzz (102,805 cases):
+  0 changes from one named project to another after quote and dot normalization; the 18 field changes it found are gone.
+- Receipts unchanged (106); `check-receipt-contract.mjs` matches.
+- Real-app e2e (fresh mock per run, StudioLiveHarness rebuilt from the fixed companion sources, `npm run
+  build:electron`): remote ALL PASSED, assistant passed, companion passed (48 reports; every phrase line matches the
+  slice 31 run, which counted 49 reports); all exit 0.
+

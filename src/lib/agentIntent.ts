@@ -1154,19 +1154,30 @@ const NAME_SLOT = 'Wavinamedproject';
 const QUOTED_NAME = /(^| )(?:"(.+?)"|“(.+?)”|‘(.+?)’|'(.+?)')(?=$| )/gu;
 // Words that point at the selected project or at a render, never a listed name spelled that way ("this song", "that
 // one", "it", "everything"). Quotes still reach a project literally named "This Song".
-const ROUTE_DEIXIS = /^(?:(?:this|that|these|those|current)(?: .+)?|it|its|it all|everything)$/u;
-// "my song", "the wall": words the routes read as the selected project, or refuse, but that a listed name can be.
-const DETERMINER_LED = /^(?:the|my|our|your|a|an|his|her|their) /u;
+const ROUTE_DEIXIS = /^(?:(?:this|that|these|those|current)(?: .+)?|it|its|it all|all of it|everything)$/u;
+// "my song", "the wall", "every mix": words the routes read as the selected project, or refuse, but that a listed name can be.
+const DETERMINER_LED = /^(?:the|my|our|your|a|an|his|her|their|all|every) /u;
+// The most listed spans one sentence may hold. A real sentence holds a few; only an adversarial list ("x", "x x", "x x x",
+// ... said as one long run) passes this, and then the routes keep their own readings, as they would without the list
+// (a quoted name still works). Without it every span is slotted through every route. Mirrored too.
+const MAX_LISTED_SPANS = 64;
 
 /** A listed name that could also mean the selected project, asked before a route that writes. Mirrored too. */
 export const PROJECT_OR_SELECTED_QUESTION = (name: string) =>
   `“${name}” is a project name and could also mean the selected project. Put the name in quotes to use that project, or select it in Wavi Studio and ask without the name.`;
 
+/** A the/my listed name before a route that writes, where the words had no reading of their own ("the stems"). Mirrored too. */
+export const QUOTE_PROJECT_NAME_QUESTION = (name: string) =>
+  `“${name}” is a project name, but those words could mean something else here. Put the name in quotes to use that project.`;
+
 /** A name said in a sentence: the sentence around it, the name as listed (or as quoted), and the words as said. */
 type SentenceName = { before: string; after: string; listed: string; indexes: number[]; said: string; spoken: string; folded: string };
 type SentenceNames = { quoted: SentenceName[]; listed: SentenceName[] };
 
-/** Every quoted name, and every listed name said whole after the first word, in one sentence. Computed once per sentence. */
+/**
+ * Every quoted name, and every listed name said whole after the first word, in one sentence. Computed once per sentence.
+ * Past MAX_LISTED_SPANS listed spans, none are kept.
+ */
 function sentenceNames(command: string, knownProjects: readonly string[], terminal: string): SentenceNames {
   if (foldProjectName(command).includes(foldProjectName(NAME_SLOT))) return { quoted: [], listed: [] };
   const quoted: SentenceName[] = [];
@@ -1185,6 +1196,7 @@ function sentenceNames(command: string, knownProjects: readonly string[], termin
       for (const { name, end, said } of listedNamesAt(words, folded, first, byFirstWord, terminal)) {
         const foldedName = name.words.join(' ');
         if (ROUTE_DEIXIS.test(foldedName)) continue;
+        if (listed.length === MAX_LISTED_SPANS) return { quoted, listed: [] };
         listed.push({ before: words.slice(0, first).join(' ') + ' ', after: end < words.length ? ' ' + words.slice(end).join(' ') : '',
           listed: name.listed, indexes: name.indexes, said, spoken: words.slice(first, end).join(' '), folded: foldedName });
       }
@@ -1202,9 +1214,11 @@ type ProjectRouteMatch = { tool: string; project?: string };
  * intent with a project. A quoted name wins. Then the longest listed name that the route reads as the whole project;
  * two that fit equally ask. A route that already read a project keeps it unless the listed name is that project said
  * whole, so nothing that ran on one project starts running on another. A route that read the selected project ("What
- * should I fix next in my song?") switches only to a listed name starting with the/my/our and the like ("My Song"). A
- * route that writes (`asksBeforeDeixis`) asks before using any listed name spelled that way, with both options checked to
- * route as labelled.
+ * should I fix next in my song?") switches only to a listed name starting with the/my/our and the like ("My Song"), and
+ * only when everything else it read stays the same ("Is the v5 ready to send?" keeps version 5 with a listed "The V5").
+ * A route that writes (`asksBeforeDeixis`) asks before using any listed name spelled that way: a choice between the name
+ * and the selected project when the route read the selected project, with both options checked to route as labelled,
+ * and otherwise a request to quote the name ("Prepare the stems for Maya" never offers "this project").
  */
 function namedProjectRoute<T extends ProjectRouteMatch>(
   command: string,
@@ -1226,15 +1240,24 @@ function namedProjectRoute<T extends ProjectRouteMatch>(
     const answer = slotted(name);
     if (answer) return present(answer, name.listed);
   }
-  const candidates = names.listed.flatMap(name => { const answer = slotted(name); return answer ? [{ name, answer }] : []; });
-  if (!candidates.length) return plain();
-  const longest = Math.max(...candidates.map(candidate => candidate.name.said.length));
-  const best = candidates.filter(candidate => candidate.name.said.length === longest);
+  // Longest first: the spans of one length are slotted together, and the first length where any slots is the best (in
+  // the sentence's order, so ties and duplicates ask as before). Shorter spans are never slotted.
+  const byLength = [...names.listed].sort((a, b) => b.said.length - a.said.length);
+  let best: { name: SentenceName; answer: T }[] = [];
+  for (let start = 0; start < byLength.length && !best.length; ) {
+    let end = start;
+    while (end < byLength.length && byLength[end].said.length === byLength[start].said.length) end++;
+    best = byLength.slice(start, end).flatMap(name => { const answer = slotted(name); return answer ? [{ name, answer }] : []; });
+    start = end;
+  }
+  if (!best.length) return plain();
   // Compared with the words as said, without the sentence's dot, as the route read them ("Help" for a listed "Help.").
   const sameWords = (a: string, b: string) => foldProjectName(a).split(SPACE_RUN).join(' ') === foldProjectName(b).split(SPACE_RUN).join(' ');
   if (old?.project !== undefined && !best.some(candidate => sameWords(candidate.name.spoken, old.project!))) return plain();
-  // The route read these words as the selected project or a version: "v5" stays that, "my song" can be a listed name.
-  if (old && old.project === undefined && !best.some(candidate => DETERMINER_LED.test(candidate.name.folded))) return plain();
+  // The route read these words as the selected project or a version: "v5" stays that, "my song" can be a listed name,
+  // but only when the name reading keeps everything else ("the v5" with a listed "The V5" stays version 5).
+  const sameRest = (answer: T) => JSON.stringify(present(answer, undefined)) === JSON.stringify(present(old!, undefined));
+  if (old && old.project === undefined && !best.some(candidate => DETERMINER_LED.test(candidate.name.folded) && sameRest(candidate.answer))) return plain();
   if (new Set(best.flatMap(candidate => candidate.name.indexes)).size > 1) {
     const distinct = [...new Map(best.map(candidate => [candidate.name.folded, candidate.name.listed])).values()];
     return { clarify: distinct.length > 1 ? WHICH_PROJECT_QUESTION(distinct) : DUPLICATE_PROJECT_NAME_QUESTION(best[0].name.said) };
@@ -1244,8 +1267,10 @@ function namedProjectRoute<T extends ProjectRouteMatch>(
   // Before a write, "my song" or "the stems" may still mean the selected project, even where this route alone has no
   // other reading, so a listed name spelled that way asks unless it was quoted.
   if (!asksBeforeDeixis || old?.project !== undefined || !DETERMINER_LED.test(chosen.name.folded)) return intent;
-  const selected = present(old ?? chosen.answer, undefined);
   const { listed, said } = chosen.name;
+  // The selected project is offered only when the route itself read it; words it refused ("the label") ask for quotes.
+  if (!old) return { clarify: QUOTE_PROJECT_NAME_QUESTION(listed) };
+  const selected = present(old, undefined);
   if (checkingChoiceOptions) return { clarify: PROJECT_OR_SELECTED_QUESTION(listed) };
   const choice: MeaningChoice = { chooseMeaning: {
     question: `Did you mean the project “${listed}”, or the selected project?`,
