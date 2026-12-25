@@ -187,8 +187,13 @@ export function createFollowupHint(deps: FollowupHintDeps) {
     }
     const picked = selected as SelectedNote | null;
     const { facts } = result;
-    // note_followup compares the newest render after the publish; a hint about this bounce must be about this file.
-    if (!picked || facts.newerFileName !== event.fileName) return;
+    // note_followup compares the newest render after the publish; a hint about this bounce must be about
+    // this file. By path: two renders with the same name in different folders are different files.
+    if (!picked || facts.newerFilePath !== event.filePath) return;
+    // Details fills "Draft a reply to <author>'s note", which selects by that author: offer it only when
+    // that selection is this same note, so the one click never comes back ambiguous or about another note.
+    const routed = notes.status === 'read' ? selectNote(notes.versions, facts.author) : null;
+    if (!routed || 'status' in routed || routed.note.commentId !== picked.note.commentId) return;
     if (facts.loudnessDeltaLu === null && facts.truePeakDeltaDb === null) return;
     const key = `${event.projectId}|${picked.note.commentId}|${checksum}`;
     if (sent.has(key)) return;
@@ -216,9 +221,14 @@ export function createFollowupHint(deps: FollowupHintDeps) {
       if (raw.type !== 'bounce_detected' || typeof raw.filePath !== 'string' || raw.fromScan === true) return;
       remember(live, raw.filePath);
     },
-    /** Any published review-notes read Studio made for a project, so a recent one is reused. */
-    notesObserved(projectId: string, notes: NotesRead): void {
-      observe(projectId, notes);
+    /**
+     * A published review-notes read Studio is starting for a project. Call the returned function with
+     * its answer, so a recent one is reused. An answer that lands after reset() (sign out, account
+     * switch) belongs to the account before it and is dropped, never cached for the next one.
+     */
+    notesObserved(projectId: string): (notes: NotesRead) => void {
+      const started = generation;
+      return notes => { if (started === generation) observe(projectId, notes); };
     },
     /** Bounce Insight measured a render. Runs one at a time, never throws. */
     bounceMeasured(event: BounceMeasured): Promise<void> {

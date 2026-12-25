@@ -369,11 +369,13 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
         return /^Verified\b.*Draft only/.test(line) || /^(Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/.test(line);
       }, AGENT, { timeout: 60000 }).catch(() => undefined);
       const replied = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
-      const draft = /\u201c(Hey Maya,.*?for you\?)\u201d/.exec(replied)?.[1] ?? '';
+      const draft = /\u201c(Hey Maya,.*? now\?)\u201d/.exec(replied)?.[1] ?? '';
       console.log('REPLY-DRAFT', draft || replied.slice(0, 400));
       await win.locator(AGENT).screenshot({ path: path.join(out, '13-reply-draft.png') });
       if (!/^Verified\b/.test(replied) || !measuredLu || !draft.includes(`${measuredLu} LU quieter than v`)
-        || !/Draft only\. Wavi didn.t send it\./.test(replied) || /\/Users\/|[\\/]home[\\/]|sha256/.test(replied)) {
+        || !/Draft only\. Wavi didn.t send it\./.test(replied) || /\/Users\/|[\\/]home[\\/]|sha256/.test(replied)
+        // The closing question is neutral: it quotes Maya's note and never asks whether it is fixed.
+        || !/ What do you think about \u201cvocal too loud in the chorus\u201d now\?$/.test(draft) || /\bfix(?:ed|es)?\b/i.test(draft)) {
         await fail(`REPLY-DRAFT-MISSING: no verified draft with ${measuredLu ?? 'the measured'} LU, got "${replied.slice(0, 300)}"`);
       }
       // Copy is local: the draft goes to this computer's clipboard. Under xvfb the clipboard may not be

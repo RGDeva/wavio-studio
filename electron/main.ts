@@ -2416,10 +2416,12 @@ const noteInsight = createNoteInsight({
 // Every published review-notes read Studio makes (the window's 20 s check and the shared read below) is
 // told to the follow-up hint, so a bounce right after one reuses it instead of reading again.
 function notesSeen<T>(projectId: string, read: Promise<T>): Promise<T> {
+  // Taken when the read starts: an answer that lands after an account switch or sign out is dropped.
+  const observed = followupHint.notesObserved(projectId);
   void read.then(answer => {
     const raw = answer as unknown as { status?: string; versions?: unknown } | ReviewVersion[];
     const versions = Array.isArray(raw) ? raw : raw?.status === 'ok' && Array.isArray(raw.versions) ? raw.versions as ReviewVersion[] : null;
-    followupHint.notesObserved(projectId, versions ? { status: 'read', versions }
+    observed(versions ? { status: 'read', versions }
       : !Array.isArray(raw) && raw?.status === 'not_found' ? { status: 'none' } : { status: 'failed', reason: 'Published review notes are unavailable right now' });
   }, () => undefined);
   return read;

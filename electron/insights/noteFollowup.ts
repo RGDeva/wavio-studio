@@ -107,6 +107,10 @@ export type SelectedNote = { note: ReviewNote; version: ReviewVersion; author: s
 /**
  * The collaborator's most recent open note: newest written first, then the newer version, then the
  * later moment. Open means what next_fixes counts as open. Without an author, any collaborator's.
+ * An author matches a whole display name or its leading words ("Maya" matches "Maya Chen"). When one
+ * open note's author is exactly the name asked for, only that author counts: "Maya" with open notes
+ * from "Maya" and "Maya Chen" is Maya, so the follow-up hint's "Draft a reply to Maya's note" routes
+ * to her note. Two authors who only share the leading words ("Maya Chen", "Maya Ortiz") stay ambiguous.
  */
 export function selectNote(versions: ReviewVersion[], author?: string): SelectedNote | Failure {
   const wanted = author ? normalizeName(author) : '';
@@ -123,6 +127,13 @@ export function selectNote(versions: ReviewVersion[], author?: string): Selected
       authors.add(candidate);
       open.push({ note, version, author: name });
     }
+  }
+  if (wanted && authors.has(wanted) && authors.size > 1) {
+    const exact = open.filter(item => normalizeName(item.author) === wanted);
+    open.length = 0;
+    open.push(...exact);
+    authors.clear();
+    authors.add(wanted);
   }
   if (wanted && authors.size > 1) {
     return { status: 'ambiguous', reason: `More than one collaborator matches \u201c${author}\u201d: ${[...new Set(open.map(item => item.author))].join(', ')}. Use the full name.` };
@@ -284,6 +295,8 @@ export type FollowupFacts = {
   window: { startSeconds: number; endSeconds: number };
   publishedFileName: string;
   newerFileName: string;
+  /** The measured newer render's absolute path, so the follow-up hint can match it to the bounce. Never shown. */
+  newerFilePath: string;
   loudnessDeltaLu: number | null;
   truePeakDeltaDb: number | null;
   /** The receipt's caveat sentences (format, channels, length, unreadable renders), word for word. */
@@ -397,7 +410,7 @@ export async function noteFollowup(deps: NoteFollowupDeps, input: {
   });
   const facts: FollowupFacts = {
     author: name, versionNumber: selected.version.versionNumber, noteSeconds: selected.note.timestampSeconds, noteText: selected.note.text,
-    window: stretch, publishedFileName: published.fileName, newerFileName: newer.candidate.file.file_name,
+    window: stretch, publishedFileName: published.fileName, newerFileName: newer.candidate.file.file_name, newerFilePath: newerPath,
     loudnessDeltaLu: newerAnalysis.loudness.integratedLufs === null || olderAnalysis.loudness.integratedLufs === null
       ? null : newerAnalysis.loudness.integratedLufs - olderAnalysis.loudness.integratedLufs,
     truePeakDeltaDb: newerAnalysis.peaks.truePeakDbtp === null || olderAnalysis.peaks.truePeakDbtp === null

@@ -289,6 +289,22 @@ describe('take insight', () => {
     expect(JSON.stringify(h.sent[0])).toContain('Lead Vox take 6');
   });
 
+  it('looks at a take bounced into an export folder even when its only bounce_detected came from a scan', async () => {
+    const h = harness();
+    await vi.advanceTimersByTimeAsync(30_000);
+    // The watcher sends one bounce_detected per path; a project-save rescan during the live event's
+    // stabilization replaces it with a fromScan one, and no live event follows.
+    const takePath = h.pathOf('Bounces/Lead Vox take 7.wav');
+    mkdirSync(join(takePath, '..'), { recursive: true });
+    writeFileSync(takePath, take(1.2));
+    utimesSync(takePath, Date.now() / 1000, Date.now() / 1000);
+    h.index('Bounces/Lead Vox take 7.wav');
+    h.insight.handle({ type: 'bounce_detected', filePath: takePath, projectId: 'p1', timestamp: 'x', fromScan: true });
+    await h.settle();
+    expect(h.sent).toHaveLength(1);
+    expect(JSON.stringify(h.sent[0])).toContain('Lead Vox take 7');
+  });
+
   it('treats a take recorded over a scanned file as new', async () => {
     const h = harness();
     const takePath = h.pathOf('Recordings/Lead Vox take 1.wav');

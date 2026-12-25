@@ -8,6 +8,8 @@ import type { MixAnalysis } from '../mixCheck/analysis';
 import type { MixFileRow } from '../mixCheck/mixCheck';
 import type { ReviewVersion } from '../reviewNotes';
 import { matchAgentIntent } from '../../src/lib/agentIntent';
+import { selectNote } from './noteFollowup';
+import { draftNoteReply } from './noteReplyDraft';
 import { formatFollowupHint, recordEvent, deriveHint, routesExactly } from '../../src/lib/proactiveHints';
 
 // Local times, so nothing depends on the machine's time zone.
@@ -206,7 +208,7 @@ describe('follow-up hint after a bounce', () => {
 
   it('reuses a read Studio made in the last 20 s instead of reading again', async () => {
     const t = setup();
-    t.hint.notesObserved('p1', { status: 'read', versions: MAYA });
+    t.hint.notesObserved('p1')({ status: 'read', versions: MAYA });
     t.advance(NOTES_REUSE_MS - 5000);
     await t.bounce();
     expect(t.sent).toHaveLength(1);
@@ -218,7 +220,7 @@ describe('follow-up hint after a bounce', () => {
     let readAt = 0;
     t.reads.mockImplementation(async () => { readAt = t.clock(); return { status: 'read', versions: MAYA }; });
     const observedAt = t.clock();
-    t.hint.notesObserved('p1', { status: 'read', versions: [{ versionId: 'pv-4', versionNumber: 4, notes: [] }] });
+    t.hint.notesObserved('p1')({ status: 'read', versions: [{ versionId: 'pv-4', versionNumber: 4, notes: [] }] });
     await t.bounce();
     expect(t.reads).toHaveBeenCalledTimes(1);
     expect(readAt).toBeGreaterThanOrEqual(observedAt + NOTES_REUSE_MS);
@@ -226,8 +228,8 @@ describe('follow-up hint after a bounce', () => {
   });
 
   it('uses a read someone else made while it waited for the floor', async () => {
-    const t = setup({ onSleep: hint => hint.notesObserved('p1', { status: 'read', versions: MAYA }) });
-    t.hint.notesObserved('p1', { status: 'failed', reason: 'offline' });
+    const t = setup({ onSleep: hint => hint.notesObserved('p1')({ status: 'read', versions: MAYA }) });
+    t.hint.notesObserved('p1')({ status: 'failed', reason: 'offline' });
     await t.bounce();
     expect(t.reads).not.toHaveBeenCalled();
     expect(t.sent).toHaveLength(1);
@@ -246,6 +248,63 @@ describe('follow-up hint after a bounce', () => {
     await out.bounce();
     expect(out.sent).toEqual([]);
     expect(out.reads).not.toHaveBeenCalled();
+  });
+
+  it('drops a notes read that lands after reset, so the next account reads its own', async () => {
+    const t = setup();
+    // Account A's read starts, the account switches, then A's answer lands.
+    const landed = t.hint.notesObserved('p1');
+    t.hint.reset();
+    landed({ status: 'read', versions: MAYA });
+    await t.bounce();
+    expect(t.reads).toHaveBeenCalledTimes(1);
+    // A read started after the reset is still reused.
+    const u = setup();
+    u.hint.reset();
+    u.hint.notesObserved('p1')({ status: 'read', versions: MAYA });
+    await u.bounce();
+    expect(u.reads).not.toHaveBeenCalled();
+    expect(u.sent).toHaveLength(1);
+  });
+
+  it('matches the measured render to the bounce by path, not by name', async () => {
+    // Same name in two folders: note_followup measures the newer Exports file, so the older Bounces one gets no hint.
+    const exportsV5 = `${HOME}/Exports/Glass Harbor Mix v5.wav`;
+    const files = [...BASE_FILES, row('Glass Harbor Mix v5.wav', iso(14, 5)),
+      { ...row('Glass Harbor Mix v5.wav', iso(14, 10)), id: 'exports-v5', file_path: exportsV5 }];
+    const t = setup({ files, hashes: { [exportsV5]: 'c'.repeat(64) } });
+    await t.bounce(V5);
+    expect(t.sent).toEqual([]);
+    await t.bounce(exportsV5);
+    expect(t.sent.map(event => event.filePath)).toEqual([exportsV5]);
+  });
+
+  it('names an author whose reply command routes to this same note when two open-note authors share a first name', async () => {
+    const versions: ReviewVersion[] = [{ versionId: 'pv-3', versionNumber: 3, notes: [] }, { versionId: 'pv-4', versionNumber: 4, notes: [
+      note('c1', 'Maya', 72, iso(13, 30), 'vocal too loud in the chorus'), note('c2', 'Maya Chen', 30, iso(13, 20), 'kick too soft')] }];
+    const t = setup({ notes: { status: 'read', versions } });
+    await t.bounce();
+    expect(t.sent).toHaveLength(1);
+    expect(t.sent[0]).toMatchObject({ author: 'Maya', key: `c1:${NEW_SUM.slice(0, 12)}` });
+    // Details fills "Draft a reply to Maya's note": it routes to author Maya, and draft_note_reply selects Maya's note.
+    const shown = deriveHint(recordEvent([], t.sent[0], 1000), { now: 1000, projects: [{ id: 'p1', project_name: 'Glass Harbor' }], dismissed: new Set(),
+      quiet: { busy: false, approvalPending: false, choicePending: false, inputHasText: false },
+      hasRoute: command => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; } });
+    expect(shown?.command).toBe("Draft a reply to Maya's note");
+    expect(selectNote(versions, 'Maya')).toMatchObject({ author: 'Maya', note: { commentId: 'c1' } });
+    expect(selectNote(versions, 'Maya Chen')).toMatchObject({ author: 'Maya Chen', note: { commentId: 'c2' } });
+    const drafted = await draftNoteReply({ notes: async () => ({ status: 'read', versions }), published: v => (v === 'pv-4' ? PUBLISHED : null),
+      insights: () => createInsightLog({ now: () => at(14, 11) }).snapshot('p1'), projectFiles: () => t.files,
+      hash: async f => (f.endsWith('bounce.wav') ? OLD_SUM : NEW_SUM), probe: async () => ({ durationSeconds: 90 }),
+      measure: async f => (f.endsWith('bounce.wav') ? analysis(-14.2, -1.1) : analysis(-22.16, -9)), current: () => true, now: () => at(14, 11) },
+    { projectName: 'Glass Harbor', author: 'Maya', remote: false });
+    expect(drafted).toMatchObject({ collaborator: 'Maya' });
+    // Two authors who only share a first name are still ambiguous for "Maya", so no hint names one of them as "Maya".
+    const two: ReviewVersion[] = [{ versionId: 'pv-4', versionNumber: 4, notes: [note('a', 'Maya Chen', 72, iso(13, 30), 'x'), note('b', 'Maya Ortiz', 20, iso(13, 20), 'y')] }];
+    expect(selectNote(two, 'Maya')).toMatchObject({ status: 'ambiguous' });
+    const u = setup({ notes: { status: 'read', versions: two } });
+    await u.bounce();
+    expect(u.sent.map(event => event.author)).toEqual(['Maya Chen']);
   });
 
   it('holds off the return digest like any other hint', () => {

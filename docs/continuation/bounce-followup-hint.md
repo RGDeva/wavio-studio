@@ -19,7 +19,7 @@ Details fills "Draft a reply to Maya's note". Nothing runs or is sent until the 
      that lands meanwhile) and reads once through the shared read (`publishedReviewVersions`, through Note
      Insight);
   5. runs `noteFollowup()` itself (no new measuring code; measure is Mix Check's analyser at background
-     priority) and sends `followup_insight` only when it returned measured facts for exactly this file name,
+     priority) and sends `followup_insight` only when it returned measured facts for exactly this file path,
      with loudness or true peak available. One per (project, note commentId, checksum).
 - `electron/main.ts`: creates the pass, feeds it watcher events and Bounce Insight measurements, records
   every published notes read (window `review:listNotes` and the shared read) through `notesSeen`, resets
@@ -34,9 +34,11 @@ Details fills "Draft a reply to Maya's note". Nothing runs or is sent until the 
 
 ## Choices
 
-- Bounce hint interplay: the follow-up replaces the plain bounce hint for the same render. The bounce hint
-  shows first (Bounce Insight is faster), then the follow-up takes its place when it lands. Dismissing the
-  follow-up does not bring the bounce hint back; the bounce numbers stay in the insight log. Priority 4.6:
+- Bounce hint interplay (changed by audit fix M1): the two are never shown together. When Bounce Insight
+  measured the render and found nothing to warn about, the follow-up replaces the plain bounce hint when it
+  lands, and dismissing it does not bring the bounce hint back. When the measurement found clipping, a
+  true peak over -1 dBTP or a Delivery Check failure, or the render was not measured, the bounce hint stays
+  and goes first; the follow-up is offered once the bounce hint is dismissed or answered. Priority 4.6:
   above the note hint (same note, no measurement) and the bounce hint, below a clipped take. Any hint
   newer than a digest replaces it (slice 16/17 M2 rule), and this one also holds off a new digest in main.
 - Not logged: no new insight log kind, so `recent_insights`, `next_fixes` and the phone are unchanged.
@@ -83,9 +85,31 @@ DIGEST-HINT, FIX-LIST, NOTE-HINT and MASTER-HINT unchanged. `FOLLOWUP-BOUNCE ...
 3. Bounce a new, quieter full mix into the project's Bounces folder under a new name (WAV or AIFF).
 4. Expect the "New bounce" hint first, then within about half a minute the line
    "<file> after <name>'s note at 1:12: that section is N.N LU quieter than vN. Draft a reply?"
-   in place of it. Click it: the input reads "Draft a reply to <name>'s note" and the picker points at the project.
+   in place of it (a clipping or over-ceiling master keeps its bounce hint first; dismiss it to see the line). Click it: the input reads "Draft a reply to <name>'s note" and the picker points at the project.
 5. Send it and check the draft carries the same LU figure. Ask "Did I address <name>'s note?" for the same numbers.
 6. Save the DAW project (rescan) and re-export the same bytes: no second line. Quit and relaunch: no line for
    the existing render. Export a stem: no line. Bounce a mono version of a stereo publish: the line carries
    "(format changed, mono and stereo)".
 7. Sign out and back in: nothing from the old session reappears.
+
+## Audit fixes (slice 18/19 audit)
+
+- M1 (`src/lib/proactiveHints.ts` deriveHint, `measuredClean`): a follow-up replaces the bounce hint only
+  when that bounce's measurement found no problem (no delivery failure, no clipped run, true peak at or
+  under -1 dBTP on the shown value). Otherwise the bounce hint keeps the line and the follow-up waits until
+  it is dismissed or answered. An unmeasured bounce is not clean. Test in proactiveFollowupHint.test.ts.
+- L2 (`electron/takeReview/takeInsight.ts`): `fromScan` on `bounce_detected`, added for this slice, changed
+  Take Insight: a take bounced into an export folder whose only event came from a rescan was marked
+  preexisting and never measured (the watcher sends one `bounce_detected` per path, and a project-save
+  rescan can replace the live one while it stabilizes). Take Insight now ignores `fromScan` on
+  `bounce_detected` and treats only a scanned `dependency_found` as already on disk, its pre-slice-19
+  behaviour. Bounce Insight, Stem Insight, the bounce hint, ActivityPage and the return digest never read it.
+- L3: the hint is sent only when "Draft a reply to <author>'s note" selects the same note; with note
+  selection's exact-name rule (noteFollowup.ts selectNote) "Maya" next to "Maya Chen" resolves to Maya.
+- L4 (`notesObserved`): now `notesObserved(projectId)` is called when a read starts and returns the
+  function to call with its answer; an answer that lands after `reset()` (account switch,
+  clearDesktopSession) is dropped. `electron/main.ts` notesSeen uses it.
+- L5: `FollowupFacts` carries `newerFilePath` (never shown), and the hint compares paths, so a same-named
+  render in another folder never borrows this bounce's numbers.
+- Tests: followupHint.test.ts 26 (3 new), proactiveFollowupHint.test.ts 14 (1 new), takeInsight.test.ts 15
+  (1 new), noteReplyDraft.test.ts 14 (3 new), replyDraftIntent.test.ts 26 (11 rows, 1 test new).

@@ -86,6 +86,29 @@ describe('note follow-up hint', () => {
     expect(hint(after, { now: T + 9000, dismissed: new Set([shown!.id]) })).toBeNull();
   });
 
+  it('never hides a bounce hint whose measurement found a problem: the bounce goes first, the follow-up after it is dismissed', () => {
+    const master = '/Users/sam/Music/Glass Harbor/Bounces/Glass Harbor Master.wav';
+    const bounce = { type: 'bounce_detected', projectId: 'p1', filePath: master, role: 'master' };
+    const delivery = { preset: 'distribution', checks: 9, fails: ['clipping (290 runs)', 'true peak (+0.4 dBTP, limit -1.0)'] };
+    const measured = { type: BOUNCE_INSIGHT_TYPE, projectId: 'p1', filePath: master, fileName: 'Glass Harbor Master.wav', integratedLufs: -9.84, truePeakDbtp: 0.38, clipRuns: 312, delivery };
+    const after = feed([[bounce, T], [measured, T + 3000], [followup({ filePath: master, fileName: 'Glass Harbor Master.wav', loudnessDeltaLu: 0.2 }), T + 9000]]);
+    const shown = hint(after, { now: T + 9000 });
+    expect(shown?.id).toBe(`bounce:${master}`);
+    expect(shown?.text).toMatch(/true peak \+0\.4 dBTP \(over -1 dBTP\)\. Delivery \(distribution\): 2 of 9 checks fail/);
+    // Once the producer dismissed (or answered) the bounce hint, the follow-up is offered.
+    expect(hint(after, { now: T + 9000, dismissed: new Set([`bounce:${master}`]) })?.id).toBe('followup:p1:c1:bbbbbbbbbbbb');
+    // Clipping alone, or a true peak over the ceiling alone, counts too.
+    for (const problem of [{ clipRuns: 3, truePeakDbtp: -3 }, { clipRuns: 0, truePeakDbtp: -0.94 }]) {
+      const events = feed([[bounce, T], [{ ...measured, delivery: undefined, ...problem }, T + 3000], [followup({ filePath: master }), T + 9000]]);
+      expect(hint(events, { now: T + 9000 })?.id).toBe(`bounce:${master}`);
+    }
+    // A bounce not measured yet says nothing is fine, so it is not replaced either.
+    expect(hint(feed([[bounce, T], [followup({ filePath: master }), T + 9000]]), { now: T + 9000 })?.id).toBe(`bounce:${master}`);
+    // A clean measurement at exactly the ceiling (shown as -1.0) is replaced.
+    const clean = feed([[bounce, T], [{ ...measured, delivery: undefined, clipRuns: 0, truePeakDbtp: -1.04 }, T + 3000], [followup({ filePath: master }), T + 9000]]);
+    expect(hint(clean, { now: T + 9000 })?.id).toBe('followup:p1:c1:bbbbbbbbbbbb');
+  });
+
   it('leaves the bounce hint of another render alone', () => {
     const other = '/Users/sam/Music/Glass Harbor/Bounces/Glass Harbor Mix v6.wav';
     const events = feed([[{ type: 'bounce_detected', projectId: 'p1', filePath: other, role: 'mix' }, T], [followup(), T + 100]]);

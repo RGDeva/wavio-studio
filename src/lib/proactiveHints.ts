@@ -576,7 +576,21 @@ function latestBurst(events: HintEvent[]): HintEvent[] {
   return burst;
 }
 
-type Candidate = { priority: number; at: number; hint: ProactiveHint };
+// `problems` only on a bounce hint: true unless that bounce was measured and the measurement found
+// nothing (see measuredClean). A follow-up replaces only a clean bounce hint (deriveHint).
+type Candidate = { priority: number; at: number; hint: ProactiveHint; problems?: boolean };
+
+/**
+ * True when Studio measured the bounce and found nothing the bounce hint would warn about: no delivery
+ * failure, no clipped run and a true peak at or under the -1 dBTP ceiling (decided on the shown value,
+ * as formatBounceMeasurement does). An unmeasured bounce is not clean: nothing says it is fine.
+ */
+export function measuredClean(insight: HintEvent['insight']): boolean {
+  if (!insight) return false;
+  if (insight.delivery && insight.delivery.fails.length) return false;
+  if (Math.max(0, Math.round(insight.clipRuns)) > 0) return false;
+  return Number(one(insight.truePeakDbtp)) <= TRUE_PEAK_CEILING_DBTP;
+}
 
 /**
  * The newest measurement for this bounce event: same project, and the same version or file.
@@ -625,7 +639,7 @@ function candidateFor(event: HintEvent, names: Map<string, string>, hasRoute: (c
     // check is the more useful click. Each falls back to the next when the composer cannot route it.
     const command = deliverRoutes ? deliver! : compareRoutes ? compare! : CHECK_MIX_COMMAND;
     // Same id either way, so a dismissal or an answer covers the plain and the measured wording alike.
-    return { priority: PRIORITY.bounce, at: event.receivedAt, hint: {
+    return { priority: PRIORITY.bounce, at: event.receivedAt, problems: !measuredClean(insight), hint: {
       id: `bounce:${event.filePath}`,
       projectId: known,
       text: measuredText,
@@ -784,11 +798,23 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
     .filter(event => now - event.receivedAt <= EXPIRE_MS)
     .map(event => ({ event, row: candidateFor(event, names, options.hasRoute, insights) }))
     .filter((item): item is { event: HintEvent; row: Candidate } => !!item.row);
-  // A follow-up replaces the plain bounce hint for the same render: one line about that bounce, never
-  // two. Dismissing the follow-up does not bring the plain hint back; its numbers are in the insight log.
-  const followedUp = new Set(offered.filter(item => item.event.type === FOLLOWUP_INSIGHT_TYPE).map(item => `bounce:${item.event.filePath}`));
+  // A follow-up and the bounce hint for the same render are never shown as two lines at once:
+  //   - When Studio measured that bounce and found nothing (measuredClean), the follow-up replaces the
+  //     plain bounce hint, and dismissing the follow-up does not bring it back: it had nothing to warn about.
+  //   - Otherwise (clipping, a true peak over the ceiling, a Delivery Check failure, or not measured) the
+  //     bounce hint stays and goes first, and the follow-up waits until the bounce hint is dismissed or
+  //     answered. A reply nudge never hides a render that would be sent back.
+  const bounceRows = new Map(offered.filter(item => item.event.type === 'bounce_detected').map(item => [item.row.hint.id, item.row]));
+  const hidden = new Set<string>();
+  for (const item of offered) {
+    if (item.event.type !== FOLLOWUP_INSIGHT_TYPE) continue;
+    const bounceId = `bounce:${item.event.filePath}`;
+    const bounce = bounceRows.get(bounceId);
+    if (bounce?.problems && !options.dismissed.has(bounceId)) hidden.add(item.row.hint.id);
+    else hidden.add(bounceId);
+  }
   const candidates = offered.map(item => item.row)
-    .filter(row => !followedUp.has(row.hint.id) && !options.dismissed.has(row.hint.id));
+    .filter(row => !hidden.has(row.hint.id) && !options.dismissed.has(row.hint.id));
   // The digest outranks only what was already there when it arrived; a fresher hint of any kind wins.
   const freshest = Math.max(-Infinity, ...candidates.filter(row => !row.hint.id.startsWith('digest:')).map(row => row.at));
   return candidates
