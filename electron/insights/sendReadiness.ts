@@ -305,7 +305,7 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
    * prepare_send_package. A callback, as note_followup's onSelected, so the answer itself never carries a path.
    */
   onRender?: (render: { filePath: string; fileName: string; checksum: string | null }) => void;
-}): Promise<{ summary: string; evidence: string[]; items: ReadinessItem[]; ready: boolean; collaborator?: string;
+}): Promise<{ summary: string; evidence: string[]; items: ReadinessItem[]; ready: boolean; next: string[]; collaborator?: string;
   /** The headline, one line per item and the honesty lines, exactly as the summary words them. */
   checklist: string[] } | Failure> {
   const { projectName, remote } = input;
@@ -518,5 +518,5 @@ export async function sendReadiness(deps: SendReadinessDeps, input: {
     ...next.map(command => `next | ${command}`),
   ];
   input.onRender?.({ filePath: render.file_path, fileName, checksum: readable ? checksum : null });
-  return { summary, evidence, items, ready, ...(collaborator ? { collaborator } : {}), checklist: [head, ...lines, NOT_CLAIMED, NOT_SENT] };
+  return { summary, evidence, items, ready, next, ...(collaborator ? { collaborator } : {}), checklist: [head, ...lines, NOT_CLAIMED, NOT_SENT] };
 }

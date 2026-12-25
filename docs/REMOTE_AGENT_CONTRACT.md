@@ -68,7 +68,7 @@ Payload:
   `list_recent_projects`, `project_summary`, `missing_dependencies`, `cross_daw_blockers`,
   `collaborator_activity`, `list_unresolved_comments`, `link_listener_analytics`, `download_activity`,
   `find_samples`, `check_plugin_recipe`, `check_mix`, `compare_mix_to_reference`, `review_takes`,
-  `compare_mix_versions`, `check_delivery`, `check_stems`, `preview_session_report`, `recent_insights`, `next_fixes`, `note_followup`, `draft_note_reply`, `send_readiness` (the list is `REMOTE_READ_ONLY_TOOLS` in
+  `compare_mix_versions`, `check_delivery`, `check_stems`, `preview_session_report`, `recent_insights`, `next_fixes`, `note_followup`, `draft_note_reply`, `send_readiness`, `project_changes` (the list is `REMOTE_READ_ONLY_TOOLS` in
   `electron/remoteReceiver.ts`). `preview_session_report` answers the phone with a `verified`
   receipt whose evidence is the report's lines; no approval token is made for a phone.
   `recent_insights` ("What did Wavi notice?") answers from Studio's in-memory log of the bounce,
@@ -84,11 +84,18 @@ Payload:
   `draft_note_reply` ("Draft a reply to Maya's note") words that follow-up as a short reply from measured
   facts only and returns it in the summary, with "Draft only. Wavi didn't send it."; nothing is posted and
   the phone receipt has no `draft` field (the desktop's Copy action is desktop-only). Names only.
+  `next_fixes`, `note_followup`, `send_readiness` and `project_changes` receipts may carry `nextCommands` (the next
+  commands Studio offers, matcher-confirmed); read suggestions from that field only, never from summary or evidence text.
   `send_readiness` ("Is v5 ready to send to Maya?", label "Send Check") answers with the newest full render's
   checklist (levels, open notes on the newest published version, missing items on the last save Studio read,
   whether that file was published from this Studio), each item checked or "not checked" with the reason. It sends
   and publishes nothing; the phone receipt has file and collaborator names only, no paths, no checksum prefixes
   and no play command.
+  `project_changes` ("What changed in Glass Harbor?", "What changed since I published?", label "What Changed")
+  answers with what Studio recorded or measured since a published version: new renders (the newest measured
+  against the published file over the whole file), open collaborator notes on that version and newer ones, and
+  other indexed files modified after the publish. Without Studio's publish record for that version, renders and
+  files are "not checked". It writes nothing; the phone receipt has names only, no paths and no checksum prefixes.
 - Refused with `requires_desktop` (never executed): `create_private_link`,
   `prepare_fl_studio_package`, `open_in_ableton`, `find_room_contribution`, `play_section`, `run_workflow`,
   `export_plugin_recipe`, `write_session_report`, `prepare_send_package`. The first, second, `export_plugin_recipe`,

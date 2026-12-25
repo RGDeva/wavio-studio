@@ -357,6 +357,10 @@ async function generateIn(base: string): Promise<Generated> {
   await run('send_readiness.wrong_version', 'send_readiness', { ...p1, version: '9' });
   await run('send_readiness.not_found', 'send_readiness', p2);
   await run('send_readiness.unavailable', 'send_readiness', p1, { executor: 'bare' });
+  await run('project_changes.success', 'project_changes', p1);
+  await run('project_changes.wrong_version', 'project_changes', { ...p1, version: '9' });
+  await run('project_changes.not_found', 'project_changes', p2);
+  await run('project_changes.unavailable', 'project_changes', p1, { executor: 'bare' });
   const maya = await run('prepare_send_package.maya_preview', 'prepare_send_package', { ...p1, author: 'Maya', version: '5' });
   await run('prepare_send_package.wrong_project_token', 'prepare_send_package', { ...p2, approvalToken: maya.approval.token });
   await run('prepare_send_package.maya_confirmed', 'prepare_send_package', { ...p1, approvalToken: maya.approval.token });

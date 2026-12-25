@@ -97,6 +97,8 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'draft_note_reply',
   // A checklist before sending the newest render; names only, sends and publishes nothing.
   'send_readiness',
+  // What Studio recorded or measured since a published version; names only, writes nothing.
+  'project_changes',
   // The phone reads the report text only: the executor answers a remote preview without an approval token.
   'preview_session_report',
 ]);
@@ -131,7 +133,7 @@ export const REMOTE_TOOL_LABELS: Readonly<Record<string, string>> = {
   compare_mix_to_reference: 'Reference Compare', review_takes: 'Take Review', compare_mix_versions: 'Mix Version Compare',
   check_delivery: 'Delivery Check', check_stems: 'Stem Check', preview_session_report: 'Session Report Preview',
   recent_insights: 'Recent Insights', next_fixes: 'Fix List', note_followup: 'Note Follow-up',
-  draft_note_reply: 'Reply Draft', send_readiness: 'Send Check',
+  draft_note_reply: 'Reply Draft', send_readiness: 'Send Check', project_changes: 'What Changed',
 };
 
 /**

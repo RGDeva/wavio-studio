@@ -130,6 +130,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
     object({ projectId, author: text(128), version: { type: 'string', maxLength: 3, pattern: '^[0-9]{1,3}$' } }, ['projectId']),
     object({ projectId, approvalToken: text(128) }),
   ] },
+  project_changes: object({ projectId, version: { type: 'string', maxLength: 3, pattern: '^[0-9]{1,3}$' } }, ['projectId']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -164,6 +165,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'send_readiness' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
     // send_readiness's reads and the reply draft's, then, only after approval, a copy and two text files in Wavi Outbox.
     : tool === 'prepare_send_package' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio', 'write_project_folder']
+    // The published versions and notes, Studio's publish record, the index's modified times and the two renders it measures.
+    : tool === 'project_changes' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

@@ -571,6 +571,67 @@ export function matchNextFixesIntent(command: string): { tool: 'next_fixes'; pro
   return { tool: 'next_fixes', project: target };
 }
 
+// ── Project changes ──
+// "What changed in Glass Harbor?", "What changed since I published?", "What's new since I published v4?":
+// what Studio recorded or measured since a published version (project_changes). "What's new in Glass
+// Harbor?" and "Anything new in this project?" ask for the log of findings and stay recent_insights, a bare
+// "What changed since v4?" keeps its diff_versions route, and anything naming a render, a version or a time
+// ("What changed in the mix since v2?", "What changed since yesterday?") keeps its own tool. Mirrored in the
+// companion's WaviAgentCommand.swift.
+const PROJECT_CHANGED = String.raw`(?:what(?:['’]s| has)? changed|what(?:['’]s| is) different)`;
+const PROJECT_CHANGED_OR_NEW = String.raw`(?:${PROJECT_CHANGED}|what(?:['’]s| is) new)`;
+const SINCE_PUBLISHED = String.raw`since (?:i|we) (?:last )?published(?: it)?|since (?:the )?(?:last publish|last published version|published version)`;
+const PROJECT_OF = String.raw`(?: (?:of|in|on|for) (.+))?`;
+const PUBLISHED_VERSION = String.raw`(?: (?:v ?|version )(\d{1,3}))?`;
+// JS `\b` is ASCII-only even with the `u` flag, so "Mix東京" or "Theó Harbor" would split at the accented or CJK
+// letter. These lookarounds treat any letter, mark, digit or underscore as part of a word, as ICU's `\b` does in
+// the companion's WaviAgentCommand.swift, so both matchers read the same names.
+const WORD_START = String.raw`(?<![\p{L}\p{M}\p{N}_])`;
+const WORD_END = String.raw`(?![\p{L}\p{M}\p{N}_])`;
+const NOT_A_CHANGES_PROJECT = new RegExp(String.raw`${WORD_START}(?:since|between|mix|master|bounce|render|mixdown|premaster|stems?|takes?|versions?|v ?\d+)${WORD_END}`, 'iu');
+const DETERMINER_START = new RegExp(String.raw`^(?:this|that|the|my|our|your|a|an|it|its|his|her|their)${WORD_END}`, 'iu');
+
+/**
+ * The project a "what changed" or "what's new" question names, or null when the words name something that is
+ * not a project: a render, a version, a time, a collaborator's note, a DAW, a platform, an audio file, or a
+ * phrase starting with "the", "my" and the like. "This project" and its kin mean the selected project.
+ */
+export function changesTarget(target: string | undefined): { project?: string } | null {
+  const said = target?.trim();
+  if (!said || /^(?:this|the|my|our|current) (?:project|session)$/i.test(said)) return {};
+  if (DETERMINER_START.test(said)) return null;
+  if (NOT_A_FIX_LIST_PROJECT.some(pattern => pattern.test(said))) return null;
+  if (NOT_A_CHANGES_PROJECT.test(said)) return null;
+  return { project: said };
+}
+
+export function matchProjectChangesIntent(command: string): { tool: 'project_changes'; project?: string; version?: string } | null {
+  let m: RegExpExecArray | null;
+  let target: string | undefined;
+  let version: string | undefined;
+  // "with" names a project only next to "since I published": "What changed with Maya?" asks about a person
+  // (collaborator_activity, matched in matchAgentIntent), and the matcher can't tell a name from a project.
+  if ((m = new RegExp(String.raw`^${PROJECT_CHANGED} (?:in|on) (.+?)(?: (?:${SINCE_PUBLISHED})${PUBLISHED_VERSION})?$`, 'iu').exec(command))
+      || (m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} (?:in|on|with) (.+?) (?:${SINCE_PUBLISHED})${PUBLISHED_VERSION}$`, 'iu').exec(command))) {
+    target = m[1];
+    version = m[2] ? String(Number(m[2])) : undefined;
+  } else if ((m = new RegExp(String.raw`^${PROJECT_CHANGED} with (?:this|the|my|our|current) (?:project|session)$`, 'iu').exec(command))) {
+    target = undefined;
+  } else if ((m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} since (?:i|we) (?:last )?published(?: it)?(?: (?:v ?|version )(\d{1,3}))?${PROJECT_OF}$`, 'iu').exec(command))
+      || (m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} since (?:the )?published (?:v ?|version )(\d{1,3})${PROJECT_OF}$`, 'iu').exec(command))
+      || (m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} since (?:v ?|version )(\d{1,3}) was published${PROJECT_OF}$`, 'iu').exec(command))) {
+    version = m[1] ? String(Number(m[1])) : undefined;
+    target = m[2];
+  } else if ((m = new RegExp(String.raw`^${PROJECT_CHANGED_OR_NEW} since (?:the )?(?:last publish|last published version|published version)${PROJECT_OF}$`, 'iu').exec(command))) {
+    target = m[1];
+  } else {
+    return null;
+  }
+  const named = changesTarget(target);
+  if (!named) return null;
+  return { tool: 'project_changes', ...(named.project ? { project: named.project } : {}), ...(version ? { version } : {}) };
+}
+
 // ── Note follow-up ──
 // "Did I address Maya's note?", "Did I fix Maya's note on Glass Harbor?", "What changed since Maya's
 // note?": a collaborator's newest open note against a newer local render, measured. Always names the
@@ -914,6 +975,12 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
     const named = fixList.project ? project(fixList.project)?.replace(/[?!]+$/, '') : undefined;
     return named ? { tool: 'next_fixes', project: named } : { tool: 'next_fixes' };
   }
+  // ── Project changes: what Studio recorded or measured since a published version ──
+  const changes = matchProjectChangesIntent(command);
+  if (changes) {
+    const named = changes.project ? project(changes.project)?.replace(/[?!]+$/, '') : undefined;
+    return { tool: 'project_changes', ...(named ? { project: named } : {}), ...(changes.version ? { fields: { version: changes.version } } : {}) };
+  }
   // ── Recent insights: what Studio's background checks already found this run; measures nothing new ──
   // Anchored so "What's new in the latest mix?" stays a version compare (matched above).
   if ((m = /^what (?:did|has) (?:wavi|you) (?:notice|noticed|find|found|spot|spotted)(?: (?:in|on|for) (.+))?$/i.exec(command))) {
@@ -926,8 +993,21 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
       || /^what (?:happened|changed|did i miss) while i was (?:away|out|gone)$/i.test(command)) {
     return { tool: 'recent_insights' };
   }
+  // "What's new in Glass Harbor?", "Anything new in Glass Harbor?": the same log, for the project named.
+  if ((m = /^what(?:['’]s| is) new (?:in|on|with) (.+)$/i.exec(command)) || (m = /^(?:is there )?anything new (?:in|on|with) (.+)$/i.exec(command))) {
+    const named = changesTarget(m[1]);
+    const projectName = named?.project ? project(named.project)?.replace(/[?!]+$/, '') : undefined;
+    if (projectName) return { tool: 'recent_insights', project: projectName };
+  }
   if (/^what (?:did|have) \p{L}+ (?:and|&) \p{L}+ (?:change|changed|do|done|say|said)(?: .+)?$/iu.test(command)) {
     return { clarify: 'One collaborator at a time. Ask “What did Maya change?”, then ask about the next person.' };
+  }
+  // "What changed with Maya?" asks about a person, never a project named Maya (matchProjectChangesIntent leaves
+  // "with" alone). One word only: "What changed with Glass Harbor?" could be either, so it asks nothing of anyone.
+  if ((m = /^what(?:['’]s| has)? changed with (\p{L}[\p{L}\p{M}.'’-]*)$/iu.exec(command))
+      && !/^(?:you|i|we|it|this|that|us|me|the|my|our|your|a|an|its|their)$/i.test(m[1])) {
+    return PRONOUNS.test(m[1]) ? { tool: 'collaborator_activity', context: 'collaborator' }
+      : { tool: 'collaborator_activity', fields: { author: m[1] } };
   }
   if ((m = /^what (?:did|has) (\p{L}[\p{L}\p{M}.'’-]*(?: \p{L}[\p{L}\p{M}.'’-]*)?) (?:change|changed|do|done|say|said|note|noted|leave|left)(?: (?:on|in|to) (?:this|the) (?:project|version|mix|session))?$/iu.exec(command))
       && !/^(?:you|i|we|it|this|that)$/i.test(m[1])) {
