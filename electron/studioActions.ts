@@ -123,6 +123,7 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   write_session_report: object({ projectId, approvalToken: text(128) }),
   recent_insights: object({ projectId, limit: { type: 'string', maxLength: 2, pattern: '^[1-9][0-9]?$' } }, ['projectId']),
   next_fixes: object({ projectId }),
+  note_followup: object({ projectId, author: text(128) }, ['projectId']),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -149,6 +150,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'recent_insights' ? ['read_studio_insights']
     // The same insight log, plus the published review notes read collaborator_activity uses. Measures nothing.
     : tool === 'next_fixes' ? ['read_studio_insights', 'read_review_notes']
+    // The published review notes, Studio's own publish records, and the two renders it measures.
+    : tool === 'note_followup' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

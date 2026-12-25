@@ -68,7 +68,7 @@ Payload:
   `list_recent_projects`, `project_summary`, `missing_dependencies`, `cross_daw_blockers`,
   `collaborator_activity`, `list_unresolved_comments`, `link_listener_analytics`, `download_activity`,
   `find_samples`, `check_plugin_recipe`, `check_mix`, `compare_mix_to_reference`, `review_takes`,
-  `compare_mix_versions`, `check_delivery`, `check_stems`, `preview_session_report`, `recent_insights`, `next_fixes` (the list is `REMOTE_READ_ONLY_TOOLS` in
+  `compare_mix_versions`, `check_delivery`, `check_stems`, `preview_session_report`, `recent_insights`, `next_fixes`, `note_followup` (the list is `REMOTE_READ_ONLY_TOOLS` in
   `electron/remoteReceiver.ts`). `preview_session_report` answers the phone with a `verified`
   receipt whose evidence is the report's lines; no approval token is made for a phone.
   `recent_insights` ("What did Wavi notice?") answers from Studio's in-memory log of the bounce,
@@ -77,6 +77,10 @@ Payload:
   the log covers only this run of Studio.
   `next_fixes` ("What should I fix next?") ranks that same log and the published review notes into
   at most seven open items by name only; it measures nothing and says when the notes could not be read.
+  `note_followup` ("Did I address Maya's note?") measures the file Studio published the noted version
+  from against a newer local render around the note's moment and answers with file names and numbers
+  only, no paths and no checksum prefixes; the phone never gets a next command (the desktop's
+  "Play from m:ss in <project>" plays on the computer).
 - Refused with `requires_desktop` (never executed): `create_private_link`,
   `prepare_fl_studio_package`, `open_in_ableton`, `find_room_contribution`, `play_section`, `run_workflow`,
   `export_plugin_recipe`, `write_session_report`. The first, second, `export_plugin_recipe` and

@@ -268,6 +268,75 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
     console.log('SAVE-HINT', saved.replace(/\s+/g, ' ').slice(0, 300));
     await win.locator('section[aria-label="Wavi Agent"]').screenshot({ path: path.join(out, '04-missing-hint.png') });
   }
+  // Note follow-up: the producer publishes Glass Harbor from Studio, Maya leaves a note on that published
+  // version, the producer bounces a quieter mix and asks "Did I address Maya's note?". Studio compares the
+  // file it published with the new bounce around the note's moment and reports measurements only.
+  // Last, after the transcript commands and the save, so nothing above changes: uploads and publishing
+  // are off in the mock until this step turns them on (POST /__e2e/sync, harness only).
+  if (!process.env.E2E_SKIP_FOLLOWUP) {
+    const fail = async message => {
+      console.log(message.split(':')[0]);
+      fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error(message);
+    };
+    const harness = async (route, body) => {
+      const res = await fetch(`http://127.0.0.1:${MOCK_PORT}${route}`, { method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer wv_e2e_local_only' }, body: JSON.stringify(body) });
+      return { status: res.status, data: await res.json().catch(() => ({})) };
+    };
+    await harness('/__e2e/sync', { action: 'enable' });
+    // A dedicated preview at the project root (preview.wav or bounce.wav is what a publish uses as its
+    // preview), 90 s so Maya's note at 1:12 falls inside it.
+    fs.writeFileSync(path.join(project, 'bounce.wav'), sineWav(440, 90, 0.5));
+    const projectId = await win.evaluate(async () => (await window.waviAPI.projects.getAll()).find(p => /Glass Harbor/.test(p.project_name))?.id ?? '');
+    // The producer's own steps, through the same IPC the UI buttons use: save a checkpoint so the Live Set
+    // syncs, "Sync This Project", then Publish Version once the set and the preview are synced.
+    let published = null, lastError = '';
+    for (let waited = 0; projectId && !published && waited < 330_000; waited += 5000) {
+      const state = await win.evaluate(async id => {
+        await window.waviAPI.project.saveCheckpoint(id).catch(() => undefined);
+        await window.waviAPI.sync.prioritizeProject(id, { force: true }).catch(() => undefined);
+        const files = await window.waviAPI.files.getByProject(id);
+        const preview = files.find(f => f.file_name === 'bounce.wav');
+        const row = await window.waviAPI.projects.getById(id);
+        return { preview: preview?.sync_status === 'synced' && !!preview.cloud_asset_id, project: !!row?.project_asset_id };
+      }, projectId).catch(e => ({ error: e.message }));
+      if (state.preview && state.project) {
+        const result = await win.evaluate(id => window.waviAPI.project.publishVersion({ localProjectId: id }), projectId).catch(e => ({ error: e.message }));
+        if (result?.versionId) published = result;
+        else lastError = result?.error ?? 'no version';
+      } else lastError = JSON.stringify(state);
+      if (!published) await win.waitForTimeout(5000);
+    }
+    console.log('PUBLISHED', published ? `v${published.versionNumber} ${published.fileCount} files` : `none (${lastError})`);
+    if (!published) await fail(`FOLLOWUP-MISSING: Glass Harbor could not be published through Studio (${lastError})`);
+    const added = await harness('/__e2e/notes', { action: 'add', projectName: 'Glass Harbor', versionId: published.versionId, author: 'Maya',
+      text: 'vocal too loud in the chorus', timestampSeconds: 72 });
+    console.log('FOLLOWUP-NOTE', added.status);
+    // The producer pulls the vocal down and bounces again under a new name: quieter overall, as measured.
+    fs.writeFileSync(path.join(project, 'Bounces', 'Glass Harbor Mix v5.wav'), sineWav(440, 90, 0.2));
+    // Studio indexes it once the size has settled and its metadata is read; the follow-up uses that row.
+    let indexed = false;
+    for (let waited = 0; !indexed && waited < 90_000; waited += 2000) {
+      indexed = await win.evaluate(async id => (await window.waviAPI.files.getByProject(id)).some(f => f.file_name === 'Glass Harbor Mix v5.wav'), projectId).catch(() => false);
+      if (!indexed) await win.waitForTimeout(2000);
+    }
+    const hinted = await win.waitForFunction(sel => /Mix v5\.wav, .*LUFS/.test(document.querySelector(sel)?.textContent ?? ''), AGENT, { timeout: 30000 })
+      .then(() => 'hint shown', e => `no hint (${String(e.message).split('\n')[0].slice(0, 80)})`);
+    console.log('FOLLOWUP-BOUNCE', indexed ? 'indexed' : 'not indexed', hinted);
+    await win.fill('#wavi-agent-input', "Did I address Maya's note?");
+    await win.click('button[aria-label="Run command"]');
+    await win.waitForFunction(sel => /^(Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/
+      .test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? ''), AGENT, { timeout: 60000 }).catch(() => undefined);
+    const followup = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    console.log('FOLLOWUP', followup.slice(0, 700));
+    await win.locator(AGENT).screenshot({ path: path.join(out, '12-note-followup.png') });
+    // Required: a verified receipt with a measured comparison around 1:12, and none of the claims Wavi must not make.
+    const FOLLOWUP = /^Verified\b.*Around 1:12 \(1:00 to 1:24\), Glass Harbor Mix v5\.wav is \d+\.\d LU quieter than bounce\.wav, the file Studio published as v\d+, and its true peak is \d+\.\d dB lower\. Wavi can.t hear individual instruments; listen to confirm\./;
+    if (!FOLLOWUP.test(followup) || /\bis resolved\b|\/Users\/|[\\/]home[\\/]/.test(followup)) await fail(`FOLLOWUP-MISSING: no verified measured receipt, got "${followup.slice(0, 300)}"`);
+  }
   fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
   fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
   if (process.argv[4] !== 'keep') await app.close();

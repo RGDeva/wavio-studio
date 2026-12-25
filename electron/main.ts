@@ -38,6 +38,7 @@ import { findSamplesInLibrary } from './sampleScout/findSamplesRanking';
 import { SAMPLE_LIBRARY_LIMIT } from './sampleScout/libraryQuery';
 import { createPhoneHandoff } from './phoneHandoff';
 import { analyzeMixFileOffThread } from './mixCheck/analysisPool';
+import { probeMixFile } from './mixCheck/analysis';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
@@ -57,7 +58,8 @@ import { transcribeAgentVoice } from './agentLocalVoice';
 import { proactiveSampleSuggestion, sessionContextFromManifest } from './sampleScout/sampleScout';
 import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
-import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion } from './db';
+import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion, recordPublish, getPublishRecord } from './db';
+import { confirmedPublishRecord, type PublishedPreview } from './insights/publishRecord';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
 import { discoverAudioFiles, importDiscoveredFiles, defaultDiscoveryRoots, AUDIO_EXTS as DISCOVERY_AUDIO_EXTS, classifyFolderForImport, describeWatchedFolders, FolderClassification } from './discovery';
@@ -1894,7 +1896,7 @@ function getDecryptedToken(): string | null {
  */
 async function buildPublishManifestBody(localProjectId: string, excludedFileIds: readonly string[] = [], audioOnly = false):
   Promise<{ error: string }
-  | { body: Record<string, unknown>; project: any; previewAutoSelected: boolean; previewName: string | null }> {
+  | { body: Record<string, unknown>; project: any; previewAutoSelected: boolean; previewName: string | null; preview: PublishedPreview | null }> {
   const project = getProjectById(localProjectId) as any;
   if (!project) return { error: 'Project not found locally' };
   if (!project.cloud_id) return { error: 'Project not yet synced to cloud' };
@@ -1977,6 +1979,12 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
     project,
     previewAutoSelected: !previewCandidate,
     previewName: previewCandidate?.file_name ?? null,
+    // The same preview, file and sha256 the body below sends, kept main-side for the publish record.
+    preview: previewCandidate ? {
+      fileId: previewCandidate.id ?? null, fileName: previewCandidate.file_name,
+      relativePath: safeRelativePath(previewCandidate.file_path, projectRoot + path.sep), checksum: previewCandidate.checksum ?? null,
+      filePath: previewCandidate.file_path,
+    } : null,
     body: {
       projectId: project.cloud_id,
       parentVersionId: project.cloud_version_id ?? null,
@@ -2017,9 +2025,44 @@ async function doPublishVersion(opts: { localProjectId: string }) {
 
   const result = await desktopApiPost(token, 'publish-project-version', built.body);
   if (getDecryptedToken() === token && result.versionId && !result.error) {
+    await rememberPublish(opts.localProjectId, built.preview, result, token);
     sendVersionCreated(opts.localProjectId, typeof result.versionId === 'string' ? result.versionId : undefined);
   }
   return result;
+}
+
+/**
+ * The publish record for a version as note_followup reads it: names, the sha256 Studio published and
+ * the file's path inside this project's folder. Null without a signed-in account or a record, and the
+ * path is null when the recorded relative path no longer resolves inside the project folder.
+ */
+function publishedRenderFor(projectId: string, versionId: string) {
+  if (!currentAccountId) return null;
+  const record = getPublishRecord(currentAccountId, projectId, versionId);
+  const project = getProjectById(projectId) as { file_path?: string } | undefined;
+  if (!record || !project?.file_path) return null;
+  const root = path.resolve(path.dirname(project.file_path));
+  const resolved = path.resolve(root, record.preview_relative_path);
+  const inside = resolved.startsWith(root + path.sep);
+  return { versionNumber: record.version_number, fileName: record.preview_file_name, checksum: record.preview_checksum,
+    publishedAt: record.published_at, filePath: inside ? resolved : null };
+}
+
+/**
+ * Records which local file a confirmed publish was made from (insights/publishRecord.ts), for the
+ * signed-in account only, and only while the preview still hashes to the sha256 the manifest sent.
+ * Best effort: a failed write costs note_followup its comparison, never the publish.
+ */
+async function rememberPublish(localProjectId: string, preview: PublishedPreview | null, result: unknown, token: string) {
+  const accountId = currentAccountId;
+  let record: Awaited<ReturnType<typeof confirmedPublishRecord>> = null;
+  try {
+    record = await confirmedPublishRecord({ accountId, projectId: localProjectId, preview, result, now: Date.now(),
+      hash: filePath => fileChecksum(filePath).catch(() => null) });
+  } catch (e) { mainLog(`[publish] record check failed: ${(e as Error)?.message}`); }
+  // The hash took time: the account must still be the one that published.
+  if (!record || getDecryptedToken() !== token || currentAccountId !== accountId) return;
+  try { recordPublish(record); } catch (e) { mainLog(`[publish] record failed: ${(e as Error)?.message}`); }
 }
 
 ipcMain.handle('project:publishVersion', (_e, opts: { localProjectId: string }) => doPublishVersion(opts));
@@ -2075,6 +2118,7 @@ async function createLocalProjectLink(opts: {
     versionId = (published as any).versionId;
     if (!versionId) return { error: 'Published version was not confirmed' };
     previewName = built.previewName;
+    if (getDecryptedToken() === token) await rememberPublish(opts.projectId, built.preview, published, token);
   }
   if (getDecryptedToken() !== token) return { error: 'Session changed while publishing.', reason: 'stale-session' };
   if (!opts.projectVersionId) sendVersionCreated(opts.projectId, versionId);
@@ -2130,7 +2174,7 @@ async function createLocalProjectLink(opts: {
   return { trackingId: created.item.trackingId, linkUrl, versionId: created.item.projectVersionId };
 }
 
-type ScopedLinkPlan = { body: Record<string, unknown>; previewName: string | null; fingerprint: string; files: ManifestEntry[] };
+type ScopedLinkPlan = { body: Record<string, unknown>; previewName: string | null; preview: PublishedPreview | null; fingerprint: string; files: ManifestEntry[] };
 
 async function planPrivateLink(projectId: string): Promise<(ScopedLinkPlan & { summary: string }) | { status: 'unavailable'; reason: string }> {
   const excluded = getProjectShareExclusions(projectId);
@@ -2139,7 +2183,7 @@ async function planPrivateLink(projectId: string): Promise<(ScopedLinkPlan & { s
   const files = built.body.files as ManifestEntry[];
   const fingerprint = JSON.stringify([built.body.projectId, built.body.parentVersionId, built.body.previewAssetId,
     files.map(file => JSON.stringify(file)).sort()]);
-  return { body: built.body, files, fingerprint, previewName: built.previewName,
+  return { body: built.body, files, fingerprint, previewName: built.previewName, preview: built.preview,
     summary: `Files: ${files.map(file => file.fileName).join(', ')}.` };
 }
 
@@ -2488,6 +2532,7 @@ const publishedReviewVersions = (projectId: string) =>
   noteInsight.observe(projectId, reviewNotes.publishedNotes(projectId), answer => Array.isArray(answer) ? answer : null);
 // Return digest: one quiet hint when the producer comes back to a project with open fixes. It reads
 // the fix list exactly as next_fixes does (insight log plus the notes read above) and measures nothing.
+// That notes read is a real request, so returnDigest.ts keeps the window poll's 20 s per-project floor.
 const returnDigest = createReturnDigest({
   now: () => Date.now(),
   session: agentSession,
@@ -2543,6 +2588,14 @@ const agentCommand = createAgentCommandExecutor({
     takeReview: { projectFiles: id => getFilesByProject(id) as MixFileRow[] },
     // Mix Version Compare measures two of this project's indexed renders, one after the other.
     mixVersions: { projectFiles: id => getFilesByProject(id) as MixFileRow[] },
+    // Note follow-up: the file Studio published a version from (its own publish record, signed-in
+    // account only, resolved inside the project folder) and the same analyser over one stretch.
+    noteFollowup: {
+      published: (projectId, versionId) => publishedRenderFor(projectId, versionId),
+      hash: async filePath => fileChecksum(filePath).catch(() => null),
+      probe: filePath => probeMixFile(filePath),
+      measure: (filePath, window) => analyzeMixFileOffThread(filePath, { ...window, priority: 'user' }),
+    },
     manifest: agentManifest,
     // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.
     recipes: createRecipeService({

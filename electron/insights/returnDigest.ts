@@ -3,9 +3,10 @@
  * still has open items on its fix list.
  *
  * Read-only and built from the same answer as "What should I fix next?": the insight log and the
- * published review notes read, ranked by collectFixes (nextFixes.ts). It measures nothing, makes no
- * request of its own beyond the notes read next_fixes already makes, and runs only when the project
- * shown in the composer changes, never on a timer.
+ * published review notes read, ranked by collectFixes (nextFixes.ts). It measures nothing and runs only
+ * when the project shown in the composer changes, never on a timer. Each check does read the published
+ * review notes (the same GET next_fixes makes), so it keeps the window poll's floor: a project is not
+ * checked again within DIGEST_READ_FLOOR_MS of its last check, however often the producer switches.
  *
  * Gating, in this order:
  *   - signed in;
@@ -13,6 +14,7 @@
  *   - no digest shown for this project yet this run (cleared on sign out and account switch);
  *   - no other proactive hint sent for this project in the last DIGEST_QUIET_MS, so the digest never
  *     stacks on a hint the producer is still reading (a master hint, a note hint);
+ *   - the project's fix list was not read for a digest in the last DIGEST_READ_FLOOR_MS;
  *   - the fix list is not empty.
  * A digest that is held back by the quiet window, an empty list, a switch away while the list was read
  * or a session change is not counted, so the next return can still show one.
@@ -25,6 +27,11 @@ import type { CollectedFixes } from './nextFixes';
 export const RETURN_DIGEST_TYPE = 'return_digest';
 /** A digest never lands within this long of another proactive hint for the same project. */
 export const DIGEST_QUIET_MS = 60_000;
+/**
+ * No project's notes are read for a digest twice within this long: the window poll's per-project floor
+ * (REVIEW_POLL_BASE_MS in src/lib/reviewNotePollSchedule.ts), so switching A to B to A adds no reads.
+ */
+export const DIGEST_READ_FLOOR_MS = 20_000;
 
 export type ReturnDigestEvent = {
   type: typeof RETURN_DIGEST_TYPE;
@@ -69,6 +76,8 @@ export function createReturnDigest(deps: ReturnDigestDeps) {
   // Projects that got their digest this run. Only reset() clears it.
   const done = new Set<string>();
   const lastHint = new Map<string, number>();
+  // When each project's fix list was last read for a digest, for the read floor.
+  const lastRead = new Map<string, number>();
   let generation = 0;
 
   const quiet = (projectId: string) => {
@@ -79,6 +88,9 @@ export function createReturnDigest(deps: ReturnDigestDeps) {
   async function check(projectId: string): Promise<void> {
     const session = deps.session();
     if (!session || done.has(projectId) || !quiet(projectId)) return;
+    const readAt = lastRead.get(projectId);
+    if (readAt !== undefined && deps.now() - readAt < DIGEST_READ_FLOOR_MS) return;
+    lastRead.set(projectId, deps.now());
     const started = generation;
     let collected: CollectedFixes | null;
     try {
@@ -113,6 +125,7 @@ export function createReturnDigest(deps: ReturnDigestDeps) {
       shown = null;
       done.clear();
       lastHint.clear();
+      lastRead.clear();
     },
   };
 }

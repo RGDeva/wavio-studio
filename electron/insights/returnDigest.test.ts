@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createInsightLog } from './insightLog';
 import { collectFixes, nextFixesReceipt, offerNextCommands, readNotes, type CollectedFixes, type NotesAnswer } from './nextFixes';
-import { createReturnDigest, digestFromFixes, hintProject, DIGEST_QUIET_MS, RETURN_DIGEST_TYPE, type ReturnDigestEvent } from './returnDigest';
+import { createReturnDigest, digestFromFixes, hintProject, DIGEST_QUIET_MS, DIGEST_READ_FLOOR_MS, RETURN_DIGEST_TYPE, type ReturnDigestEvent } from './returnDigest';
+import { REVIEW_POLL_BASE_MS } from '../../src/lib/reviewNotePollSchedule';
 import { FIX_LIST_COMMAND, formatReturnDigest, routesExactly } from '../../src/lib/proactiveHints';
 import { matchAgentIntent } from '../../src/lib/agentIntent';
 
@@ -96,6 +97,7 @@ describe('return digest gating', () => {
     expect(g.sent).toEqual([]);
     items = await glassHarbor();
     await g.digest.shown('p2');
+    g.advance(DIGEST_READ_FLOOR_MS);
     await g.digest.shown('p1');
     expect(g.sent.map(event => event.projectId)).toEqual(['p1']);
   });
@@ -155,6 +157,7 @@ describe('return digest gating', () => {
     await pending;
     expect(g.sent).toEqual([]);
     slow = false;
+    g.advance(DIGEST_READ_FLOOR_MS);
     await g.digest.shown('p1');
     expect(g.sent.map(event => event.projectId)).toEqual(['p1']);
   });
@@ -196,14 +199,33 @@ describe('return digest gating', () => {
     let fail = true;
     const log = vi.fn();
     const sent: ReturnDigestEvent[] = [];
-    const digest = createReturnDigest({ now: () => NOW, session: () => 's', log, send: event => sent.push(event),
+    let clock = NOW;
+    const digest = createReturnDigest({ now: () => clock, session: () => 's', log, send: event => sent.push(event),
       collect: async () => { if (fail) throw new Error('boom'); return glassHarbor(); } });
     await digest.shown('p1');
     expect(sent).toEqual([]);
     expect(log).toHaveBeenCalledWith(expect.stringContaining('boom'));
     fail = false;
     await digest.shown(null);
+    clock += DIGEST_READ_FLOOR_MS;
     await digest.shown('p1');
     expect(sent).toHaveLength(1);
+  });
+
+  it('keeps the window poll\u2019s 20 s floor per project: quick switches back and forth read each project once', async () => {
+    expect(DIGEST_READ_FLOOR_MS).toBe(REVIEW_POLL_BASE_MS);
+    const g = gate({ collect: async () => EMPTY });
+    await g.digest.shown('p1');
+    await g.digest.shown('p2');
+    g.advance(5_000);
+    await g.digest.shown('p1');
+    await g.digest.shown('p2');
+    g.advance(DIGEST_READ_FLOOR_MS - 5_000 - 1);
+    await g.digest.shown('p1');
+    expect(g.collect.mock.calls).toEqual([['p1'], ['p2']]);
+    g.advance(1);
+    await g.digest.shown('p2');
+    await g.digest.shown('p1');
+    expect(g.collect.mock.calls).toEqual([['p1'], ['p2'], ['p2'], ['p1']]);
   });
 });

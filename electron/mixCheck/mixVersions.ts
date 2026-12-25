@@ -403,6 +403,9 @@ export function versusSummary(d: Pick<VersionDeltas, 'integratedLu' | 'truePeakD
   return `${loudness}, ${peak}`;
 }
 
+/** "44100 Hz 16-bit stereo": the format words of the "Format changed" sentence, shared with note_followup. */
+export const formatLabel = (a: MixAnalysis) => `${a.format.sampleRate} Hz ${a.format.bitDepth}-bit ${a.format.channels === 1 ? 'mono' : 'stereo'}`;
+
 /** One plain sentence per measurement, newer against older. */
 export function detailSentences(la: string, lb: string, to: MixAnalysis, from: MixAnalysis, d: VersionDeltas): string[] {
   const out: string[] = [];
@@ -432,8 +435,7 @@ export function detailSentences(la: string, lb: string, to: MixAnalysis, from: M
       ? `Stereo correlation went from ${two(rb)} to ${two(ra)} (${d.correlation < 0 ? 'wider' : 'narrower'} image).`
       : `Stereo correlation is about the same (${two(rb)} and ${two(ra)}).`);
   }
-  const fmt = (a: MixAnalysis) => `${a.format.sampleRate} Hz ${a.format.bitDepth}-bit ${a.format.channels === 1 ? 'mono' : 'stereo'}`;
-  if (fmt(to) !== fmt(from)) out.push(`Format changed from ${fmt(from)} to ${fmt(to)}.`);
+  if (formatLabel(to) !== formatLabel(from)) out.push(`Format changed from ${formatLabel(from)} to ${formatLabel(to)}.`);
   return out;
 }
 

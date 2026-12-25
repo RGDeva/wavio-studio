@@ -285,6 +285,28 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
     `);
   } catch { /* backfill is best-effort */ }
 
+  // ── Publish records: which local file each version Studio published was made from ──
+  // Written only after the server confirms a publish (doPublishVersion, createLocalProjectLink), so
+  // note_followup (insights/noteFollowup.ts) can tell which local render a collaborator heard and
+  // check that the file on disk still hashes the same before measuring it. The server's review-note
+  // read carries no audio identity, so this is the only honest link from a published version to a
+  // local file. Per account: rows are read only for the signed-in account and never leave main
+  // except as file names. Every column is in the CREATE (see the links.account_id note above).
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS publish_records (
+      account_id            TEXT NOT NULL,
+      version_id            TEXT NOT NULL,
+      project_id            TEXT NOT NULL,
+      version_number        INTEGER,
+      preview_file_id       TEXT,
+      preview_relative_path TEXT NOT NULL,
+      preview_file_name     TEXT NOT NULL,
+      preview_checksum      TEXT NOT NULL,
+      published_at          TEXT NOT NULL,
+      PRIMARY KEY (account_id, version_id)
+    )
+  `);
+
   // ── Restored projects — recipient-side Project Link restore tracking ─────
   // Stores every project that was received via a Project Link share.
   // Never overwrites the owner's original version — collaboration is one-way
@@ -695,6 +717,39 @@ export function getLinksForAccount(accountId: string): Array<LinkRecord & { proj
     WHERE l.account_id = ?
     ORDER BY l.created_at DESC
   `).all(accountId) as Array<LinkRecord & { project_name: string | null }>;
+}
+
+export interface PublishRecord {
+  account_id: string;
+  version_id: string;
+  project_id: string;
+  version_number: number | null;
+  preview_file_id: string | null;
+  /** Relative to the project folder, as the publish manifest sent it. Main process only. */
+  preview_relative_path: string;
+  preview_file_name: string;
+  /** The sha256 Studio sent for the preview file in the publish manifest. */
+  preview_checksum: string;
+  published_at: string;
+}
+
+/**
+ * Remembers which local file a confirmed publish used as its preview. A version id is immutable on
+ * the server, so a second confirmation of the same version (an "already up to date" publish) keeps
+ * the first record instead of moving its time.
+ */
+export function recordPublish(record: PublishRecord): void {
+  db.prepare(`
+    INSERT OR IGNORE INTO publish_records (account_id, version_id, project_id, version_number, preview_file_id, preview_relative_path, preview_file_name, preview_checksum, published_at)
+    VALUES (@account_id, @version_id, @project_id, @version_number, @preview_file_id, @preview_relative_path, @preview_file_name, @preview_checksum, @published_at)
+  `).run(record);
+}
+
+/** The publish record for one version of one project, for the signed-in account only. */
+export function getPublishRecord(accountId: string, projectId: string, versionId: string): PublishRecord | null {
+  return (db.prepare(
+    'SELECT * FROM publish_records WHERE account_id = ? AND project_id = ? AND version_id = ?'
+  ).get(accountId, projectId, versionId) as PublishRecord | undefined) ?? null;
 }
 
 /** Legacy rows with no owning account — preserved, segregated, ownership-unknown. */

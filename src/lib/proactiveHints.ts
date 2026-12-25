@@ -190,9 +190,11 @@ export const playFromCommand = (position: string, project?: string) => `Play fro
 // Collaborator notes 4.5: a person is waiting on an answer about a mix they were sent, and the hint
 // comes from a poll, not from something the producer just did, so it has no burst to wait for and
 // would otherwise sit behind every local event until it expires. A clipped take still goes first.
-// A return digest 4.8: it answers the producer's own move back to the project, right now, and main only
-// sends it when no other hint for that project arrived in the last minute, so it never hides a fresh
-// one. It summarizes the older hints still up, so it goes above them. A clipped take still goes first.
+// A return digest 4.8: it answers the producer's own move back to the project, right now, and summarizes
+// the older hints still up, so it goes above them. Main holds it back while a hint for that project is
+// less than a minute old, but that only covers hints that came before it: any hint that arrives after
+// the digest (any kind, any project) replaces it (deriveHint), so a new note from a collaborator is never
+// hidden behind a welcome-back line. A clipped take still goes first.
 const PRIORITY = { takeClipped: 5, digest: 4.8, notes: 4.5, stems: 4, take: 3.5, bounce: 3, version: 2, missing: 1, samples: 0 } as const;
 
 // A DAW render or save writes several files within a few seconds. Wait until the
@@ -694,9 +696,12 @@ export function deriveHint(events: HintEvent[], options: DeriveOptions): Proacti
   const candidates = [...burst, ...samples]
     .filter(event => now - event.receivedAt <= EXPIRE_MS)
     .map(event => candidateFor(event, names, options.hasRoute, insights))
-    .filter((row): row is Candidate => !!row && !options.dismissed.has(row.hint.id))
-    .sort((a, b) => b.priority - a.priority || b.at - a.at);
-  return candidates[0]?.hint ?? null;
+    .filter((row): row is Candidate => !!row && !options.dismissed.has(row.hint.id));
+  // The digest outranks only what was already there when it arrived; a fresher hint of any kind wins.
+  const freshest = Math.max(-Infinity, ...candidates.filter(row => !row.hint.id.startsWith('digest:')).map(row => row.at));
+  return candidates
+    .filter(row => !row.hint.id.startsWith('digest:') || row.at >= freshest)
+    .sort((a, b) => b.priority - a.priority || b.at - a.at)[0]?.hint ?? null;
 }
 
 /** When the derived hint can next change on its own (settling ends or a hint expires), so the composer can re-check. */
