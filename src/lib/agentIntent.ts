@@ -571,6 +571,40 @@ export function matchNextFixesIntent(command: string): { tool: 'next_fixes'; pro
   return { tool: 'next_fixes', project: target };
 }
 
+// ── Note follow-up ──
+// "Did I address Maya's note?", "Did I fix Maya's note on Glass Harbor?", "What changed since Maya's
+// note?": a collaborator's newest open note against a newer local render, measured. Always names the
+// author or a pronoun and the word note, comment or feedback, so "What did Maya say?" and "What did
+// Maya change?" stay collaborator_activity, "Show the open notes" stays list_unresolved_comments and
+// "What should I fix next?" stays next_fixes. Mirrored in the companion's WaviAgentCommand.swift.
+const FOLLOWUP_NAME = String.raw`(\p{L}[\p{L}\p{M}.-]*(?: \p{L}[\p{L}\p{M}.-]*)?)`;
+const FOLLOWUP_NOTE = String.raw`(?:last |latest |newest |most recent )?(?:review )?(?:note|comment|feedback)`;
+const FOLLOWUP_PROJECT = String.raw`(?: (?:on|in|for) (.+?))?`;
+const FOLLOWUP_PATTERNS = [
+  new RegExp(String.raw`^(?:did|have) (?:i|we) (?:address|addressed|fix|fixed|handle|handled|deal with|dealt with|take care of|taken care of|sort out|sorted out|get to|got to) ${FOLLOWUP_NAME}['’]s ${FOLLOWUP_NOTE}${FOLLOWUP_PROJECT}$`, 'iu'),
+  new RegExp(String.raw`^what(?:['’]s| has| have)? changed since ${FOLLOWUP_NAME}['’]s ${FOLLOWUP_NOTE}${FOLLOWUP_PROJECT}$`, 'iu'),
+];
+const FOLLOWUP_PRONOUNS = [
+  /^(?:did|have) (?:i|we) (?:address|addressed|fix|fixed|handle|handled|deal with|dealt with|take care of|taken care of|sort out|sorted out|get to|got to) (?:her|his|their) (?:last |latest |newest |most recent )?(?:review )?(?:note|comment|feedback)$/i,
+  /^what(?:['’]s| has| have)? changed since (?:her|his|their) (?:last |latest |newest |most recent )?(?:review )?(?:note|comment|feedback)$/i,
+];
+
+/** Note follow-up: the author as said and, when one is named, the raw project. Null when the sentence is not one. */
+export function matchNoteFollowupIntent(command: string): { tool: 'note_followup'; author?: string; project?: string; pronoun?: true } | null {
+  if (FOLLOWUP_PRONOUNS.some(pattern => pattern.test(command))) return { tool: 'note_followup', pronoun: true };
+  for (const pattern of FOLLOWUP_PATTERNS) {
+    const m = pattern.exec(command);
+    if (!m) continue;
+    const author = m[1].trim();
+    // "Did I fix my note" or "this note" names nobody; "the mix's note" is not a collaborator.
+    if (/^(?:i|we|you|my|our|your|the|this|that|it|the mix|the song|the track)$/i.test(author)) return null;
+    const target = m[2]?.trim();
+    if (!target || /^(?:this|the|my|current) (?:project|song|track|mix|session)$/i.test(target)) return { tool: 'note_followup', author };
+    return { tool: 'note_followup', author, project: target };
+  }
+  return null;
+}
+
 export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
@@ -684,6 +718,14 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
       || /^what(?:['’]s| is) in this (?:project|session)$/i.test(command)
       || /^(?:session|project) summary$/i.test(command)) {
     return { tool: 'project_summary' };
+  }
+  // ── Note follow-up: a collaborator's newest open note against a newer local render, measured ──
+  const followup = matchNoteFollowupIntent(command);
+  if (followup) {
+    if (followup.pronoun) return { tool: 'note_followup', context: 'collaborator' };
+    // A question mark is the question, not part of the project name, as for the fix list below.
+    const named = followup.project ? project(followup.project)?.replace(/[?!]+$/, '') : undefined;
+    return named ? { tool: 'note_followup', project: named, fields: { author: followup.author! } } : { tool: 'note_followup', fields: { author: followup.author! } };
   }
   // ── Fix list: ranks what Studio already measured or read this run; measures nothing new ──
   // Before recent insights: "What's left" asks for a to-do list, "What's new" for a log of findings.

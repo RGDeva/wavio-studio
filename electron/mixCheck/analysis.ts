@@ -41,6 +41,13 @@ export interface MixAnalysisOptions {
   maxDurationSeconds?: number;
   /** Frames decoded per step. Smaller values only matter to tests. */
   chunkFrames?: number;
+  /**
+   * Measure only this stretch of the file, in seconds from its start. Both are clamped to the file,
+   * so a window past the end measures what is there. Every measurement then describes the window,
+   * and `window` on the result says which stretch it was. Unset measures the whole file.
+   */
+  startSeconds?: number;
+  endSeconds?: number;
 }
 
 export interface BandEnergy {
@@ -101,6 +108,11 @@ export interface MixAnalysis {
   levels?: LevelStats;
   /** Silence at the start and end and the level of the last 50 ms. Optional for the same reason as `levels`. */
   edges?: EdgeStats;
+  /**
+   * Set only when a stretch was asked for (startSeconds or endSeconds): the stretch actually measured
+   * after clamping to the file. `format` still describes the whole file.
+   */
+  window?: { startSeconds: number; endSeconds: number };
   notes: string[];
 }
 
@@ -470,6 +482,12 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
     return unsupported(`This render is ${Math.round(durationSeconds / 60)} minutes long. Mix Check measures files up to ${Math.round(maxDuration / 60)} minutes.`);
   }
   const notes = [...layout.notes];
+  // A section: the same measurements over a stretch of the file. Clamped to the file, never extended.
+  const windowed = options.startSeconds !== undefined || options.endSeconds !== undefined;
+  const startFrame = Math.min(frames, Math.max(0, Math.round((options.startSeconds ?? 0) * sampleRate)));
+  const endFrame = Math.min(frames, Math.max(startFrame, Math.round((options.endSeconds ?? durationSeconds) * sampleRate)));
+  const measuredFrames = windowed ? endFrame - startFrame : frames;
+  const firstFrame = windowed ? startFrame : 0;
   const chunkFrames = Math.max(1, Math.floor(options.chunkFrames ?? DEFAULT_CHUNK_FRAMES));
   const frameBytes = layout.bytesPerSample * channels;
 
@@ -626,9 +644,9 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
     });
   };
 
-  for (let done = 0; done < frames; done += chunkFrames) {
-    const count = Math.min(chunkFrames, frames - done);
-    const buffer = await reader.read(layout.dataOffset + done * frameBytes, count * frameBytes);
+  for (let done = 0; done < measuredFrames; done += chunkFrames) {
+    const count = Math.min(chunkFrames, measuredFrames - done);
+    const buffer = await reader.read(layout.dataOffset + (firstFrame + done) * frameBytes, count * frameBytes);
     const complete = Math.floor(buffer.length / frameBytes);
     if (complete === 0) break;
     nonFinite += decodeChunk(buffer, layout, complete, samples);
@@ -703,11 +721,12 @@ async function analyze(reader: Reader, options: MixAnalysisOptions): Promise<Mix
       oversampling: TRUE_PEAK_OVERSAMPLING,
     },
     clipping: { clippedSamples, clipRuns },
-    dcOffset: sums.map(sum => (frames ? sum / Math.max(1, globalFrame) : 0)),
+    dcOffset: sums.map(sum => (measuredFrames ? sum / Math.max(1, globalFrame) : 0)),
     stereo,
     bands,
     levels,
     edges,
+    ...(windowed ? { window: { startSeconds: startFrame / sampleRate, endSeconds: endFrame / sampleRate } } : {}),
     notes,
   };
 }
@@ -766,6 +785,37 @@ export async function analyzeMixBuffer(buffer: Buffer, options: MixAnalysisOptio
 function tooLarge(size: number, maxBytes: number): MixAnalysisFailure {
   const mb = (bytes: number) => Math.round(bytes / (1024 * 1024));
   return unsupported(`This file is ${mb(size)} MB. Mix Check measures files up to ${mb(maxBytes)} MB.`);
+}
+
+/**
+ * Reads only the header of a WAV or AIFF render: its length, rate and channels. Nothing is decoded.
+ * Used to clamp a section to both files before measuring them (insights/noteFollowup.ts).
+ */
+export async function probeMixFile(filePath: string): Promise<{ durationSeconds: number; sampleRate: number; channels: number } | MixAnalysisFailure> {
+  let handle: fs.FileHandle | null = null;
+  try {
+    const stat = await fs.stat(filePath);
+    if (!stat.isFile()) return { status: 'unavailable', reason: 'The indexed path is not a file on disk.' };
+    handle = await fs.open(filePath, 'r');
+    const open = handle;
+    const layout = await parseContainer({
+      size: stat.size,
+      read: async (offset, length) => {
+        const bytes = Math.max(0, Math.min(length, stat.size - offset));
+        const buffer = Buffer.alloc(bytes);
+        const { bytesRead } = bytes ? await open.read(buffer, 0, bytes, offset) : { bytesRead: 0 };
+        return buffer.subarray(0, bytesRead);
+      },
+    });
+    if ('status' in layout) return layout;
+    if (layout.sampleRate <= 0) return unsupported('This file declares a sample rate of 0 Hz.');
+    return { durationSeconds: layout.frames / layout.sampleRate, sampleRate: layout.sampleRate, channels: layout.channels };
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    return { status: 'unavailable', reason: code === 'ENOENT' ? 'The file is not on disk any more.' : 'The file could not be read.' };
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
 }
 
 /**

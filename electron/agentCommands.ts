@@ -18,6 +18,7 @@ import { buildSessionReport } from './sessionReport/sessionReport';
 import { planReportTarget, sha256, writeReportFile, NOTES_FOLDER } from './sessionReport/reportFile';
 import { MAX_PER_PROJECT, recentInsightsReceipt, type InsightSnapshot } from './insights/insightLog';
 import { MAX_FIXES, collectFixes, nextFixesReceipt, offerNextCommands, readNotes } from './insights/nextFixes';
+import { noteFollowup, type NoteFollowupDeps } from './insights/noteFollowup';
 
 /** Receipts are read by people: "Dec 24, 2026, 6:08 AM" rather than an ISO string. Unparseable input is shown as-is. */
 export function readableTime(value: string): string {
@@ -49,7 +50,8 @@ export type AgentCommand = 'find_latest_version' | 'find_stem' | 'create_private
   | 'check_stems'
   | 'preview_session_report' | 'write_session_report'
   | 'recent_insights'
-  | 'next_fixes';
+  | 'next_fixes'
+  | 'note_followup';
 
 export type AgentCommandResult =
   | { status: 'verified'; receipt: { tool: AgentCommand; projectId: string; summary: string; evidence: string[]; filePath?: string;
@@ -152,12 +154,22 @@ interface CommandDependencies {
    * next command only when this routes it exactly. Untrusted: its answer is compared, never run.
    */
   matchIntent?: (text: string) => Promise<unknown>;
+  /**
+   * note_followup (insights/noteFollowup.ts): the publish record of a published version (main-side,
+   * signed-in account only), a sha256 of a file, and Mix Check's analyser over one stretch. Read-only.
+   */
+  noteFollowup?: {
+    published: (projectId: string, versionId: string) => ReturnType<NoteFollowupDeps['published']>;
+    hash: NoteFollowupDeps['hash'];
+    probe: NoteFollowupDeps['probe'];
+    measure: NoteFollowupDeps['measure'];
+  };
   now?: () => number;
 }
 
 const INTELLIGENCE_TOOLS = new Set<AgentCommand>(['project_summary', 'missing_dependencies', 'cross_daw_blockers', 'collaborator_activity']);
 /** Reads about Studio itself rather than actions on a project, so a summary never lists them as the last thing done. */
-const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes']);
+const NOT_ACTIONS = new Set<AgentCommand>([...INTELLIGENCE_TOOLS, 'recent_insights', 'next_fixes', 'note_followup']);
 /** Verified receipts this Studio session produced, newest first, so a summary can name the last real action. */
 const RECENT_ACTION_LIMIT = 10;
 
@@ -226,6 +238,25 @@ export function createAgentCommandExecutor(deps: CommandDependencies) {
       const result = nextFixesReceipt(project.name, { shown: offered.items, total: collected.items.length,
         notChecked: collected.notChecked, unchecked: offered.unchecked }, now());
       return receipt(result.summary, result.evidence);
+    }
+    if (tool === 'note_followup') {
+      // Read-only: the collaborator's newest open note, the file Studio published that version from
+      // (still hashing the same) and a newer local render, measured over the note's stretch.
+      const followup = deps.noteFollowup;
+      if (!followup || !deps.insights || !deps.mixCheck) return { status: 'unavailable', reason: 'Note follow-up is unavailable.' };
+      const { reviewVersions, insights, mixCheck } = deps;
+      const result = await noteFollowup({
+        notes: () => readNotes(reviewVersions && (() => reviewVersions(projectId))),
+        published: versionId => followup.published(projectId, versionId),
+        insights: () => insights(projectId),
+        projectFiles: () => mixCheck.projectFiles(projectId),
+        hash: followup.hash, probe: followup.probe, measure: followup.measure,
+        matchIntent: deps.matchIntent,
+        current: () => deps.session() === session,
+        now,
+      }, { projectName: project.name, author: typeof args.author === 'string' ? args.author : undefined, remote: context.remote === true });
+      if ('status' in result) return result;
+      return { status: 'verified', receipt: { tool, projectId, summary: result.summary, evidence: result.evidence, collaborator: result.collaborator } };
     }
     if (INTELLIGENCE_TOOLS.has(tool)) {
       const fromIntelligence = (result: ReturnType<typeof missingDependencies>): AgentCommandResult =>

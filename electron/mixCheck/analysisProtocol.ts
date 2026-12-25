@@ -24,6 +24,11 @@ export function sanitizeAnalysisOptions(options: unknown): MixAnalysisOptions {
     const value = source[key];
     if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key] = value;
   }
+  // A section may start at 0 s, so these two accept zero; the analyser clamps them to the file.
+  for (const key of ['startSeconds', 'endSeconds'] as const) {
+    const value = source[key];
+    if (typeof value === 'number' && Number.isFinite(value) && value >= 0) out[key] = value;
+  }
   return out;
 }
 

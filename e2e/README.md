@@ -38,7 +38,16 @@ line, for example “Back on Glass Harbor: 3 things open, most urgent: Glass Har
 hint, so the switch is retried for up to about two minutes; the run fails with `DIGEST-HINT-MISSING` when none
 appears; pressing it prints `DIGEST-DETAILS-FILL` with the filled “What should I fix next?”, then the input is
 cleared and the digest dismissed without running anything; skip with `E2E_SKIP_DIGEST=1`; not one of the 28
-transcript commands, which then run with Glass Harbor picked and give the same counts), `app.log`. The added note is real data for the later commands too, so
+transcript commands, which then run with Glass Harbor picked and give the same counts), `12-note-followup.png`
+(last, after the commands and the save: the run turns the mock's uploads and publishing on through the harness-only
+`POST /__e2e/sync`, writes a 90 s `bounce.wav` preview at the project root, saves a checkpoint and asks Sync This
+Project through the same IPC the buttons use until the Live Set and `bounce.wav` are synced, then calls Publish
+Version (`project:publishVersion`, the real publish path; printed as `PUBLISHED vN M files`). Maya's note at 1:12 is
+added to that published version by the `versionId` the publish answered, a quieter 90 s `Glass Harbor Mix v5.wav`
+is bounced into Bounces, the run waits until Studio has indexed it (printed as `FOLLOWUP-BOUNCE`, with whether its bounce hint showed, which is not required), and “Did I address Maya's note?” is sent; the receipt is printed as `FOLLOWUP`, and the
+run fails with `FOLLOWUP-MISSING` unless it is a verified, measured comparison around 1:12 (1:00 to 1:24) of the
+new mix against `bounce.wav` with the “listen to confirm” line, and no path or resolved claim; skip with
+`E2E_SKIP_FOLLOWUP=1`; not one of the 28 transcript commands), `app.log`. The added note is real data for the later commands too, so
 “What did Maya and Jordan change?” and “Summarize this session.” now mention Maya's note on v3. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 

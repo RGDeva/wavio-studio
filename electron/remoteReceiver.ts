@@ -91,6 +91,8 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'recent_insights',
   // A ranked fix list from that log and the published review notes; names only, measures nothing.
   'next_fixes',
+  // A collaborator's newest open note against a newer local render, measured; names only, no paths.
+  'note_followup',
   // The phone reads the report text only: the executor answers a remote preview without an approval token.
   'preview_session_report',
 ]);
@@ -123,7 +125,7 @@ export const REMOTE_TOOL_LABELS: Readonly<Record<string, string>> = {
   find_samples: 'Sample Scout', check_plugin_recipe: 'Plugin Recipe Check', check_mix: 'Mix Check',
   compare_mix_to_reference: 'Reference Compare', review_takes: 'Take Review', compare_mix_versions: 'Mix Version Compare',
   check_delivery: 'Delivery Check', check_stems: 'Stem Check', preview_session_report: 'Session Report Preview',
-  recent_insights: 'Recent Insights', next_fixes: 'Fix List',
+  recent_insights: 'Recent Insights', next_fixes: 'Fix List', note_followup: 'Note Follow-up',
 };
 
 /**
