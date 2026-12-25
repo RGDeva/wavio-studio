@@ -16,6 +16,7 @@ export default defineConfig({
       'electron/security.test.ts',
       'electron/bridgeSecurity.test.ts',
       'electron/agentCommands.test.ts',
+      'electron/agentReceiptsContract.test.ts',
       'electron/pluginRecipes/recipe.test.ts',
       'src/lib/agentIntent.test.ts',
       'src/lib/proactiveHints.test.ts',
@@ -162,5 +163,7 @@ export default defineConfig({
       'electron/brain/agentActionsV1.test.ts',
     ],
     environment: 'node',
+    // The receipt contract pins TZ to UTC so its clock text is the same on every machine; a worker thread can't change TZ.
+    poolMatchGlobs: [['electron/agentReceiptsContract.test.ts', 'forks']],
   },
 });
