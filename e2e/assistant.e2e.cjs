@@ -474,6 +474,93 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
       console.log('SEND-PACKAGE-NO-HINT', 'outbox copy not indexed, no new bounce, follow-up, stem or take hint');
     }
   }
+  // Slice 32: the composer with more than one real project. Three more folders go in through the app's own addFolders,
+  // copies of the Glass Harbor set named "The Wall", "Master Plan" and "The V5". The composer reads each sentence with
+  // the names it lists, so each receipt must be for the project named; the quote question and the duplicate question
+  // write nothing. Then a folder whose set is "the wall": two projects whose names fold equal (the app keeps one row
+  // per folder), and the composer must ask rather than pick one. Last, so nothing above changes.
+  if (process.env.E2E_SKIP_MULTI_PROJECT !== '1') {
+    const multiFail = async message => {
+      console.log('MULTI-PROJECT-WRONG', message);
+      fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
+      fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
+      await app.close().catch(() => undefined);
+      throw new Error(`MULTI-PROJECT-WRONG: ${message}`);
+    };
+    const projectFolder = (name, folder = `${name} Project`) => {
+      const dir = path.join(home, 'Music', folder);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(path.join(project, 'Glass Harbor.als'), path.join(dir, `${name}.als`));
+      return dir;
+    };
+    const wall = projectFolder('The Wall'), plan = projectFolder('Master Plan'), v5Project = projectFolder('The V5');
+    await addFolders(win, [wall, plan, v5Project]);
+    const PICKER = 'select[aria-label="Command project"]';
+    const pickerNames = () => win.evaluate(sel => [...(document.querySelector(sel)?.options ?? [])].map(option => option.textContent ?? ''), PICKER).catch(() => []);
+    await win.waitForFunction(sel => ['The Wall', 'Master Plan', 'The V5'].every(name => [...(document.querySelector(sel)?.options ?? [])].some(option => option.textContent === name)),
+      PICKER, { timeout: 60000 }).catch(() => undefined);
+    console.log('MULTI-PROJECTS', JSON.stringify(await pickerNames()));
+    const glass = await win.evaluate(sel => [...(document.querySelector(sel)?.options ?? [])].find(option => option.textContent === 'Glass Harbor')?.value ?? '', PICKER).catch(() => '');
+    if (!glass) await multiFail('Glass Harbor is not in the project picker');
+    await win.selectOption(PICKER, glass);
+    const outboxDirs = [project, wall, plan, v5Project];
+    const outboxes = () => outboxDirs.map(dir => fs.existsSync(path.join(dir, 'Wavi Outbox')) ? fs.readdirSync(path.join(dir, 'Wavi Outbox')).length : 0).join(',');
+    // Sends one sentence and waits for its own receipt: every receipt already shown is marked first, so the newest
+    // receipt must be a new, unmarked one whose text is the sentence as sent (a repeated sentence cannot pass on the
+    // previous identical receipt). A timeout fails the run.
+    const send = async command => {
+      await win.evaluate(sel => document.querySelectorAll(`${sel} details li`).forEach(li => li.setAttribute('data-e2e-seen', '')), AGENT);
+      await win.fill('#wavi-agent-input', command);
+      await win.click('button[aria-label="Run command"]');
+      const answered = await win.waitForFunction(([sel, sent]) => {
+        const newest = document.querySelector(`${sel} details li`);
+        return !!newest && !newest.hasAttribute('data-e2e-seen') && newest.querySelector('strong')?.textContent === sent
+          && /^(Verified|Not found|Not available|Failed|Needs detail|Needs choice|Unsupported|Awaiting approval)\b/.test(document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? '');
+      }, [AGENT, command], { timeout: 90000 }).then(() => true, () => false);
+      if (!answered) await multiFail(`${command}: no new receipt for this sentence within 90 s`);
+      const line = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      console.log('MULTI-PROJECT', command, '=>', line.slice(0, 300));
+      transcript.push(`> ${command}\n${line}\n`);
+      if (/\/Users\/|[\\/]home[\\/]/.test(line)) await multiFail(`${command}: the receipt shows a path`);
+      return line;
+    };
+    const expectLine = async (command, pattern) => {
+      const line = await send(command);
+      if (!pattern.test(line)) await multiFail(`${command}: got "${line.slice(0, 300)}"`);
+    };
+    const expectAsked = async (command, pattern) => {
+      const before = outboxes();
+      await expectLine(command, pattern);
+      if (await win.getByRole('button', { name: 'Approve', exact: true }).count()) await multiFail(`${command}: an approval is pending`);
+      if (outboxes() !== before) await multiFail(`${command}: Wavi Outbox changed (${before} to ${outboxes()})`);
+    };
+    await expectLine('What changed in Master Plan?', /^Not found · Master Plan has no published version, so there is nothing to compare against\./);
+    await expectLine('Is "The Wall" ready to send?', /^Not found · No full mix or master of The Wall is indexed\./);
+    await expectLine('What should I fix next in the wall?', /^Verified · Nothing open in The Wall that Wavi has measured this session\./);
+    // Audit fix: a quoted name no project folds to falls back to the accent-free comparison when exactly one matches.
+    await expectLine('What changed in “Máster Plan”?', /^Not found · Master Plan has no published version, so there is nothing to compare against\./);
+    await expectAsked('Prepare the wall for Maya', /^Needs detail · “The Wall” is a project name, but those words could mean something else here\. Put the name in quotes to use that project\.$/);
+    // M1: with "The V5" listed, "the v5" stays version 5 of the selected Glass Harbor.
+    const v5Line = await send('Is the v5 ready to send?');
+    if (/The V5/.test(v5Line) || !/Glass Harbor/.test(v5Line)) await multiFail(`Is the v5 ready to send?: got "${v5Line.slice(0, 300)}"`);
+    await win.locator(AGENT).screenshot({ path: path.join(out, '17-multi-project.png') });
+
+    const wallTwo = projectFolder('the wall', 'Wall Demos Project');
+    outboxDirs.push(wallTwo);
+    await addFolders(win, [wallTwo]);
+    await win.waitForFunction(sel => [...(document.querySelector(sel)?.options ?? [])].filter(option => (option.textContent ?? '').toLowerCase() === 'the wall').length === 2,
+      PICKER, { timeout: 60000 }).catch(() => undefined);
+    const names = await pickerNames();
+    const duplicates = names.filter(name => name.toLowerCase() === 'the wall').length;
+    console.log('MULTI-DUPLICATE', duplicates === 2 ? 'two projects fold to "the wall"' : `only ${duplicates}`, JSON.stringify(names));
+    if (duplicates !== 2) await multiFail(`the app kept ${duplicates} projects named the wall`);
+    await expectAsked('What changed in the wall?', /^Needs detail · More than one project is named “the wall”\. Select it in Wavi Studio, then ask without the name\.$/);
+    await expectAsked('Prepare the wall for Maya', /^Needs detail · More than one project is named “the wall”\./);
+    // Quoted, the name is the project as quoted; the composer finds two and does not pick one.
+    await expectAsked('Is "The Wall" ready to send?', /^Needs detail · That project name did not match a unique indexed project\./);
+    await win.locator(AGENT).screenshot({ path: path.join(out, '18-multi-project-duplicate.png') });
+    console.log('MULTI-PROJECT-PASSED');
+  }
   fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
   fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));
   if (process.argv[4] !== 'keep') await app.close();

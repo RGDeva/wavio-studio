@@ -770,6 +770,30 @@ describe('remote agent_text: a typed sentence read by the desktop matcher', () =
       expect(acks[1].receipt.status).toBe('verified');
       expect(agentCommand).toHaveBeenCalledWith('project_changes', expect.objectContaining({ projectId: 'local' }), { remote: true });
     });
+
+    // Slice 32: the selected project's own name, quoted as typed, folds like the matcher's names (final sigma included),
+    // so it is that project and not "a project other than the one selected".
+    it('reads the selected project quoted with a final sigma as that project', async () => {
+      const agentCommand = vi.fn().mockResolvedValue(verified);
+      const { receiver, acks } = remote({ ...text('What changed in “χαοσ”?'), agentCommand, matchIntent: windowMatcher,
+        projects: [{ ...local, project_name: 'ΧΑΟΣ' }] });
+      await receiver.pollAndExecute();
+      expect(acks[1].receipt.status).toBe('verified');
+      expect(agentCommand).toHaveBeenCalledWith('project_changes', expect.objectContaining({ projectId: 'local' }), { remote: true });
+    });
+
+    // Audit fix: the selected project said without its accents ("cafe" for Café, "strasse" for Straße) is still that
+    // project, as the composer's loose fallback reads it; another project's name is still refused.
+    it('reads the selected project said without its accents as that project', async () => {
+      for (const [sentence, name] of [['What changed in cafe?', 'Café'], ['What changed in “strasse”?', 'Straße']]) {
+        const agentCommand = vi.fn().mockResolvedValue(verified);
+        const { receiver, acks } = remote({ ...text(sentence), agentCommand, matchIntent: windowMatcher,
+          projects: [{ ...local, project_name: name }] });
+        await receiver.pollAndExecute();
+        expect(acks[1].receipt.status, sentence).toBe('verified');
+        expect(agentCommand).toHaveBeenCalledWith('project_changes', expect.objectContaining({ projectId: 'local' }), { remote: true });
+      }
+    });
   });
 
   it('answers not_understood with example sentences and never guesses', async () => {

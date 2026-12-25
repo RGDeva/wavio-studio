@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DUPLICATE_PROJECT_NAME_QUESTION, PROJECT_OR_SELECTED_QUESTION, QUOTE_PROJECT_NAME_QUESTION, WHICH_PROJECT_QUESTION, matchAgentIntent, resolveMeaningAnswer } from './agentIntent';
+import { DUPLICATE_PROJECT_NAME_QUESTION, PROJECT_OR_SELECTED_QUESTION, QUOTE_PROJECT_NAME_QUESTION, WHICH_PROJECT_QUESTION, looseProjectName, matchAgentIntent, resolveAgentProject, resolveAgentProjectId, resolveMeaningAnswer, sendPackageProject } from './agentIntent';
 import type { MeaningChoice } from './agentIntent';
 
 // Slice 31: quoted and listed names in the fix list, project changes, recent insights, send readiness, the send
@@ -231,5 +231,99 @@ describe('cost', () => {
     const elapsed = performance.now() - start;
     // Measured locally at about 35 ms each (the same sentences without slice 31: 9 to 20 ms); generous for CI.
     expect(elapsed).toBeLessThan(1500);
+  });
+});
+
+// Slice 32: the project a routed name runs on is found with the matcher's own fold (foldProjectName), as the companion's
+// WaviStudioCapabilities.commandProjectId now does too (it compared case- and diacritic-insensitively, so "Café" and
+// "Cafe" were ambiguous there and "Cafe" found "Café", while the composer kept them apart).
+describe('the project a name runs on', () => {
+  const projects = [{ id: 'c1', project_name: 'Café' }, { id: 'c2', project_name: 'Cafe' }, { id: 'x1', project_name: 'ΧΑΟΣ' },
+    { id: 's1', project_name: 'Straße' }, { id: 'w1', project_name: 'The Wall' }, { id: 'w2', project_name: 'the wall' }];
+  const names = projects.map(row => row.project_name);
+  const runsOn = (text: string) => {
+    const answer = route(text, names);
+    return answer && 'tool' in answer ? resolveAgentProjectId(answer, projects, '', undefined, '') : answer;
+  };
+
+  it('is found with the matcher fold, the same rule as the companion', () => {
+    expect(runsOn('What changed in Café?')).toBe('c1');
+    expect(runsOn('What changed in Cafe?')).toBe('c2');
+    expect(runsOn('Is \u201cCAF\u00c9\u201d ready to send?')).toBe('c1');
+    // Quoted names keep the spelling as said; the final sigma folds as in the matcher's duplicate check.
+    expect(runsOn('What changed in \u201c\u03c7\u03b1\u03bf\u03c3\u201d?')).toBe('x1');
+    expect(resolveAgentProject('\u03c7\u03b1\u03bf\u03c3', projects)?.id).toBe('x1');
+    // No project folds to "strasse", so the loose fallback finds the one Straße (audit fix).
+    expect(runsOn('What changed in \u201cStrasse\u201d?')).toBe('s1');
+  });
+
+  it('never picks one of two fold-equal projects', () => {
+    expect(route('What changed in the wall?', names)).toEqual({ clarify: DUPLICATE_PROJECT_NAME_QUESTION('the wall') });
+    expect(runsOn('Is \u201cThe Wall\u201d ready to send?')).toBeUndefined();
+  });
+});
+
+// Audit fix (slice 32): when the exact fold finds no project, a name said without its accents (or with ss for ß) finds
+// the one project it loosely equals; an exact match always wins, and two loose matches ask. Mirrored in the companion's
+// KnownNamesAllRoutesTests.aNameWithoutItsAccentsFindsTheOneProject.
+describe('a name said without its accents', () => {
+  const runsOn = (text: string, projects: { id: string; project_name: string }[]) => {
+    const answer = route(text, projects.map(row => row.project_name));
+    if (answer && 'tool' in answer) expect(answer.project, text).toBeTruthy();
+    return answer && 'tool' in answer ? resolveAgentProjectId(answer, projects, '', undefined, '') : answer;
+  };
+  // A second, unrelated project, so a route that names no project cannot fall back to the only one listed.
+  const cafeOnly = [{ id: 'c1', project_name: 'Caf\u00e9' }, { id: 'g1', project_name: 'Glass Harbor' }];
+  const strasseOnly = [{ id: 's1', project_name: 'Stra\u00dfe' }, { id: 'g1', project_name: 'Glass Harbor' }];
+
+  it('finds the one project when nothing matches exactly', () => {
+    for (const text of ['What changed in cafe?', 'Is cafe ready to send?', 'What should I fix next in cafe?', 'Check the mix in cafe.',
+      'What changed in \u201ccafe\u201d?', 'What changed in CAFE?']) {
+      expect(runsOn(text, cafeOnly), text).toBe('c1');
+    }
+    // Decomposed (NFD) as typed on some keyboards, it is the same name.
+    expect(runsOn('What changed in Cafe\u0301?', cafeOnly)).toBe('c1');
+    expect(runsOn('What changed in \u201cstrasse\u201d?', strasseOnly)).toBe('s1');
+    expect(runsOn('What changed in strasse?', strasseOnly)).toBe('s1');
+    expect(resolveAgentProject('cafe.', cafeOnly)?.id).toBe('c1');
+    expect(sendPackageProject('cafe', cafeOnly)?.id).toBe('c1');
+    expect(sendPackageProject('cafe mix', cafeOnly)?.id).toBe('c1');
+    expect(resolveAgentProjectId({ tool: 'prepare_send_package', project: 'cafe' } as never, cafeOnly, '', undefined, '')).toBe('c1');
+  });
+
+  it('lets an exact match win over a loose one, both ways', () => {
+    const both = [{ id: 'c1', project_name: 'Caf\u00e9' }, { id: 'c2', project_name: 'Cafe' }];
+    expect(runsOn('What changed in cafe?', both)).toBe('c2');
+    expect(runsOn('What changed in Cafe?', both)).toBe('c2');
+    expect(runsOn('What changed in Caf\u00e9?', both)).toBe('c1');
+    expect(runsOn('What changed in \u201cCAF\u00c9\u201d?', both)).toBe('c1');
+    expect(sendPackageProject('Cafe', both)?.id).toBe('c2');
+    expect(sendPackageProject('Caf\u00e9 mix', both)?.id).toBe('c1');
+  });
+
+  it('asks when two projects match loosely and none exactly', () => {
+    const two = [{ id: 'c1', project_name: 'Caf\u00e9' }, { id: 'c3', project_name: 'Caf\u00e8' }];
+    expect(runsOn('What changed in \u201ccafe\u201d?', two)).toBeUndefined();
+    expect(resolveAgentProject('cafe', two)).toBeUndefined();
+    // Two loose matches at the send package's suffix step find nothing either ("cafe mix" with two loose "cafe"
+    // projects): the composer asks which project and nothing runs.
+    expect(sendPackageProject('cafe', two)).toBeUndefined();
+    expect(sendPackageProject('cafe mix', two)).toBeUndefined();
+    // Exact still decides when one of them matches exactly.
+    expect(resolveAgentProject('Caf\u00e8', two)?.id).toBe('c3');
+  });
+
+  it('keeps the send package order: said name exact, then loose, then without the suffix', () => {
+    const projects = [{ id: 'g1', project_name: 'Glass Harbor' }, { id: 'm1', project_name: 'Caf\u00e9 Mix' }];
+    // "cafe mix" loosely equals the project "Café Mix", so the suffix step never runs.
+    expect(sendPackageProject('cafe mix', [...projects, { id: 'c1', project_name: 'Caf\u00e9' }])?.id).toBe('m1');
+    expect(sendPackageProject('Glass Harbor mix', projects)?.id).toBe('g1');
+  });
+
+  it('strips accents only, not the vowel signs other scripts write as marks', () => {
+    expect(looseProjectName('Caf\u00e9')).toBe('cafe');
+    expect(looseProjectName('\u1f08\u03b8\u1fc6\u03bd\u03b1\u03b9')).toBe('\u03b1\u03b8\u03b7\u03bd\u03b1\u03b9');
+    expect(looseProjectName('Stra\u00dfe')).toBe('strasse');
+    expect(looseProjectName('\u0915\u0941\u0932')).not.toBe(looseProjectName('\u0915\u0932'));
   });
 });

@@ -57,6 +57,19 @@ under xvfb); skip with `E2E_SKIP_REPLY_DRAFT=1`; not one of the 28 transcript co
 “What did Maya and Jordan change?” and “Summarize this session.” now mention Maya's note on v3. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 
+More than one project (slice 32, last, skip with `E2E_SKIP_MULTI_PROJECT=1`): three more folders go in through
+`addFolders`, copies of the Glass Harbor set named “The Wall”, “Master Plan” and “The V5”, and with Glass Harbor
+picked the composer must answer “What changed in Master Plan?” (not found: Master Plan has no published version),
+`Is "The Wall" ready to send?` (not found: no full mix of The Wall), “What should I fix next in the wall?” (verified,
+nothing open in The Wall), `What changed in “Máster Plan”?` (Master Plan through the accent-free fallback: not found,
+no published version), “Prepare the wall for Maya” (needs detail: put the name in quotes; no Approve, no Wavi
+Outbox anywhere) and “Is the v5 ready to send?” (Glass Harbor's v5, never The V5). Then a folder whose set is “the
+wall” (the app keeps both rows) and “What changed in the wall?” and “Prepare the wall for Maya” must ask which (more
+than one project is named) and the quoted `Is "The Wall" ready to send?` must say the name matched no unique project;
+nothing is written. Each sentence must get a new receipt of its own within 90 s (receipts already shown are marked
+first, so a repeated sentence cannot pass on the previous one). Each line prints `MULTI-PROJECT <command> => <receipt>`; any miss fails with
+`MULTI-PROJECT-WRONG`, else `MULTI-PROJECT-PASSED`. Screenshots `17-multi-project.png`, `18-multi-project-duplicate.png`.
+
 Requirements: Playwright (`require('playwright')`), the Electron binary
 (`node node_modules/electron/install.js` if dependencies were installed with scripts off), and
 better-sqlite3 rebuilt for Electron (`npx electron-rebuild -f -w better-sqlite3`).
@@ -80,6 +93,15 @@ xvfb-run -a node e2e/remote.e2e.cjs "$PWD" /tmp/wavi-remote-e2e
 Output: `remote-transcript.txt` (PASS/FAIL per assertion and the raw command JSON the phone
 read back), `remote-NN-*.png`, `app.log`. Exits 1 on any failed assertion. After “What did Wavi notice?”, the phone queues `send_readiness`; the run requires a verified checklist for the newest Glass Harbor mix (levels, published, “Wavi didn't send or publish anything.”) and checks that the receipt carries names only: no home folder path, no checksum and no play command. Earlier, after the typed share request, the phone types “Prepare the mix for Maya”: the run requires `requires_desktop` for `prepare_send_package` with `waiting_on_desktop`, no token and no path in the receipt, and no `Wavi Outbox` on disk; then it chooses the request under From your phone in the composer, requires the package preview (Awaiting approval) with still nothing on disk, clicks Approve and requires the verified “Prepared ... for Maya in Wavi Outbox. Nothing was sent.” with one package folder. The phone side is
 served on `POST /__e2e/phone`, a test-only path: the real phone endpoints live in the web repo.
+
+Slice 32, before the last revoke: “The Wall” and “Master Plan” folders are added and linked through `daw-sync`. With
+Glass Harbor selected on the phone, `What changed in "The Wall"?` must be asked about (“names a project other than
+the one selected”) exactly like a quoted name no project has, and “What should I fix next in the wall?”, “What changed
+in Master Plan?” and “Prepare the wall for Maya” must be `not_understood`: the phone's sentences are read with the
+selected project's name only. With The Wall selected, “What should I fix next in the wall?” runs the fix list for The
+Wall, “What changed in The Wall?” asks project_changes about it, “What changed in Glass Harbor?” is asked about, and
+“Prepare the wall for Maya” asks for quotes. Nothing runs on the clarify answers, no Wavi Outbox is written and nothing
+is added under From your phone.
 
 ## Companion run
 
@@ -130,6 +152,21 @@ follow-up is then dismissed on the desktop too, and the next `--hint` must show 
 Glass Harbor right now ..." (`DESKTOP-DISMISS v7 follow-up then COMPANION --hint`). Last, a 12-minute 24-bit stereo `Glass Harbor Mix v6.wav` (about 190 MB;
 `E2E_LONG_RENDER_SECONDS` to change, `E2E_SKIP_LONG_RENDER=1` to skip) and “Check my mix” again: it must
 come back verified, not as a timeout.
+
+More than one project (slice 32, after the Quiet Room steps): folders for “The Wall”, “Master Plan”, “The V5”,
+“Café” and “Cafe” are added through `addFolders`, and `--hint Master Plan` makes the harness read the new names. For
+each routed phrase the run checks the route's tool and project and that the one action posted carries that project's
+id: “What changed in Master Plan?”, `Is "The Wall" ready to send?`, “What should I fix next in the wall?”, “What
+changed in Café?” (Café), “What changed in “Cafe”?” (Cafe) and `What changed in “Máster Plan”?` (Master Plan, through
+the accent-free fallback); `What changed in “Cafè”?` loosely equals both Café and Cafe, so it must be
+`error:ambiguous_project` with no action posted. “Prepare the wall for Maya” must ask for quotes, send
+Studio nothing and leave every Wavi Outbox as it was (a following “Confirm send package” finds nothing pending). “Is
+the v5 ready to send?” keeps version 5 and no project: with nothing selected in Studio it asks which project and posts
+nothing; with Glass Harbor picked in the composer (the run waits until Studio's capabilities report it selected) it
+runs there. Then a folder whose set is “the wall”: the unquoted
+phrases naming it ask which (more than one project is named) and send nothing, and the quoted one is
+`error:ambiguous_project` with no action posted; no Wavi Outbox is written in Glass Harbor or any of the new folders.
+Misses print `COMPANION-WRONG multiple projects`.
 
 Each phrase prints `COMPANION <phrase> => <status> | <first line the panel shows>` and, when it reached
 Studio, `COMPANION-TIMING <phrase> <ms>`. A phrase fails when its status, panel text, tool, verified
