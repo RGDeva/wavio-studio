@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowUp, Mic, Square, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
+import { setKnownProjectNames } from '../lib/knownProjectNames';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
 import { BOUNCE_INSIGHT_TYPE, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveTimedHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
@@ -76,13 +77,15 @@ export function AgentComposer() {
   // With one indexed project every command already targets it, so the picker shows that
   // instead of "Choose project" and the producer can see where a command will run.
   const shownProject = target || (projects.length === 1 ? projects[0].id : '');
+  // The listed names, so a scoped measuring phrase can name a project such as "Master Plan" (agentIntent.ts).
+  const projectNames = projects.map(row => row.project_name);
 
   useEffect(() => {
     let mounted = true;
     const refresh = () => {
       const generation = epoch.current;
       return api.projects.getAll().then(rows => {
-        if (mounted && generation === epoch.current) setProjects(rows ?? []);
+        if (mounted && generation === epoch.current) { setProjects(rows ?? []); setKnownProjectNames(rows ?? []); }
       }).catch(() => {});
     };
     const focus = () => inputRef.current?.focus();
@@ -124,7 +127,7 @@ export function AgentComposer() {
       lastRecipe.current = null;
       pinnedSection.current = null;
       recentProject.current = '';
-      setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
+      setReceipts([]); setProjects([]); setKnownProjectNames([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
       setSuggestion(null); dismissedSuggestions.current.clear();
       setHintEvents([]); clearHintDismissals(); setPhoneItems([]);
@@ -336,7 +339,7 @@ export function AgentComposer() {
     }
     const id = ++sequence.current;
     setReceipts(rows => [{ id, text, stages: ['Requested'], caveat }, ...rows.map(row => ({ ...row, choices: undefined })).slice(0, 9)]);
-    const intent = matchAgentIntent(text, !!roomProject && target === roomProject);
+    const intent = matchAgentIntent(text, !!roomProject && target === roomProject, new Date(), projectNames);
     if (intent && 'chooseMeaning' in intent) {
       setInput('');
       setReceipts(rows => rows.map(row => row.id === id ? {
@@ -453,7 +456,7 @@ export function AgentComposer() {
   const quiet = { busy, approvalPending: !!latest?.approval, choicePending: !!latest?.choices, inputHasText: !!input };
   const timedHint = deriveTimedHint(hintEvents, {
     now: hintClock, projects, dismissed: dismissedHints, dismissedAt: companionDismissed, quiet,
-    hasRoute: command => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; },
+    hasRoute: command => { const intent = matchAgentIntent(command, false, new Date(), projectNames); return !!intent && 'tool' in intent; },
   });
   const proactive = timedHint?.hint ?? null;
   const line = pickSuggestion(proactive, suggestion, shownProject, quiet);
@@ -462,12 +465,12 @@ export function AgentComposer() {
     const waitingTimed = deriveTimedHint(hintEvents, {
       now: Date.now(), projects, dismissed: dismissedHints, dismissedAt: companionDismissed,
       quiet: { busy: false, approvalPending: false, choicePending: false, inputHasText: false },
-      hasRoute: text => { const intent = matchAgentIntent(text); return !!intent && 'tool' in intent; },
+      hasRoute: text => { const intent = matchAgentIntent(text, false, new Date(), projectNames); return !!intent && 'tool' in intent; },
     });
     if (!waitingTimed) return;
     const waiting = waitingTimed.hint;
-    const asked = matchAgentIntent(command);
-    const offered = matchAgentIntent(waiting.command);
+    const asked = matchAgentIntent(command, false, new Date(), projectNames);
+    const offered = matchAgentIntent(waiting.command, false, new Date(), projectNames);
     if (asked && offered && 'tool' in asked && 'tool' in offered && asked.tool === offered.tool) {
       dismissHint(waiting.id, waitingTimed.at);
     }

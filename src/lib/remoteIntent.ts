@@ -1,5 +1,6 @@
 import { api } from './api';
 import { matchAgentIntent } from './agentIntent';
+import { knownProjectNames } from './knownProjectNames';
 import { answerCompanionHint, answerDismissHint } from './companionHint';
 import { clearHintDismissals } from './hintDismissalStore';
 import { hintEventTime } from './hintEventTime';
@@ -8,10 +9,11 @@ import { recordEvent, type HintEvent } from './proactiveHints';
 /**
  * Read a phone's typed sentence exactly as the composer reads the same sentence typed in Studio.
  * No pinned Room and no conversation: the phone has neither, so anything that needs them comes
- * back as a question. Main treats this answer as untrusted and re-checks it before running.
+ * back as a question. Main treats this answer as untrusted and re-checks it before running. The project names the
+ * composer last listed go with it, so a listed name such as "Master Plan" is read as the composer reads it.
  */
 export function answerRemoteIntent(text: string, now: Date = new Date()) {
-  return matchAgentIntent(text, false, now);
+  return matchAgentIntent(text, false, now, knownProjectNames());
 }
 
 /** Registered once at startup so Studio Remote can read typed requests whatever page is open. */

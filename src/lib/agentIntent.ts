@@ -877,7 +877,100 @@ function scopedMeasuringRoute(base: string): AgentIntent | null {
   return intent && 'tool' in intent && SCOPED_TOOLS.has(intent.tool) ? intent : null;
 }
 
-export function matchScopedMeasuringIntent(command: string): AgentIntent | null {
+/**
+ * The measuring phrase once the project is known, with what follows the name: nothing, a trailing time word, or
+ * "for"/"on" and the words that say what to measure it for (the same rule as splitScopedMeasuringFor). Null when the
+ * words after the name are anything else, so a name is only taken whole.
+ */
+function scopedMeasuringWithRest(base: string, rest: string): AgentIntent | null {
+  if (!rest || new RegExp(`^${TRAILING_TIME_WORD.source}`, 'iu').test(rest)) return scopedMeasuringRoute(base);
+  const forWords = /^ (?:for|on) (.+)$/iu.exec(rest);
+  if (!forWords || !notAScopedProject(forWords[1].replace(/^(?:the|my) /iu, ''))) return null;
+  const baseIntent = scopedMeasuringRoute(base);
+  return scopedMeasuringRoute(base + rest) ?? (baseIntent?.tool === 'check_mix' ? baseIntent : null);
+}
+
+// "Check the mix in “Master Plan”": a quoted name is the project exactly as quoted, whatever words it holds. The
+// closing quote must end the sentence or be followed by a space, so an apostrophe inside ‘Maya’s Song’ stays in it.
+const QUOTED_SCOPE = / (?:in|for|on) (?:"(.+?)"|“(.+?)”|‘(.+?)’|'(.+?)')(?=$| )/gu;
+
+// How a said name is compared with a listed one: the composer's resolveAgentProject rule (NFKC, case-insensitive).
+const canonicalProjectName = (value: string) => value.normalize('NFKC').toLowerCase().trim();
+
+/** Mirrored in the companion's WaviAgentCommand.swift. */
+export const DUPLICATE_PROJECT_NAME_QUESTION = (name: string) =>
+  `More than one project is named “${name}”. Select it in Wavi Studio, then ask without the name.`;
+
+type ScopedMeasuringMatch = { intent: AgentIntent; asListed: boolean } | MeaningChoice | { clarify: string };
+
+/**
+ * A listed project named after a scope word, read with the names Studio knows. The longest listed name that follows
+ * "in", "for" or "on" and leaves a routed measuring phrase wins, even when it holds measuring or target words ("Master
+ * Plan", "Loud Room", "Spotify Session", "Night for Day"). Two listed projects that both fit ask rather than guess.
+ * A name that is itself a target after "for" or "on" ("Check the mix for Spotify" with a project named Spotify) can
+ * mean either, so the producer chooses.
+ */
+function knownProjectMatch(command: string, knownProjects: readonly string[]): ScopedMeasuringMatch | null {
+  type Candidate = { listed: string; listedIndex: number; said: string; base: string; split: string; rest: string; intent: AgentIntent };
+  const candidates: Candidate[] = [];
+  const listedWords = knownProjects.map(name => name.trim().split(/\s+/u).filter(Boolean));
+  for (const split of command.matchAll(/ (?:in|for|on) /giu)) {
+    const base = command.slice(0, split.index);
+    const saidWords = command.slice(split.index! + split[0].length).split(' ');
+    listedWords.forEach((words, listedIndex) => {
+      if (!words.length || words.length > saidWords.length) return;
+      const said = saidWords.slice(0, words.length).join(' ');
+      if (canonicalProjectName(said) !== canonicalProjectName(words.join(' '))) return;
+      const rest = words.length < saidWords.length ? ' ' + saidWords.slice(words.length).join(' ') : '';
+      const intent = scopedMeasuringWithRest(base, rest);
+      if (intent) candidates.push({ listed: knownProjects[listedIndex].trim(), listedIndex, said, base, split: split[0], rest, intent });
+    });
+  }
+  if (!candidates.length) return null;
+  const longest = Math.max(...candidates.map(candidate => candidate.said.length));
+  const best = candidates.filter(candidate => candidate.said.length === longest);
+  if (new Set(best.map(candidate => candidate.listedIndex)).size > 1) return { clarify: DUPLICATE_PROJECT_NAME_QUESTION(best[0].said) };
+  const chosen = best[best.length - 1];
+  const targetReading = !chosen.rest && /^ (?:for|on) $/iu.test(chosen.split) && notAScopedProject(chosen.said)
+    ? scopedMeasuringRoute(chosen.base + chosen.split + chosen.said) : null;
+  if (targetReading) {
+    return { chooseMeaning: {
+      question: `Did you mean the project “${chosen.listed}”, or ${chosen.said} in the selected project?`,
+      options: [
+        { label: `The project “${chosen.listed}”`, detail: 'Measures that project', command: `${chosen.base}${chosen.split}“${chosen.listed}”`,
+          aliases: ['project', 'the project'] },
+        { label: `${chosen.said} in the selected project`, detail: `Reads “${chosen.said}” as what to check for`,
+          command: `${chosen.base}${chosen.split}${chosen.said} in this project`, aliases: ['selected project', 'this project'] },
+      ],
+    } };
+  }
+  return { intent: { ...chosen.intent, project: chosen.listed }, asListed: true };
+}
+
+function scopedMeasuringMatch(command: string, knownProjects: readonly string[]): ScopedMeasuringMatch | null {
+  for (const quoted of command.matchAll(QUOTED_SCOPE)) {
+    const name = (quoted[1] ?? quoted[2] ?? quoted[3] ?? quoted[4]).trim();
+    if (!name) continue;
+    const intent = scopedMeasuringWithRest(command.slice(0, quoted.index), command.slice(quoted.index! + quoted[0].length));
+    if (intent) return { intent: { ...intent, project: name }, asListed: true };
+  }
+  const known = knownProjects.length ? knownProjectMatch(command, knownProjects) : null;
+  if (known) return known;
+  const intent = heuristicScopedMeasuringIntent(command);
+  return intent ? { intent, asListed: false } : null;
+}
+
+/**
+ * A measuring phrase for a named project. `knownProjects` is the project names Studio lists, when the caller has
+ * them: a quoted name wins, then the longest listed name, then the word rules below (which cannot reach a name that
+ * holds a measuring or target word).
+ */
+export function matchScopedMeasuringIntent(command: string, knownProjects: readonly string[] = []): AgentIntent | MeaningChoice | { clarify: string } | null {
+  const match = scopedMeasuringMatch(command, knownProjects);
+  return match && 'intent' in match ? match.intent : match;
+}
+
+function heuristicScopedMeasuringIntent(command: string): AgentIntent | null {
   const splits = [...command.matchAll(/ (?:in|for|on) /giu)].reverse();
   for (const split of splits) {
     const base = command.slice(0, split.index);
@@ -901,7 +994,12 @@ export function matchScopedMeasuringIntent(command: string): AgentIntent | null 
   return null;
 }
 
-export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date()): AgentIntent | MeaningChoice | { clarify: string } | null {
+/**
+ * `knownProjects`: the project names Studio lists, when the caller has them (the composer, and the window's answers to
+ * main through knownProjectNames.ts). Only the project-scoped measuring phrases read them, so a listed name holding a
+ * measuring or target word ("Master Plan", "Loud Room") can be named there.
+ */
+export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = new Date(), knownProjects: readonly string[] = []): AgentIntent | MeaningChoice | { clarify: string } | null {
   const collapsed = raw.trim().replace(/\s+/g, ' ');
   if (collapsed && containsSelfCorrection(collapsed)) return { clarify: 'You changed course partway through. Say the one request you want.' };
   const trailing = /[.!?]*$/.exec(collapsed)?.[0] ?? '';
@@ -958,9 +1056,13 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   if (takeIntent) return takeIntent;
   // ── A measuring command for a named project, before the unscoped matchers below so "Check the master for
   // distribution in Glass Harbor" keeps the project instead of reading it as part of the preset ──
-  const scopedIntent = matchScopedMeasuringIntent(command);
-  if (scopedIntent) {
-    const named = scopedIntent.project ? project(scopedIntent.project)?.replace(/[?!]+$/, '') : undefined;
+  const scoped = scopedMeasuringMatch(command, knownProjects);
+  if (scoped && !('intent' in scoped)) return scoped;
+  if (scoped) {
+    const scopedIntent = scoped.intent;
+    // A quoted or listed name is the project as written; only a name read from the words keeps the sentence's last
+    // punctuation, as every other named tool's does.
+    const named = !scopedIntent.project ? undefined : scoped.asListed ? scopedIntent.project : project(scopedIntent.project)?.replace(/[?!]+$/, '');
     const { project: _said, ...unscoped } = scopedIntent;
     return named ? { ...unscoped, project: named } : unscoped;
   }

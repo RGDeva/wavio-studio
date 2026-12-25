@@ -34,6 +34,12 @@ const PHRASES = [
     text: /Glass Harbor Mix v5\.wav with Glass Harbor Mix v3\.wav/ },
   { phrase: 'Check my mix in Moonlight Parade', status: 'error:not_found', noAction: true, project: 'Moonlight Parade',
     text: /^Unavailable: No accessible Studio project named “Moonlight Parade”\./ },
+  // Slice 30: the companion reads scoped phrases with the names in Studio's capabilities, so the name comes back as Studio
+  // lists it (the word rules alone would keep "GLASS HARBOR"), and a quoted name is the project exactly as quoted.
+  { phrase: 'Check my mix in GLASS HARBOR', status: 'verified', tool: 'check_mix', valid: true, project: 'Glass Harbor',
+    text: /^Picked Glass Harbor Mix v5\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ },
+  { phrase: 'Check delivery for “Glass Harbor”', status: 'verified', tool: 'check_delivery', valid: true, project: 'Glass Harbor',
+    text: /^Picked Glass Harbor Mix v5\.wav: .*Checked for distribution\./ },
   { phrase: 'What should I fix next?', status: 'verified', tool: 'next_fixes', valid: true, text: /^\d+ things? to fix in Glass Harbor\b.*Maya's note on published v4 \(1:12/,
     // Studio's own next commands from the fix list, in its order (v3's note first, then v4's).
     next: ['What did Maya say?', 'Play from 1:12 in Glass Harbor'] },
