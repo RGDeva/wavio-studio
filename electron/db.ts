@@ -752,6 +752,16 @@ export function getPublishRecord(accountId: string, projectId: string, versionId
   ).get(accountId, projectId, versionId) as PublishRecord | undefined) ?? null;
 }
 
+/**
+ * Publish records of one project whose preview had this sha256, for the signed-in account only, so
+ * send_readiness can say a render is "already published as v4" by content rather than by name.
+ */
+export function getPublishRecordsByChecksum(accountId: string, projectId: string, checksum: string): PublishRecord[] {
+  return db.prepare(
+    'SELECT * FROM publish_records WHERE account_id = ? AND project_id = ? AND preview_checksum = ?'
+  ).all(accountId, projectId, checksum.toLowerCase()) as PublishRecord[];
+}
+
 /** Legacy rows with no owning account — preserved, segregated, ownership-unknown. */
 export function getLegacyUnscopedLinks(): Array<LinkRecord & { project_name: string | null }> {
   return db.prepare(`

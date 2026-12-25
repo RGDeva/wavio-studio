@@ -388,6 +388,33 @@ const DEFAULT_COMMANDS = ['Summarize this session.', 'Which plugins am I missing
         console.log(clip === draft ? 'REPLY-COPIED' : `REPLY-COPY-UNVERIFIED (${clip ? 'clipboard differs' : 'clipboard not readable'})`);
       } else console.log('REPLY-COPY-UNVERIFIED (no Copy button)');
     }
+    // Send check: the newest full render's checklist before it goes to Maya. Read-only and sends nothing;
+    // every line is checked or "not checked" with a reason. Not one of the 28 transcript commands.
+    if (!process.env.E2E_SKIP_SEND_CHECK) {
+      await win.fill('#wavi-agent-input', 'Is Glass Harbor ready to send to Maya?');
+      await win.click('button[aria-label="Run command"]');
+      await win.waitForFunction(sel => {
+        const line = document.querySelector(`${sel} [aria-live="polite"]`)?.textContent ?? '';
+        return /^Verified\b.*Wavi didn.t send or publish anything/.test(line) || /^(Not found|Not available|Failed|Needs detail|Needs choice|Unsupported)\b/.test(line);
+      }, AGENT, { timeout: 120000 }).catch(() => undefined);
+      const checked = (await win.locator(`${AGENT} [aria-live="polite"]`).first().innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      const body = checked.replace(/^Verified \u00b7 /, '');
+      const parts = body.split(/ (?=(?:Levels|Delivery Check \(distribution\)|Collaborator notes|Maya's notes|Missing plugins or files|Published): |Wavi can.t hear individual instruments)/);
+      const items = parts.slice(1).filter(part => !/^Wavi can.t hear/.test(part));
+      console.log('SEND-CHECK', parts[0] || checked.slice(0, 300));
+      for (const item of items) console.log('SEND-CHECK-LINE', item);
+      const next = /Next: (.*)$/.exec(body)?.[1];
+      if (next) console.log('SEND-CHECK-NEXT', next);
+      await win.locator(AGENT).screenshot({ path: path.join(out, '14-send-check.png') });
+      const head = /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check in what Wavi could check, but Wavi couldn.t check .+, so it can.t say it.s ready to send\.| looks ready to send to Maya: every check Wavi ran came back clean\.)$/;
+      const unclean = items.some(item => /^[^:]+: (?:to check|not checked)\./.test(item));
+      if (!/^Verified\b/.test(checked) || !head.test(parts[0] ?? '') || items.length !== 4
+        || !items.some(item => /^Maya's notes: to check\. Maya: \d+ open notes? on published v\d+ \(1:12 /.test(item))
+        || (unclean && /looks ready/.test(parts[0] ?? ''))
+        || /\/Users\/|[\\/]home[\\/]|sha256/.test(checked) || /\b(?:is|was|are) (?:now )?(?:fixed|resolved)\b/i.test(checked.replace(/Wavi can.t hear individual instruments and never says a note is fixed\./, ''))) {
+        await fail(`SEND-CHECK-MISSING: no verified send check for Glass Harbor Mix v5.wav, got "${checked.slice(0, 400)}"`);
+      }
+    }
   }
   fs.writeFileSync(path.join(out, 'transcript.txt'), transcript.join('\n'));
   fs.writeFileSync(path.join(out, 'app.log'), logs.join(''));

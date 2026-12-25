@@ -53,7 +53,7 @@ unless the receipt is verified, the draft carries the LU figure `FOLLOWUP` measu
 than vN”), says “Draft only. Wavi didn't send it.”, ends with the neutral question “What do you think about “vocal too loud in the chorus” now?”, never says “fix”, and has no path or checksum; nothing is sent. The run then clicks
 Copy draft and reads Electron's clipboard in the main process: `REPLY-COPIED` when it holds exactly the draft,
 otherwise `REPLY-COPY-UNVERIFIED` with the reason, which does not fail the run (the clipboard may not be readable
-under xvfb); skip with `E2E_SKIP_REPLY_DRAFT=1`; not one of the 28 transcript commands), `app.log`. The added note is real data for the later commands too, so
+under xvfb); skip with `E2E_SKIP_REPLY_DRAFT=1`; not one of the 28 transcript commands), `14-send-check.png` (right after that, “Is Glass Harbor ready to send to Maya?” is sent; the run prints `SEND-CHECK <summary line>`, one `SEND-CHECK-LINE` per checklist item (levels, Maya's notes, missing plugins or files, published) and `SEND-CHECK-NEXT` with the offered commands, and fails with `SEND-CHECK-MISSING` unless the receipt is verified, is about `Glass Harbor Mix v5.wav`, has a head line that either counts the things to check before sending it to Maya, says what Wavi couldn't check, or (only when every item is clean) says it looks ready, has exactly four item lines with “Maya's notes: to check” naming her open note at 1:12, never says ready next to an item that is to check or not checked, and has no path, checksum or “fixed”/“resolved” claim; nothing is sent or published; skip with `E2E_SKIP_SEND_CHECK=1`; not one of the 28 transcript commands), `app.log`. The added note is real data for the later commands too, so
 “What did Maya and Jordan change?” and “Summarize this session.” now mention Maya's note on v3. Set `E2E_COMMANDS` to commands
 separated by `||` to run others.
 
@@ -78,5 +78,5 @@ xvfb-run -a node e2e/remote.e2e.cjs "$PWD" /tmp/wavi-remote-e2e
 ```
 
 Output: `remote-transcript.txt` (PASS/FAIL per assertion and the raw command JSON the phone
-read back), `remote-NN-*.png`, `app.log`. Exits 1 on any failed assertion. The phone side is
+read back), `remote-NN-*.png`, `app.log`. Exits 1 on any failed assertion. After “What did Wavi notice?”, the phone queues `send_readiness`; the run requires a verified checklist for the newest Glass Harbor mix (levels, published, “Wavi didn't send or publish anything.”) and checks that the receipt carries names only: no home folder path, no checksum and no play command. The phone side is
 served on `POST /__e2e/phone`, a test-only path: the real phone endpoints live in the web repo.

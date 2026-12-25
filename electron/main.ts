@@ -59,7 +59,7 @@ import { transcribeAgentVoice } from './agentLocalVoice';
 import { proactiveSampleSuggestion, sessionContextFromManifest } from './sampleScout/sampleScout';
 import { readDawSessionMetadata, resolvePublishTempo } from './publishTempo';
 import { recordedSharePreview } from './brain/shareHistory';
-import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion, recordPublish, getPublishRecord } from './db';
+import { getConfirmedProjectVersionPair, getProjectShareExclusions, setProjectShareExclusion, recordPublish, getPublishRecord, getPublishRecordsByChecksum } from './db';
 import { confirmedPublishRecord, type PublishedPreview } from './insights/publishRecord';
 import { getAdapterForProject } from './adapters';
 import { safeRelativePath, classifyFileRole, findPreviewCandidate, selectPublishFiles, ManifestEntry } from './adapters/common';
@@ -2641,6 +2641,15 @@ const agentCommand = createAgentCommandExecutor({
       hash: async filePath => fileChecksum(filePath).catch(() => null),
       probe: filePath => probeMixFile(filePath),
       measure: (filePath, window) => analyzeMixFileOffThread(filePath, { ...window, priority: 'user' }),
+    },
+    // Send check: Bounce Insight's measurement of the same bytes when it has one, otherwise the analyser
+    // at background priority (a whole file and the note's stretch), and this account's publish records.
+    sendReadiness: {
+      cachedAnalysis: (filePath, checksum) => bounceInsight.cached(filePath, checksum),
+      analyze: filePath => analyzeMixFileOffThread(filePath, { priority: 'background' }),
+      measure: (filePath, window) => analyzeMixFileOffThread(filePath, { ...window, priority: 'background' }),
+      publishedAs: (projectId, checksum) => (currentAccountId ? getPublishRecordsByChecksum(currentAccountId, projectId, checksum) : [])
+        .map(record => ({ versionNumber: record.version_number, fileName: record.preview_file_name, publishedAt: record.published_at })),
     },
     manifest: agentManifest,
     // Plugin chain recipes: reads the project file; the only write is the approved, verified recipe file.
