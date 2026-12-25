@@ -299,6 +299,65 @@ const PHONE_TOKEN = 'phone_e2e_owner'; // the same owner signed in on the web, p
     check(!sendCheck.raw.includes(home) && !/sha256|\b[a-f0-9]{12,}\b|Play from/.test(sendWords),
       'the send_readiness receipt carries names only: no path, checksum or play command', sendWords.slice(0, 300));
 
+    // ── slice 32: more than one project, and the phone sees only the one it selected ──
+    // Two more folders through the app's own addFolders (copies of the Glass Harbor set named "The Wall" and "Master
+    // Plan"). Studio links each to a cloud id through daw-sync. A typed sentence is read with the phone's selected
+    // project's name only, so naming any other project never resolves: it is asked about or not understood, and
+    // nothing runs or is saved for the computer. With The Wall selected, its own name routes there.
+    {
+      const projectFolder = name => {
+        const dir = path.join(home, 'Music', `${name} Project`);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.copyFileSync(path.join(project, 'Glass Harbor.als'), path.join(dir, `${name}.als`));
+        return dir;
+      };
+      const wallDir = projectFolder('The Wall'), planDir = projectFolder('Master Plan');
+      await addFolders(win, [wallDir, planDir]);
+      let wallCloud = null, planCloud = null;
+      for (let i = 0; i < 90 && !(wallCloud && planCloud); i++) {
+        const listed = (await phone('list-projects')).data.projects ?? [];
+        wallCloud = listed.find(p => p.name === 'The Wall') ?? null;
+        planCloud = listed.find(p => p.name === 'Master Plan') ?? null;
+        if (!(wallCloud && planCloud)) await win.waitForTimeout(1000);
+      }
+      check(!!wallCloud && !!planCloud, 'Studio linked The Wall and Master Plan to cloud ids through daw-sync', `${wallCloud?.id ?? 'none'} ${planCloud?.id ?? 'none'}`);
+      const outboxes = () => [project, wallDir, planDir].map(dir => fs.existsSync(path.join(dir, 'Wavi Outbox')) ? fs.readdirSync(path.join(dir, 'Wavi Outbox')).length : 0).join(',');
+      const phoneItemsText = async () => win.getByRole('group', { name: 'From your phone' }).innerText().catch(() => '');
+      const nothingRan = r => !receiptOf(r).receipt && !receiptOf(r).run && !receiptOf(r).understood && !receiptOf(r).waiting_on_desktop;
+      const before = outboxes(), itemsBefore = await phoneItemsText();
+      const onGlass = sentence => run(`free text on Glass Harbor: ${sentence}`, said(sentence), sessionId, 'agent_text');
+      const quotedWall = await onGlass('What changed in "The Wall"?');
+      check(receiptOf(quotedWall).status === 'clarify' && /names a project other than the one selected on your phone/.test(receiptOf(quotedWall).question ?? '') && nothingRan(quotedWall),
+        'with Glass Harbor selected, a quoted "The Wall" is asked about and nothing runs', receiptOf(quotedWall).question ?? quotedWall.raw.slice(0, 300));
+      for (const sentence of ['What should I fix next in the wall?', 'What changed in Master Plan?', 'Prepare the wall for Maya']) {
+        const r = await onGlass(sentence);
+        check(receiptOf(r).status === 'not_understood' && nothingRan(r),
+          `with Glass Harbor selected, "${sentence}" does not resolve another project (not_understood, nothing ran)`, `${receiptOf(r).status} ${r.raw.slice(0, 200)}`);
+      }
+      // A name the phone never selected must not give away whether it exists: the same answer as a project that does not.
+      const missing = await onGlass('What changed in "Moonlight Parade"?');
+      check(receiptOf(missing).status === receiptOf(quotedWall).status && receiptOf(missing).question === receiptOf(quotedWall).question,
+        'a quoted name of a hidden project answers exactly like a name no project has', `${receiptOf(missing).status} ${receiptOf(missing).question}`);
+      if (wallCloud) {
+        const onWall = sentence => run(`free text on The Wall: ${sentence}`, { projectId: wallCloud.id, text: sentence }, sessionId, 'agent_text');
+        const fixes = await onWall('What should I fix next in the wall?');
+        check(receiptOf(fixes).status === 'verified' && receiptOf(fixes).understood?.tool === 'next_fixes' && /^Nothing open in The Wall\b/.test(receiptOf(fixes).receipt?.summary ?? ''),
+          'with The Wall selected, "What should I fix next in the wall?" runs the fix list for The Wall', receiptOf(fixes).receipt?.summary ?? fixes.raw.slice(0, 300));
+        const changed = await onWall('What changed in The Wall?');
+        check(receiptOf(changed).understood?.tool === 'project_changes' && /The Wall has no published version/.test(changed.raw),
+          'with The Wall selected, "What changed in The Wall?" asks project_changes about The Wall', changed.raw.slice(0, 300));
+        const other = await onWall('What changed in Glass Harbor?');
+        check(receiptOf(other).status === 'clarify' && /names a project other than the one selected on your phone/.test(receiptOf(other).question ?? '') && nothingRan(other),
+          'with The Wall selected, "What changed in Glass Harbor?" is asked about and nothing runs', receiptOf(other).question ?? other.raw.slice(0, 300));
+        const prepare = await onWall('Prepare the wall for Maya');
+        check(receiptOf(prepare).status === 'clarify' && /^“The Wall” is a project name, but those words could mean something else here\. Put the name in quotes to use that project\.$/.test(receiptOf(prepare).question ?? '') && nothingRan(prepare),
+          'with The Wall selected, "Prepare the wall for Maya" asks for quotes and is not saved for the computer', receiptOf(prepare).question ?? prepare.raw.slice(0, 300));
+      }
+      await win.waitForTimeout(1500);
+      check(outboxes() === before, 'none of the multi-project sentences wrote a Wavi Outbox folder', `${before} then ${outboxes()}`);
+      check((await phoneItemsText()) === itemsBefore, 'none of them was saved under From your phone', await phoneItemsText());
+    }
+
     // Receipts go to the cloud record: absolute paths are shown below `~`, never with the home folder.
     check(raws.length > 10 && raws.every(raw => !raw.includes(home)), 'no receipt sent to the backend contains the home folder path',
       `${raws.filter(raw => raw.includes(home)).length} of ${raws.length} leaked`);

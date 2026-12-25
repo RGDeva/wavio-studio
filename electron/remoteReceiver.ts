@@ -672,7 +672,9 @@ export class StudioRemoteReceiver {
   private namesSelectedProject(named: string | undefined, projectId: unknown): boolean {
     if (named === undefined) return true;
     const local = typeof projectId === 'string' ? this.localProjectFor(projectId) : null;
-    const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/[.!?]+$/, '');
+    // The matcher's fold (src/lib/agentIntent.ts foldProjectName: NFKC, lowercase, final sigma), so the selected
+    // project's own name, quoted as typed, is still that project.
+    const canonical = (value: string) => value.normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').trim().replace(/[.!?]+$/, '');
     return local?.status === 'found' && canonical(local.project.project_name ?? '') === canonical(named);
   }
 

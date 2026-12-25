@@ -1585,10 +1585,11 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
 }
 
 export function resolveAgentProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
-  const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim();
-  let matches = projects.filter(p => canonical(p.project_name) === canonical(name));
+  // The matcher's own fold (foldProjectName, the companion's canonicalProjectName), so a name the matcher reads as
+  // listed, or as a duplicate, is the same name here: a quoted "χαοσ" finds a project ΧΑΟΣ.
+  let matches = projects.filter(p => foldProjectName(p.project_name) === foldProjectName(name));
   if (!matches.length && name.endsWith('.') && !name.endsWith('..')) {
-    matches = projects.filter(p => canonical(p.project_name) === canonical(name.slice(0, -1)));
+    matches = projects.filter(p => foldProjectName(p.project_name) === foldProjectName(name.slice(0, -1)));
   }
   return matches.length === 1 ? matches[0] : undefined;
 }
@@ -1601,7 +1602,7 @@ const SEND_SUBJECT_SUFFIX = / (?:mix|song|track|session)$/i;
  * "dinner": the composer then asks which project, and nothing is previewed or written. Mirrored in the companion.
  */
 export function sendPackageProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
-  const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim();
+  const canonical = foldProjectName;
   const exact = resolveAgentProject(name, projects);
   // Only when the name as said matches no project at all; two projects with that name stay ambiguous.
   if (exact || projects.some(p => canonical(p.project_name) === canonical(name) || canonical(p.project_name) === canonical(name.replace(/(?<!\.)\.$/, '')))) return exact;

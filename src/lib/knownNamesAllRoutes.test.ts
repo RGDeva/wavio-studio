@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DUPLICATE_PROJECT_NAME_QUESTION, PROJECT_OR_SELECTED_QUESTION, QUOTE_PROJECT_NAME_QUESTION, WHICH_PROJECT_QUESTION, matchAgentIntent, resolveMeaningAnswer } from './agentIntent';
+import { DUPLICATE_PROJECT_NAME_QUESTION, PROJECT_OR_SELECTED_QUESTION, QUOTE_PROJECT_NAME_QUESTION, WHICH_PROJECT_QUESTION, matchAgentIntent, resolveAgentProject, resolveAgentProjectId, resolveMeaningAnswer } from './agentIntent';
 import type { MeaningChoice } from './agentIntent';
 
 // Slice 31: quoted and listed names in the fix list, project changes, recent insights, send readiness, the send
@@ -231,5 +231,33 @@ describe('cost', () => {
     const elapsed = performance.now() - start;
     // Measured locally at about 35 ms each (the same sentences without slice 31: 9 to 20 ms); generous for CI.
     expect(elapsed).toBeLessThan(1500);
+  });
+});
+
+// Slice 32: the project a routed name runs on is found with the matcher's own fold (foldProjectName), as the companion's
+// WaviStudioCapabilities.commandProjectId now does too (it compared case- and diacritic-insensitively, so "Café" and
+// "Cafe" were ambiguous there and "Cafe" found "Café", while the composer kept them apart).
+describe('the project a name runs on', () => {
+  const projects = [{ id: 'c1', project_name: 'Café' }, { id: 'c2', project_name: 'Cafe' }, { id: 'x1', project_name: 'ΧΑΟΣ' },
+    { id: 's1', project_name: 'Straße' }, { id: 'w1', project_name: 'The Wall' }, { id: 'w2', project_name: 'the wall' }];
+  const names = projects.map(row => row.project_name);
+  const runsOn = (text: string) => {
+    const answer = route(text, names);
+    return answer && 'tool' in answer ? resolveAgentProjectId(answer, projects, '', undefined, '') : answer;
+  };
+
+  it('is found with the matcher fold, the same rule as the companion', () => {
+    expect(runsOn('What changed in Café?')).toBe('c1');
+    expect(runsOn('What changed in Cafe?')).toBe('c2');
+    expect(runsOn('Is \u201cCAF\u00c9\u201d ready to send?')).toBe('c1');
+    // Quoted names keep the spelling as said; the final sigma folds as in the matcher's duplicate check.
+    expect(runsOn('What changed in \u201c\u03c7\u03b1\u03bf\u03c3\u201d?')).toBe('x1');
+    expect(resolveAgentProject('\u03c7\u03b1\u03bf\u03c3', projects)?.id).toBe('x1');
+    expect(runsOn('What changed in \u201cStrasse\u201d?')).toBeUndefined();
+  });
+
+  it('never picks one of two fold-equal projects', () => {
+    expect(route('What changed in the wall?', names)).toEqual({ clarify: DUPLICATE_PROJECT_NAME_QUESTION('the wall') });
+    expect(runsOn('Is \u201cThe Wall\u201d ready to send?')).toBeUndefined();
   });
 });
