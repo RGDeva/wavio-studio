@@ -974,6 +974,52 @@ function listedNamesByFirstWord(knownProjects: readonly string[]): ListedNames {
 // While a choice's own options are checked, a nested choice counts as a failure, so checking never recurses.
 let checkingChoiceOptions = false;
 
+/** A listed name said whole from word `first`: where it ends, and the words as said ("Help." when the dot is part of it). */
+type ListedSpan = { name: ListedName; end: number; said: string };
+
+/**
+ * The listed names said whole starting at word `first` of a sentence split on single spaces (`folded` is each word
+ * folded). Compared word by word, the last word first since it differs between most names that share a first word.
+ * `terminal` is the sentence's last punctuation without ? and !: a name ending the sentence is compared with it first
+ * ("Help." before "Help"). Shared by every route that reads listed names, and mirrored in the companion.
+ */
+function listedNamesAt(words: readonly string[], folded: readonly string[], first: number, byFirstWord: ListedNames, terminal: string): ListedSpan[] {
+  const lastWord = words.length - 1;
+  const dottedLast = terminal ? foldProjectName(words[lastWord] + terminal) : '';
+  const names = [...(byFirstWord.get(folded[first]) ?? []), ...(terminal && first === lastWord ? byFirstWord.get(dottedLast) ?? [] : [])];
+  const spans: ListedSpan[] = [];
+  for (const name of names) {
+    const end = first + name.words.length;
+    if (end > words.length) continue;
+    const leading = name.words.length - 1;
+    const lastSaid = folded[end - 1];
+    const dotted = !!terminal && end === words.length && name.words[leading] === dottedLast && name.words[leading] !== lastSaid;
+    if (!dotted && name.words[leading] !== lastSaid) continue;
+    let offset = 1;
+    while (offset < leading && name.words[offset] === folded[first + offset]) offset++;
+    if (offset < leading) continue;
+    spans.push({ name, end, said: words.slice(first, end).join(' ') + (dotted ? terminal : '') });
+  }
+  return spans;
+}
+
+/**
+ * Whether a choice's option, said as a new sentence, routes exactly as `expected` with `project`: the same tool,
+ * project, fields and context. The check every choice runs before it is shown, so an option never runs something else
+ * than its label says. A nested choice counts as a failure.
+ */
+function optionRoutesAs(command: string, expected: AgentIntent, project: string | undefined, knownProjects: readonly string[]): boolean {
+  const wasChecking = checkingChoiceOptions;
+  checkingChoiceOptions = true;
+  try {
+    const answer = matchAgentIntent(command, false, new Date(), knownProjects);
+    return !!answer && 'tool' in answer && answer.tool === expected.tool && answer.project === project
+      && answer.context === expected.context && JSON.stringify(answer.fields ?? {}) === JSON.stringify(expected.fields ?? {});
+  } finally {
+    checkingChoiceOptions = wasChecking;
+  }
+}
+
 /**
  * A listed project named after a scope word, read with the names Studio knows. The longest listed name that follows
  * "in", "for" or "on" and leaves a routed measuring phrase wins, even when it holds measuring or target words ("Master
@@ -1002,21 +1048,7 @@ function knownProjectMatch(command: string, knownProjects: readonly string[], te
     const base = command.slice(0, split.index);
     const first = wordStarts.indexOf(split.index! + split[0].length);
     if (first < 0) continue;
-    const lastWord = words.length - 1;
-    const dottedLast = terminal ? foldProjectName(words[lastWord] + terminal) : '';
-    const names = [...(byFirstWord.get(folded[first]) ?? []), ...(terminal && first === lastWord ? byFirstWord.get(dottedLast) ?? [] : [])];
-    for (const name of names) {
-      const end = first + name.words.length;
-      if (end > words.length) continue;
-      // The last word first: it differs between most names that share a first word, so most stop here.
-      const leading = name.words.length - 1;
-      const lastSaid = folded[end - 1];
-      const dotted = !!terminal && end === words.length && name.words[leading] === dottedLast && name.words[leading] !== lastSaid;
-      if (!dotted && name.words[leading] !== lastSaid) continue;
-      let offset = 1;
-      while (offset < leading && name.words[offset] === folded[first + offset]) offset++;
-      if (offset < leading) continue;
-      const said = words.slice(first, end).join(' ') + (dotted ? terminal : '');
+    for (const { name, end, said } of listedNamesAt(words, folded, first, byFirstWord, terminal)) {
       const rest = end < words.length ? ' ' + words.slice(end).join(' ') : '';
       const intent = routeWithRest(base, rest);
       if (intent) candidates.push({ listed: name.listed, listedIndexes: name.indexes, said, base, split: split[0], rest, intent });
@@ -1055,16 +1087,9 @@ function knownProjectMatch(command: string, knownProjects: readonly string[], te
   } };
   // Each option must route exactly the way its label says, or the choice would run something else than chosen.
   const [projectOption, selectedOption] = choice.chooseMeaning.options;
-  const same = (answer: AgentIntent | null, expected: AgentIntent, project?: string) => !!answer && answer.tool === expected.tool
-    && answer.project === project && JSON.stringify(answer.fields ?? {}) === JSON.stringify(expected.fields ?? {});
-  checkingChoiceOptions = true;
-  try {
-    const routed = (text: string) => { const answer = matchAgentIntent(text, false, new Date(), knownProjects); return answer && 'tool' in answer ? answer : null; };
-    if (!same(routed(projectOption.command), chosen.intent, chosen.listed) || !same(routed(selectedOption.command), otherReading)) {
-      return { clarify: PROJECT_OR_TARGET_QUESTION(chosen.listed) };
-    }
-  } finally {
-    checkingChoiceOptions = false;
+  if (!optionRoutesAs(projectOption.command, chosen.intent, chosen.listed, knownProjects)
+      || !optionRoutesAs(selectedOption.command, otherReading, undefined, knownProjects)) {
+    return { clarify: PROJECT_OR_TARGET_QUESTION(chosen.listed) };
   }
   return choice;
 }
@@ -1112,6 +1137,190 @@ function heuristicScopedMeasuringIntent(command: string): AgentIntent | null {
     const intent = scopedMeasuringRoute(base);
     if (!intent) continue;
     return named.project ? { ...intent, project: named.project } : intent;
+  }
+  return null;
+}
+
+// ── Known project names in the other scoped routes ──
+// The fix list, project changes, recent insights, send readiness, the send package, note follow-up and the reply draft
+// read a project from their own words, so each refuses names holding words it reserves ("What changed in Master Plan?",
+// "Is The Wall ready to send?", "Prepare Spotify Session for Maya"). A quoted or listed name is tried in the project's
+// place first: the name's words are swapped for NAME_SLOT, a word no route reserves, and the route's own matcher runs
+// on that sentence. Only when it reads NAME_SLOT as the whole project is the name the project, so each route keeps its
+// own grammar and nothing else in the sentence changes meaning. Mirrored in the companion's WaviAgentCommand.swift.
+const NAME_SLOT = 'Wavinamedproject';
+// A quoted name anywhere in the sentence, bounded by spaces or its ends (group 1 is the space before it). As for the
+// measuring phrases, the closing quote must end the sentence or be followed by a space, so ‘Maya’s Song’ keeps its apostrophe.
+const QUOTED_NAME = /(^| )(?:"(.+?)"|“(.+?)”|‘(.+?)’|'(.+?)')(?=$| )/gu;
+// Words that point at the selected project or at a render, never a listed name spelled that way ("this song", "that
+// one", "it", "everything"). Quotes still reach a project literally named "This Song".
+const ROUTE_DEIXIS = /^(?:(?:this|that|these|those|current)(?: .+)?|it|its|it all|all of it|everything)$/u;
+// "my song", "the wall", "every mix": words the routes read as the selected project, or refuse, but that a listed name can be.
+const DETERMINER_LED = /^(?:the|my|our|your|a|an|his|her|their|all|every) /u;
+// The most listed spans one sentence may hold. A real sentence holds a few; only an adversarial list ("x", "x x", "x x x",
+// ... said as one long run) passes this, and then the routes keep their own readings, as they would without the list
+// (a quoted name still works). Without it every span is slotted through every route. Mirrored too.
+const MAX_LISTED_SPANS = 64;
+
+/** A listed name that could also mean the selected project, asked before a route that writes. Mirrored too. */
+export const PROJECT_OR_SELECTED_QUESTION = (name: string) =>
+  `“${name}” is a project name and could also mean the selected project. Put the name in quotes to use that project, or select it in Wavi Studio and ask without the name.`;
+
+/** A the/my listed name before a route that writes, where the words had no reading of their own ("the stems"). Mirrored too. */
+export const QUOTE_PROJECT_NAME_QUESTION = (name: string) =>
+  `“${name}” is a project name, but those words could mean something else here. Put the name in quotes to use that project.`;
+
+/** A name said in a sentence: the sentence around it, the name as listed (or as quoted), and the words as said. */
+type SentenceName = { before: string; after: string; listed: string; indexes: number[]; said: string; spoken: string; folded: string };
+type SentenceNames = { quoted: SentenceName[]; listed: SentenceName[] };
+
+/**
+ * Every quoted name, and every listed name said whole after the first word, in one sentence. Computed once per sentence.
+ * Past MAX_LISTED_SPANS listed spans, none are kept.
+ */
+function sentenceNames(command: string, knownProjects: readonly string[], terminal: string): SentenceNames {
+  if (foldProjectName(command).includes(foldProjectName(NAME_SLOT))) return { quoted: [], listed: [] };
+  const quoted: SentenceName[] = [];
+  for (const m of command.matchAll(QUOTED_NAME)) {
+    const name = (m[2] ?? m[3] ?? m[4] ?? m[5]).replace(HIDDEN_IN_NAME, '').replace(EDGE_SPACES, '');
+    if (!name) continue;
+    quoted.push({ before: command.slice(0, m.index! + m[1].length), after: command.slice(m.index! + m[0].length), listed: name, indexes: [],
+      said: name, spoken: name, folded: foldProjectName(name) });
+  }
+  const listed: SentenceName[] = [];
+  const byFirstWord = listedNamesByFirstWord(knownProjects);
+  if (byFirstWord.size) {
+    const words = command.split(' ');
+    const folded = words.map(foldProjectName);
+    for (let first = 1; first < words.length; first++) {
+      for (const { name, end, said } of listedNamesAt(words, folded, first, byFirstWord, terminal)) {
+        const foldedName = name.words.join(' ');
+        if (ROUTE_DEIXIS.test(foldedName)) continue;
+        if (listed.length === MAX_LISTED_SPANS) return { quoted, listed: [] };
+        listed.push({ before: words.slice(0, first).join(' ') + ' ', after: end < words.length ? ' ' + words.slice(end).join(' ') : '',
+          listed: name.listed, indexes: name.indexes, said, spoken: words.slice(first, end).join(' '), folded: foldedName });
+      }
+    }
+  }
+  return { quoted, listed };
+}
+
+/** What a route needs from matchAgentIntent: the sentence's names (computed on first use), the project as said, the list. */
+type NameContext = { names: () => SentenceNames; said: (value?: string) => string | undefined; knownProjects: readonly string[] };
+type ProjectRouteMatch = { tool: string; project?: string };
+
+/**
+ * One scoped route with quoted and listed names. `match` is the route's own matcher, `present` turns its answer into the
+ * intent with a project. A quoted name wins. Then the longest listed name that the route reads as the whole project;
+ * two that fit equally ask. A route that already read a project keeps it unless the listed name is that project said
+ * whole, so nothing that ran on one project starts running on another. A route that read the selected project ("What
+ * should I fix next in my song?") switches only to a listed name starting with the/my/our and the like ("My Song"), and
+ * only when everything else it read stays the same ("Is the v5 ready to send?" keeps version 5 with a listed "The V5").
+ * A route that writes (`asksBeforeDeixis`) asks before using any listed name spelled that way: a choice between the name
+ * and the selected project when the route read the selected project, with both options checked to route as labelled,
+ * and otherwise a request to quote the name ("Prepare the stems for Maya" never offers "this project").
+ */
+function namedProjectRoute<T extends ProjectRouteMatch>(
+  command: string,
+  match: (command: string) => T | { clarify: string } | null,
+  present: (matched: T, project: string | undefined) => AgentIntent,
+  context: NameContext,
+  asksBeforeDeixis = false,
+): AgentIntent | MeaningChoice | { clarify: string } | null {
+  const old = match(command);
+  if (old && 'clarify' in old) return old;
+  const plain = () => old ? present(old, context.said(old.project)) : null;
+  const names = context.names();
+  if (!names.quoted.length && !names.listed.length) return plain();
+  const slotted = (name: SentenceName) => {
+    const answer = match(name.before + NAME_SLOT + name.after);
+    return answer && !('clarify' in answer) && answer.project === NAME_SLOT ? answer : null;
+  };
+  for (const name of names.quoted) {
+    const answer = slotted(name);
+    if (answer) return present(answer, name.listed);
+  }
+  // Longest first: the spans of one length are slotted together, and the first length where any slots is the best (in
+  // the sentence's order, so ties and duplicates ask as before). Shorter spans are never slotted.
+  const byLength = [...names.listed].sort((a, b) => b.said.length - a.said.length);
+  let best: { name: SentenceName; answer: T }[] = [];
+  for (let start = 0; start < byLength.length && !best.length; ) {
+    let end = start;
+    while (end < byLength.length && byLength[end].said.length === byLength[start].said.length) end++;
+    best = byLength.slice(start, end).flatMap(name => { const answer = slotted(name); return answer ? [{ name, answer }] : []; });
+    start = end;
+  }
+  if (!best.length) return plain();
+  // Compared with the words as said, without the sentence's dot, as the route read them ("Help" for a listed "Help.").
+  const sameWords = (a: string, b: string) => foldProjectName(a).split(SPACE_RUN).join(' ') === foldProjectName(b).split(SPACE_RUN).join(' ');
+  if (old?.project !== undefined && !best.some(candidate => sameWords(candidate.name.spoken, old.project!))) return plain();
+  // The route read these words as the selected project or a version: "v5" stays that, "my song" can be a listed name,
+  // but only when the name reading keeps everything else ("the v5" with a listed "The V5" stays version 5).
+  const sameRest = (answer: T) => JSON.stringify(present(answer, undefined)) === JSON.stringify(present(old!, undefined));
+  if (old && old.project === undefined && !best.some(candidate => DETERMINER_LED.test(candidate.name.folded) && sameRest(candidate.answer))) return plain();
+  if (new Set(best.flatMap(candidate => candidate.name.indexes)).size > 1) {
+    const distinct = [...new Map(best.map(candidate => [candidate.name.folded, candidate.name.listed])).values()];
+    return { clarify: distinct.length > 1 ? WHICH_PROJECT_QUESTION(distinct) : DUPLICATE_PROJECT_NAME_QUESTION(best[0].name.said) };
+  }
+  const chosen = best[best.length - 1];
+  const intent = present(chosen.answer, chosen.name.listed);
+  // Before a write, "my song" or "the stems" may still mean the selected project, even where this route alone has no
+  // other reading, so a listed name spelled that way asks unless it was quoted.
+  if (!asksBeforeDeixis || old?.project !== undefined || !DETERMINER_LED.test(chosen.name.folded)) return intent;
+  const { listed, said } = chosen.name;
+  // The selected project is offered only when the route itself read it; words it refused ("the label") ask for quotes.
+  if (!old) return { clarify: QUOTE_PROJECT_NAME_QUESTION(listed) };
+  const selected = present(old, undefined);
+  if (checkingChoiceOptions) return { clarify: PROJECT_OR_SELECTED_QUESTION(listed) };
+  const choice: MeaningChoice = { chooseMeaning: {
+    question: `Did you mean the project “${listed}”, or the selected project?`,
+    options: [
+      { label: `The project “${listed}”`, detail: 'Uses that project', command: `${chosen.name.before}“${listed}”${chosen.name.after}`,
+        aliases: ['project', 'the project', `project ${listed}`, `${listed} project`].map(meaningAnswerText) },
+      { label: 'The selected project', detail: `Reads “${said}” as the selected project`, command: `${chosen.name.before}this project${chosen.name.after}`,
+        aliases: ['selected project', 'this project', 'selected'] },
+    ],
+  } };
+  const [projectOption, selectedOption] = choice.chooseMeaning.options;
+  if (!optionRoutesAs(projectOption.command, intent, listed, context.knownProjects)
+      || !optionRoutesAs(selectedOption.command, selected, undefined, context.knownProjects)) {
+    return { clarify: PROJECT_OR_SELECTED_QUESTION(listed) };
+  }
+  return choice;
+}
+
+/** Send readiness and the send package as intents: the project, then the recipient and version as fields. */
+const presentSendIntent = (tool: 'send_readiness' | 'prepare_send_package') =>
+  (send: { version?: string; author?: string; pronoun?: true }, named: string | undefined): AgentIntent => {
+    const fields = { ...(send.author ? { author: send.author } : {}), ...(send.version ? { version: send.version } : {}) };
+    return { tool, ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
+      ...(send.pronoun ? { context: 'collaborator' as const } : {}) };
+  };
+
+/** Note follow-up and the reply draft as intents: a pronoun is the verified collaborator, otherwise the author as said. */
+const presentNoteIntent = (tool: 'note_followup' | 'draft_note_reply') =>
+  (note: { author?: string; pronoun?: true }, named: string | undefined): AgentIntent => note.pronoun ? { tool, context: 'collaborator' }
+    : named ? { tool, project: named, fields: { author: note.author! } } : { tool, fields: { author: note.author! } };
+
+/**
+ * Recent insights for a project: "What did Wavi notice in Glass Harbor?", "What's new in Glass Harbor?", or the same
+ * log for the selected project ("What's new?", "Anything new in this project?"). Anchored so "What's new in the latest
+ * mix?" stays a version compare (matched earlier). Null when the sentence is not one.
+ */
+export function matchRecentInsightsIntent(command: string): { tool: 'recent_insights'; project?: string } | null {
+  let m: RegExpExecArray | null;
+  if ((m = /^what (?:did|has) (?:wavi|you) (?:notice|noticed|find|found|spot|spotted)(?: (?:in|on|for) (.+))?$/i.exec(command))) {
+    return m[1] ? { tool: 'recent_insights', project: m[1] } : { tool: 'recent_insights' };
+  }
+  if (/^what(?:['’]s| is) new(?: (?:in|on|with) (?:this|the|my) (?:project|session))?$/i.test(command)
+      || /^(?:is there )?anything new(?: (?:in|on|with) (?:this|the|my) (?:project|session))?$/i.test(command)
+      || /^what (?:happened|changed|did i miss) while i was (?:away|out|gone)$/i.test(command)) {
+    return { tool: 'recent_insights' };
+  }
+  // "What's new in Glass Harbor?", "Anything new in Glass Harbor?": the same log, for the project named.
+  if ((m = /^what(?:['’]s| is) new (?:in|on|with) (.+)$/i.exec(command)) || (m = /^(?:is there )?anything new (?:in|on|with) (.+)$/i.exec(command))) {
+    const named = changesTarget(m[1]);
+    if (named?.project) return { tool: 'recent_insights', project: named.project };
   }
   return null;
 }
@@ -1179,7 +1388,8 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   // ── A measuring command for a named project, before the unscoped matchers below so "Check the master for
   // distribution in Glass Harbor" keeps the project instead of reading it as part of the preset ──
   // The sentence's last punctuation without ? and !, which a name at the end may hold ("Help."), as project() keeps it.
-  const scoped = scopedMeasuringMatch(command, knownProjects, text.slice(command.length).replace(/[?!]+$/, ''));
+  const nameTerminal = text.slice(command.length).replace(/[?!]+$/, '');
+  const scoped = scopedMeasuringMatch(command, knownProjects, nameTerminal);
   if (scoped && !('intent' in scoped)) return scoped;
   if (scoped) {
     const scopedIntent = scoped.intent;
@@ -1198,24 +1408,18 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   // ── Mix Check: measures the producer's own render; never alters audio ──
   const mixIntent = matchMixCheckIntent(command);
   if (mixIntent) return mixIntent;
+  // The remaining scoped routes read quoted and listed names first (namedProjectRoute). A question mark is the question,
+  // not part of a project name said in the words; a trailing dot may be (see resolveAgentProject).
+  let sentence: SentenceNames | undefined;
+  const names: NameContext = { names: () => (sentence ??= sentenceNames(command, knownProjects, nameTerminal)),
+    said: value => value ? project(value)?.replace(/[?!]+$/, '') : undefined, knownProjects };
   // ── Send readiness: a checklist for the newest full render before it goes out; sends nothing ──
-  const send = matchSendReadinessIntent(command);
-  if (send) {
-    if ('clarify' in send) return send;
-    // A question mark is the question, not part of the project name, as for the fix list.
-    const named = send.project ? project(send.project)?.replace(/[?!]+$/, '') : undefined;
-    const fields = { ...(send.author ? { author: send.author } : {}), ...(send.version ? { version: send.version } : {}) };
-    return { tool: 'send_readiness', ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
-      ...(send.pronoun ? { context: 'collaborator' as const } : {}) };
-  }
-  // ── Send package: previewed first; after Approve, a copy and two text files in Wavi Outbox; sends nothing ──
-  const sendPackage = matchSendPackageIntent(command);
-  if (sendPackage) {
-    const named = sendPackage.project ? project(sendPackage.project)?.replace(/[?!]+$/, '') : undefined;
-    const fields = { ...(sendPackage.author ? { author: sendPackage.author } : {}), ...(sendPackage.version ? { version: sendPackage.version } : {}) };
-    return { tool: 'prepare_send_package', ...(named ? { project: named } : {}), ...(Object.keys(fields).length ? { fields } : {}),
-      ...(sendPackage.pronoun ? { context: 'collaborator' as const } : {}) };
-  }
+  const send = namedProjectRoute(command, matchSendReadinessIntent, presentSendIntent('send_readiness'), names);
+  if (send) return send;
+  // ── Send package: previewed first; after Approve, a copy and two text files in Wavi Outbox; sends nothing. It writes,
+  // so a listed name that could also mean the selected project asks first ──
+  const sendPackage = namedProjectRoute(command, matchSendPackageIntent, presentSendIntent('prepare_send_package'), names, true);
+  if (sendPackage) return sendPackage;
   // ── Plugin chain recipes: export previews first; checking is read-only ──
   if ((m = /^(?:share|export|save) (?:the |my |this )?(.+?) (?:plugin |fx |effects? )?chain$/i.exec(command))
       || (m = /^(?:share|export|save) (?:the |my |this )?(?:plugin |fx |effects? )?chain (?:on|from|for|of) (?:the |my )?(.+?)(?: track| channel)?$/i.exec(command))) {
@@ -1267,53 +1471,22 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
     return { tool: 'project_summary' };
   }
   // ── Reply draft: note_followup's facts worded as a reply; nothing is sent ──
-  const reply = matchReplyDraftIntent(command);
-  if (reply) {
-    if ('clarify' in reply) return reply;
-    if (reply.pronoun) return { tool: 'draft_note_reply', context: 'collaborator' };
-    const named = reply.project ? project(reply.project)?.replace(/[?!]+$/, '') : undefined;
-    return named ? { tool: 'draft_note_reply', project: named, fields: { author: reply.author! } } : { tool: 'draft_note_reply', fields: { author: reply.author! } };
-  }
+  const reply = namedProjectRoute(command, matchReplyDraftIntent, presentNoteIntent('draft_note_reply'), names);
+  if (reply) return reply;
   // ── Note follow-up: a collaborator's newest open note against a newer local render, measured ──
-  const followup = matchNoteFollowupIntent(command);
-  if (followup) {
-    if (followup.pronoun) return { tool: 'note_followup', context: 'collaborator' };
-    // A question mark is the question, not part of the project name, as for the fix list below.
-    const named = followup.project ? project(followup.project)?.replace(/[?!]+$/, '') : undefined;
-    return named ? { tool: 'note_followup', project: named, fields: { author: followup.author! } } : { tool: 'note_followup', fields: { author: followup.author! } };
-  }
+  const followup = namedProjectRoute(command, matchNoteFollowupIntent, presentNoteIntent('note_followup'), names);
+  if (followup) return followup;
   // ── Fix list: ranks what Studio already measured or read this run; measures nothing new ──
   // Before recent insights: "What's left" asks for a to-do list, "What's new" for a log of findings.
-  const fixList = matchNextFixesIntent(command);
-  if (fixList) {
-    // A question mark is the question, not part of the project name, as for recent insights below.
-    const named = fixList.project ? project(fixList.project)?.replace(/[?!]+$/, '') : undefined;
-    return named ? { tool: 'next_fixes', project: named } : { tool: 'next_fixes' };
-  }
+  const fixList = namedProjectRoute(command, matchNextFixesIntent, (_fixes, named) => named ? { tool: 'next_fixes', project: named } : { tool: 'next_fixes' }, names);
+  if (fixList) return fixList;
   // ── Project changes: what Studio recorded or measured since a published version ──
-  const changes = matchProjectChangesIntent(command);
-  if (changes) {
-    const named = changes.project ? project(changes.project)?.replace(/[?!]+$/, '') : undefined;
-    return { tool: 'project_changes', ...(named ? { project: named } : {}), ...(changes.version ? { fields: { version: changes.version } } : {}) };
-  }
+  const changes = namedProjectRoute(command, matchProjectChangesIntent, (found, named) =>
+    ({ tool: 'project_changes', ...(named ? { project: named } : {}), ...(found.version ? { fields: { version: found.version } } : {}) }), names);
+  if (changes) return changes;
   // ── Recent insights: what Studio's background checks already found this run; measures nothing new ──
-  // Anchored so "What's new in the latest mix?" stays a version compare (matched above).
-  if ((m = /^what (?:did|has) (?:wavi|you) (?:notice|noticed|find|found|spot|spotted)(?: (?:in|on|for) (.+))?$/i.exec(command))) {
-    // A question mark is the question, not part of the project name; a trailing dot may be (see resolveAgentProject).
-    const named = project(m[1])?.replace(/[?!]+$/, '');
-    return named ? { tool: 'recent_insights', project: named } : { tool: 'recent_insights' };
-  }
-  if (/^what(?:['’]s| is) new(?: (?:in|on|with) (?:this|the|my) (?:project|session))?$/i.test(command)
-      || /^(?:is there )?anything new(?: (?:in|on|with) (?:this|the|my) (?:project|session))?$/i.test(command)
-      || /^what (?:happened|changed|did i miss) while i was (?:away|out|gone)$/i.test(command)) {
-    return { tool: 'recent_insights' };
-  }
-  // "What's new in Glass Harbor?", "Anything new in Glass Harbor?": the same log, for the project named.
-  if ((m = /^what(?:['’]s| is) new (?:in|on|with) (.+)$/i.exec(command)) || (m = /^(?:is there )?anything new (?:in|on|with) (.+)$/i.exec(command))) {
-    const named = changesTarget(m[1]);
-    const projectName = named?.project ? project(named.project)?.replace(/[?!]+$/, '') : undefined;
-    if (projectName) return { tool: 'recent_insights', project: projectName };
-  }
+  const insights = namedProjectRoute(command, matchRecentInsightsIntent, (_found, named) => named ? { tool: 'recent_insights', project: named } : { tool: 'recent_insights' }, names);
+  if (insights) return insights;
   if (/^what (?:did|have) \p{L}+ (?:and|&) \p{L}+ (?:change|changed|do|done|say|said)(?: .+)?$/iu.test(command)) {
     return { clarify: 'One collaborator at a time. Ask “What did Maya change?”, then ask about the next person.' };
   }

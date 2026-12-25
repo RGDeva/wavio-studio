@@ -40,6 +40,10 @@ const PHRASES = [
     text: /^Picked Glass Harbor Mix v5\.wav: the newest of \d+ indexed renders\b.*-?\d+\.\d LUFS integrated/ },
   { phrase: 'Check delivery for “Glass Harbor”', status: 'verified', tool: 'check_delivery', valid: true, project: 'Glass Harbor',
     text: /^Picked Glass Harbor Mix v5\.wav: .*Checked for distribution\./ },
+  // Slice 31: the other scoped routes read quoted and listed names too. A quoted name is the project as quoted (the word
+  // rules alone would keep the quote marks in the name).
+  { phrase: 'What changed in “Glass Harbor”?', status: 'verified', tool: 'project_changes', valid: true, project: 'Glass Harbor',
+    text: /^Since you published v4 of Glass Harbor \(bounce\.wav, [^)]+\): 1 new render, Glass Harbor Mix v5\.wav\./ },
   { phrase: 'What should I fix next?', status: 'verified', tool: 'next_fixes', valid: true, text: /^\d+ things? to fix in Glass Harbor\b.*Maya's note on published v4 \(1:12/,
     // Studio's own next commands from the fix list, in its order (v3's note first, then v4's).
     next: ['What did Maya say?', 'Play from 1:12 in Glass Harbor'] },
@@ -52,6 +56,9 @@ const PHRASES = [
   { phrase: 'Is Glass Harbor ready to send to Maya?', status: 'verified', tool: 'send_readiness', valid: true, collaborator: 'Maya',
     text: /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check| looks ready to send to Maya)/,
     nextFirst: /^(?:Draft a reply to Maya's note on Glass Harbor|Prepare Glass Harbor for Maya)$/ },
+  // Slice 31: the name comes back as Studio lists it (the word rules alone would keep "GLASS HARBOR").
+  { phrase: 'Is GLASS HARBOR ready to send to Maya?', status: 'verified', tool: 'send_readiness', valid: true, collaborator: 'Maya', project: 'Glass Harbor',
+    text: /^Glass Harbor Mix v5\.wav(?:: \d+ things? to check before you send it to Maya\.|: nothing to check| looks ready to send to Maya)/ },
   // `document` matches what the panel's "Show what Studio would write" holds before Confirm: the reply draft and checklist.
   { phrase: 'Prepare Glass Harbor for Maya', status: 'preview', tool: 'prepare_send_package', valid: true, awaiting: 'Confirm send package',
     document: /^folder \| Wavi Outbox\/\d{4}-\d{2}-\d{2} Maya\/\n[\s\S]*\nReply draft\.txt \| \d+ bytes:\nHey Maya, [\s\S]*\nSend checklist\.txt \| \d+ bytes:\n/,
