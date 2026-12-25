@@ -264,6 +264,22 @@ function problems(expected, report, bridgeToken) {
     if (again.hiddenAsDismissed) dismissWrong.push('Studio returned the dismissed hint instead of skipping it');
     const sentDismissed = (again.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed;
     if (sentDismissed !== shown.chip?.id) dismissWrong.push(`dismissed sent as ${JSON.stringify(sentDismissed)}`);
+    // Slice 29: the companion told Studio too (dismiss_hint, the hint's project and opaque id only), and Studio's desktop
+    // composer no longer shows that hint. Read in the renderer, the way a producer would see it.
+    const dismissPost = (dismissed.requests || []).find(request => request.path === '/v1/actions' && request.body?.tool === 'dismiss_hint');
+    const dismissArgs = dismissPost?.body?.arguments || {};
+    if (!dismissPost || dismissArgs.hintId !== shown.chip?.id || Object.keys(dismissArgs).sort().join(',') !== 'hintId,projectId') dismissWrong.push(`dismiss_hint posted ${JSON.stringify(dismissPost?.body ?? null)}`);
+    if (dismissed.studioDismissal !== 'dismissed') dismissWrong.push(`Studio's dismissal ${dismissed.studioDismissal} ${dismissed.studioDismissalError ?? ''}`);
+    let desktopAfter = '';
+    for (let waited = 0; waited <= 5000; waited += 500) {
+      desktopAfter = await win.locator(AGENT).textContent().catch(() => '') || '';
+      if (!desktopHint || !desktopAfter.includes(desktopHint)) break;
+      await win.waitForTimeout(500);
+    }
+    const desktopStillShows = !!desktopHint && desktopAfter.includes(desktopHint);
+    console.log('DESKTOP-HINT-AFTER-COMPANION-DISMISS', desktopStillShows ? `still shows "${desktopHint}"` : 'gone', `| studioDismissal ${dismissed.studioDismissal}`);
+    if (desktopStillShows) dismissWrong.push('the desktop composer still shows the hint the companion dismissed');
+    if (!/^No (?:other )?hint for Glass Harbor right now/.test(again.receiptSummary || '') && !again.chip) dismissWrong.push(`summary after dismissal "${again.receiptSummary}"`);
     if (dismissWrong.length) { failed.push('--dismiss-hint'); console.log('COMPANION-WRONG --dismiss-hint ::', dismissWrong.join('; ')); }
   }
   for (const expected of PHRASES) {
@@ -471,7 +487,14 @@ function problems(expected, report, bridgeToken) {
       if (dismissedIds.length && (!dismissedIds.every(id => sentIds.includes(id)) || sentIds[0] !== dismissedIds[dismissedIds.length - 1])) wrong.push(`dismissed sent as ${JSON.stringify(sentDismissed)}`);
       const bounceId = current.chip.id;
       dismissedIds.push(bounceId);
-      await askHint('--dismiss-hint');
+      // Slice 29: this one is dismissed on the desktop, not in the companion. The producer presses the composer's own
+      // Dismiss hint on the v7 bounce line; the companion never dismissed it, so only Studio can skip it from now on.
+      const desktopV7 = /New bounce in Glass Harbor: Glass Harbor Mix v7\.wav[,.]/;
+      const shownOnDesktop = await win.waitForFunction(([sel, source]) => new RegExp(source).test(document.querySelector(sel)?.textContent ?? ''),
+        [AGENT, desktopV7.source], { timeout: 20000 }).then(() => true, () => false);
+      console.log('DESKTOP-DISMISS v7 bounce hint', shownOnDesktop ? 'shown on the desktop; Dismiss hint pressed' : 'not shown on the desktop');
+      if (!shownOnDesktop) wrong.push('the desktop composer did not show the v7 bounce hint to dismiss');
+      else await win.getByRole('button', { name: 'Dismiss hint', exact: true }).first().click();
       // The follow-up waits for Bounce Insight and one review-notes read (followupHint.ts NOTES_REUSE_MS), so ask a few times.
       let next = await askHint('--hint');
       for (let tries = 0; tries < 15 && !isV7Followup(next.chip) && !(next.chip && dismissedIds.includes(next.chip.id)); tries++) {
@@ -482,6 +505,25 @@ function problems(expected, report, bridgeToken) {
       if (next.receiptStatus !== 'verified' || next.valid !== true) wrong.push(`status ${next.receiptStatus}, valid ${next.valid}`);
       if (next.chip && dismissedIds.includes(next.chip.id)) wrong.push('a dismissed hint came back');
       if (!isV7Followup(next.chip) || next.chip.suggestedCommand !== "Draft a reply to Maya's note on Glass Harbor") wrong.push(`next hint is not the v7 follow-up: ${describe(next)}`);
+      // Studio skipped the bounce hint on its own: the companion's request did not carry it as dismissed.
+      const sentAfterDesktop = String((next.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed || '').split(',');
+      if (sentAfterDesktop.includes(bounceId)) wrong.push('the companion sent the desktop-dismissed id itself');
+      // And the v7 follow-up dismissed on the desktop too: the companion then shows the next hint, or none and says why.
+      if (isV7Followup(next.chip)) {
+        const followupId = next.chip.id;
+        dismissedIds.push(followupId);
+        const followupOnDesktop = await win.waitForFunction(sel => /Glass Harbor Mix v7\.wav after Maya's note at 1:12: /.test(document.querySelector(sel)?.textContent ?? ''),
+          AGENT, { timeout: 20000 }).then(() => true, () => false);
+        if (!followupOnDesktop) wrong.push('the desktop composer did not show the v7 follow-up to dismiss');
+        else await win.getByRole('button', { name: 'Dismiss hint', exact: true }).first().click();
+        const after = await askHint('--hint');
+        console.log(`DESKTOP-DISMISS v7 follow-up then COMPANION --hint => ${after.receiptStatus} | ${describe(after)}`);
+        if (after.receiptStatus !== 'verified' || after.valid !== true) wrong.push(`status ${after.receiptStatus}, valid ${after.valid}`);
+        if (after.chip && dismissedIds.includes(after.chip.id)) wrong.push(`a dismissed hint came back: ${describe(after)}`);
+        if (!after.chip && !/^No (?:other )?hint for Glass Harbor right now/.test(after.receiptSummary || '')) wrong.push(`no chip and summary "${after.receiptSummary}"`);
+        const sentAfter = String((after.requests || []).find(request => request.path === '/v1/actions')?.body?.arguments?.dismissed || '').split(',');
+        if (sentAfter.includes(followupId)) wrong.push('the companion sent the desktop-dismissed follow-up id itself');
+      }
     }
     if (NO_PATH.test(JSON.stringify(reports.slice(-40)))) wrong.push('a path in the report');
     if (wrong.length) { failed.push('--hint after dismissing'); console.log('COMPANION-WRONG --hint after dismissing ::', wrong.join('; ')); }

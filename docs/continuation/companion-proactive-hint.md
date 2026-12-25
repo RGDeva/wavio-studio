@@ -61,7 +61,7 @@ is sent, confirmed or spoken by the chip.
 ## Open risks
 
 - The companion's chip depends on the Studio window being open; with it closed the tool is unavailable (no chip).
-- Desktop dismissals do not carry over to the companion, and the reverse; both are local choices.
+- Desktop dismissals do not carry over to the companion, and the reverse; both are local choices. (Resolved in slice 29: `docs/continuation/hint-dismissal-sync.md`.)
 - The hint expires after 10 minutes like the composer's; the companion may show it up to a minute late.
 - The Swift UI (chip, toggle, poll task) is not compiled here (no Xcode); its logic is in the tested schedule type.
 

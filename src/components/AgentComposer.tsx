@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowUp, Mic, Square } from 'lucide-react';
 import { api } from '../lib/api';
 import { matchAgentIntent, playerHandoffReceipt, presentWorkflow, resolveAgentProjectId, resolveCollaboratorReference, resolveMeaningAnswer, type MeaningOption } from '../lib/agentIntent';
 import type { Decision, WorkflowRun } from '../../electron/workflows/workflows';
 import { startLocalAgentRecording } from '../lib/localAgentRecording';
-import { BOUNCE_INSIGHT_TYPE, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
+import { BOUNCE_INSIGHT_TYPE, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE, deriveTimedHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent } from '../lib/proactiveHints';
 import { AgentSuggestionLine } from './AgentSuggestionLine';
+import { clearHintDismissals, dismissHint, dismissedHintIds, subscribeHintDismissals } from '../lib/hintDismissalStore';
 import { pinAfterEdit, pinnedVersion, type SectionPin } from '../lib/noteHintPin';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 import type { HandoffItem } from '../../electron/phoneHandoff';
@@ -46,7 +47,8 @@ export function AgentComposer() {
   // Recent watcher events for proactive "what just happened" hints. They only suggest; nothing runs from them.
   const [hintEvents, setHintEvents] = useState<HintEvent[]>([]);
   const [hintClock, setHintClock] = useState(() => Date.now());
-  const [dismissedHints, setDismissedHints] = useState<ReadonlySet<string>>(() => new Set());
+  // Dismissed or answered hints. Shared with the companion (hintDismissalStore.ts): a dismissal there lands here too.
+  const dismissedHints = useSyncExternalStore(subscribeHintDismissals, dismissedHintIds);
   // Requests a paired phone left for this computer. Choosing one only opens its usual preview.
   const [phoneItems, setPhoneItems] = useState<HandoffItem[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -116,7 +118,7 @@ export function AgentComposer() {
       setReceipts([]); setProjects([]); setProject(''); setActive(''); setBusy(false);
       setInput(''); setVoice('idle'); setVoiceMessage(''); setChoosingPair(false); setRoomProject('');
       setSuggestion(null); dismissedSuggestions.current.clear();
-      setHintEvents([]); setDismissedHints(new Set()); setPhoneItems([]);
+      setHintEvents([]); clearHintDismissals(); setPhoneItems([]);
       void refresh();
       refreshPhone();
     }
@@ -434,23 +436,25 @@ export function AgentComposer() {
 
   const latest = receipts[0];
   const quiet = { busy, approvalPending: !!latest?.approval, choicePending: !!latest?.choices, inputHasText: !!input };
-  const proactive = deriveHint(hintEvents, {
+  const timedHint = deriveTimedHint(hintEvents, {
     now: hintClock, projects, dismissed: dismissedHints, quiet,
     hasRoute: command => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; },
   });
+  const proactive = timedHint?.hint ?? null;
   const line = pickSuggestion(proactive, suggestion, shownProject, quiet);
   // A hint is answered once its command runs, typed or clicked; it should not keep asking.
   const settleAnsweredHint = (command: string) => {
-    const waiting = deriveHint(hintEvents, {
+    const waitingTimed = deriveTimedHint(hintEvents, {
       now: Date.now(), projects, dismissed: dismissedHints,
       quiet: { busy: false, approvalPending: false, choicePending: false, inputHasText: false },
       hasRoute: text => { const intent = matchAgentIntent(text); return !!intent && 'tool' in intent; },
     });
-    if (!waiting) return;
+    if (!waitingTimed) return;
+    const waiting = waitingTimed.hint;
     const asked = matchAgentIntent(command);
     const offered = matchAgentIntent(waiting.command);
     if (asked && offered && 'tool' in asked && 'tool' in offered && asked.tool === offered.tool) {
-      setDismissedHints(current => new Set(current).add(waiting.id));
+      dismissHint(waiting.id, waitingTimed.at);
     }
   };
   const control = 'rounded-md border border-border bg-surface px-2 py-1.5 text-xs text-foreground';
@@ -493,7 +497,7 @@ export function AgentComposer() {
               ? { projectId: line.hint.projectId, command: line.hint.command, ...line.hint.section } : null;
             setInput(line.hint.command); inputRef.current?.focus();
           }}
-          onDismiss={() => { const id = line.hint.id; setDismissedHints(current => new Set(current).add(id)); }} />}
+          onDismiss={() => { if (timedHint) dismissHint(timedHint.hint.id, timedHint.at); }} />}
         {line?.kind === 'sample' && <AgentSuggestionLine text={line.hint.text} command={line.hint.command} dismissLabel="Dismiss sample suggestion"
           onFill={() => { pinnedSection.current = null; setInput(line.hint.command); inputRef.current?.focus(); }}
           onDismiss={() => { dismissedSuggestions.current.add(`${line.hint.projectId}:${line.hint.command}`); setSuggestion(null); }} />}

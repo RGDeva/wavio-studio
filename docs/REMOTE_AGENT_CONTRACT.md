@@ -108,6 +108,8 @@ Payload:
   composer's proactive hint for the Wavi Agent companion. It can carry the follow-up after a bounce and the return
   digest, which never reach the phone; the executor also refuses a remote call. "What did Wavi notice?" stays the
   phone's way to read what Studio found.
+  `dismiss_hint`, the companion's way to dismiss that hint in Studio too, is not offered either: the phone never
+  shows those hints, so it has none to dismiss, and the executor refuses a remote call as well.
 
 ### `workflow_proposal`
 

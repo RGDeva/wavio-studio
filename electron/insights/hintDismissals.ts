@@ -7,3 +7,5 @@
 export const DISMISSED_MAX = 20;
 /** Comma separated, each "hint_" and 16 hex digits, at most DISMISSED_MAX. */
 export const DISMISSED_PATTERN = `^hint_[0-9a-f]{16}(?:,hint_[0-9a-f]{16}){0,${DISMISSED_MAX - 1}}$`;
+/** dismiss_hint's `hintId`: one id as current_hint issues it (insights/dismissHint.ts). */
+export const HINT_ID_PATTERN = '^hint_[0-9a-f]{16}$';

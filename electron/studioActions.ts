@@ -3,7 +3,7 @@ import { typedCommentAction, type NavigateToCommentResult, type PlayLatestMixRes
 import { typedSavedSkillAction, type SavedSkillResult } from './savedSkills';
 import type { AgentCommand, AgentCommandResult } from './agentCommands';
 import { WORKFLOW_TOOLS, type WorkflowResult } from './workflows/workflows';
-import { DISMISSED_MAX, DISMISSED_PATTERN } from './insights/hintDismissals';
+import { DISMISSED_MAX, DISMISSED_PATTERN, HINT_ID_PATTERN } from './insights/hintDismissals';
 
 export type StudioActionResult = NavigateToCommentResult | PlayLatestMixResult | SavedSkillResult | AgentCommandResult | WorkflowResult;
 export type ExecuteStudioAction = (input: unknown) => Promise<StudioActionResult>;
@@ -134,6 +134,8 @@ const agentCommandSchemas: Record<AgentCommand, ArgumentSchema> = {
   project_changes: object({ projectId, version: { type: 'string', maxLength: 3, pattern: '^[0-9]{1,3}$' } }, ['projectId']),
   // dismissed: the companion's dismissed hint ids, comma separated, at most 20 (insights/hintDismissals.ts).
   current_hint: object({ projectId, dismissed: { type: 'string', maxLength: DISMISSED_MAX * 22 - 1, pattern: DISMISSED_PATTERN } }, ['projectId']),
+  // One id current_hint issued (insights/dismissHint.ts). Nothing else: no text, path or command reaches the window.
+  dismiss_hint: object({ projectId, hintId: { type: 'string', maxLength: 21, pattern: HINT_ID_PATTERN } }),
 };
 
 function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonConnected: boolean) {
@@ -172,6 +174,8 @@ function agentToolEntry(tool: string, argumentSchema: ArgumentSchema, abletonCon
     : tool === 'project_changes' ? ['read_review_notes', 'read_studio_insights', 'read_indexed_audio']
     // The hint the desktop composer would show, from what Studio's background checks already found. Measures nothing.
     : tool === 'current_hint' ? ['read_studio_insights']
+    // Which hints Studio's window shows, in its memory: the composer's own dismiss. No file, network or audio.
+    : tool === 'dismiss_hint' ? ['dismiss_studio_hint']
     : tool === 'open_in_ableton' ? ['open_daw'] : tool === 'play_section' ? ['open_player'] : [];
   return { tool, argumentSchema, available: true,
     permissions: ['read_project', ...(['find_latest_version', 'find_stem', 'diff_versions'].includes(tool) ? [] : permissions),

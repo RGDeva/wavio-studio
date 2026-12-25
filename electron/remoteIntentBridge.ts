@@ -56,6 +56,23 @@ export function createRendererHintReader(deps: {
   return (projectId: string, projectName: string, depth = 1) => ask({ projectId, projectName, depth });
 }
 
+/**
+ * The companion's dismiss_hint: asks the window to record, in the composer's own dismissal set, a hint current_hint
+ * issued (src/lib/companionHint.ts answerDismissHint). Main sends the composer id and event time it kept, never text
+ * from the companion. The answer is untrusted; insights/dismissHint.ts reads only its outcome word.
+ */
+export const DISMISS_HINT_REQUEST = 'remote:dismiss-hint';
+export const DISMISS_HINT_RESULT = 'remote:dismiss-hint-result';
+
+export function createRendererHintDismisser(deps: {
+  getWindow: () => WindowLike | null;
+  ipcMain: IpcMainLike;
+  timeoutMs?: number;
+}): (request: { projectId: string; projectName: string; composerId: string; at: number }) => Promise<unknown> {
+  const ask = createRendererRequest(deps, DISMISS_HINT_REQUEST, DISMISS_HINT_RESULT);
+  return request => ask({ projectId: request.projectId, projectName: request.projectName, composerId: request.composerId, at: request.at });
+}
+
 /** One request to the window on `requestChannel`, answered once, by that window only, on `resultChannel`. */
 function createRendererRequest(deps: { getWindow: () => WindowLike | null; ipcMain: IpcMainLike; timeoutMs?: number },
   requestChannel: string, resultChannel: string): (payload: Record<string, unknown>) => Promise<unknown> {

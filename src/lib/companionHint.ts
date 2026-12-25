@@ -9,8 +9,13 @@
  *
  * What differs from the composer, on purpose:
  *   - Only the asked project's events are read, so a burst in another project never hides its hint.
- *   - No composer state: the companion has its own quiet rules (it asks only while idle) and keeps
- *     its own dismissals, so nothing the producer did in the desktop composer is read here.
+ *   - No composer quiet state: the companion has its own quiet rules (it asks only while idle).
+ *   - The composer's dismissals do apply (hintDismissalStore.ts), so a hint dismissed or answered on
+ *     the desktop is not offered on the companion either. Each holds for the event it was made for
+ *     and older ones: a later event reusing the composer id is a new hint here, as the companion's
+ *     own ids already treat it, while the composer keeps its rule of never repeating that id.
+ *   - The companion can dismiss on the desktop too (dismiss_hint): main names the composer id and
+ *     event time it issued, and answerDismissHint records it in the same store if that hint is live.
  *   - The companion's dismissals are opaque hashes this window cannot read, so main asks for the
  *     composer's hints in order instead: the top one, then the one the composer would show once that
  *     one is dismissed, and so on (`depth` of them). Main hashes each and returns the first the
@@ -22,6 +27,7 @@
  * re-routes the command through the matcher before anything reaches the companion.
  */
 import { matchAgentIntent } from './agentIntent';
+import { dismissHint, hintDismissals, isHintDismissed } from './hintDismissalStore';
 import {
   EXPIRE_MS, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE,
   deriveTimedHint, type HintEvent,
@@ -67,12 +73,12 @@ const NOT_QUIET = { busy: false, approvalPending: false, choicePending: false, i
  * would show with that one dismissed, and so on, up to `depth`. Empty when it would show none.
  */
 export function deriveCompanionHints(events: HintEvent[], project: { id: string; project_name: string }, now: number,
-  hasRoute: (command: string) => boolean, depth = 1): CompanionHint[] {
+  hasRoute: (command: string) => boolean, depth = 1, dismissedAt: ReadonlyMap<string, number> = new Map()): CompanionHint[] {
   const scoped = events.filter(event => event.projectId === project.id);
   const dismissed = new Set<string>();
   const hints: CompanionHint[] = [];
   while (hints.length < Math.min(depth, COMPANION_HINT_DEPTH_MAX)) {
-    const timed = deriveTimedHint(scoped, { now, projects: [project], dismissed, quiet: NOT_QUIET, hasRoute });
+    const timed = deriveTimedHint(scoped, { now, projects: [project], dismissed, dismissedAt, quiet: NOT_QUIET, hasRoute });
     if (!timed || timed.hint.projectId !== project.id || dismissed.has(timed.hint.id)) break;
     const { hint, at } = timed;
     const event = hintEventType(hint.id);
@@ -96,5 +102,35 @@ const composerRoutes = (command: string) => { const intent = matchAgentIntent(co
 export function answerCompanionHint(events: HintEvent[], request: { projectId?: unknown; projectName?: unknown; depth?: unknown } | null, now: number) {
   if (!request || typeof request.projectId !== 'string' || !request.projectId || typeof request.projectName !== 'string') return null;
   const depth = Number.isInteger(request.depth) && (request.depth as number) >= 1 ? request.depth as number : 1;
-  return { hints: deriveCompanionHints(events, { id: request.projectId, project_name: request.projectName }, now, composerRoutes, depth) };
+  const project = { id: request.projectId, project_name: request.projectName };
+  const hints = deriveCompanionHints(events, project, now, composerRoutes, depth, hintDismissals());
+  // With none left, say whether that is because the producer dismissed or answered them in Studio, so the companion's
+  // "no hint" does not read as if Studio had seen nothing.
+  const dismissedInStudio = !hints.length && deriveCompanionHints(events, project, now, composerRoutes, 1).length > 0;
+  return { hints, ...(dismissedInStudio ? { dismissedInStudio: true } : {}) };
+}
+
+/**
+ * What the window did with main's dismiss_hint request: `dismissed` (recorded now, the composer stops showing it),
+ * `already` (dismissed or answered here before, nothing changed) or `gone` (no such hint is offered right now: it
+ * expired, or its events were cleared by a restart or an account switch; nothing changed).
+ */
+export type DismissOutcome = 'dismissed' | 'already' | 'gone';
+
+/**
+ * The window's answer to main's dismiss_hint request. Main sends the composer id and event time of a hint it issued
+ * to the companion; the window records it only when that exact hint is still one the composer offers for the project
+ * (any of its hints in order, not only the top one), so a stale id never adds a dismissal. Null for a malformed request.
+ */
+export function answerDismissHint(events: HintEvent[], request: { projectId?: unknown; projectName?: unknown; composerId?: unknown; at?: unknown } | null,
+  now: number, record: (id: string, at: number) => boolean = dismissHint, dismissedAt: () => ReadonlyMap<string, number> = hintDismissals,
+  alreadyDismissed: (id: string, at: number) => boolean = isHintDismissed): { outcome: DismissOutcome } | null {
+  if (!request || typeof request.projectId !== 'string' || !request.projectId || typeof request.projectName !== 'string'
+    || typeof request.composerId !== 'string' || !request.composerId || typeof request.at !== 'number' || !Number.isSafeInteger(request.at)) return null;
+  const { composerId, at } = request;
+  if (alreadyDismissed(composerId, at)) return { outcome: 'already' };
+  const live = deriveCompanionHints(events, { id: request.projectId, project_name: request.projectName }, now, composerRoutes,
+    COMPANION_HINT_DEPTH_MAX, dismissedAt()).some(hint => hint.id === composerId && hint.at === at);
+  if (!live) return { outcome: 'gone' };
+  return { outcome: record(composerId, at) ? 'dismissed' : 'already' };
 }

@@ -179,6 +179,19 @@ contextBridge.exposeInMainWorld('waviAPI', {
         ipcRenderer.send('remote:current-hint-result', { requestId: message.requestId, result });
       });
     },
+    // Main asks the window to record the companion's dismissal of a hint it issued (dismiss_hint, companionHint.ts
+    // answerDismissHint). Same request id rule: the page answers only the request it was given.
+    onDismissHint: (handler: (request: { projectId?: unknown; projectName?: unknown; composerId?: unknown; at?: unknown } | null) => unknown) => {
+      ipcRenderer.removeAllListeners('remote:dismiss-hint');
+      ipcRenderer.on('remote:dismiss-hint', (_event, message: { requestId?: unknown; projectId?: unknown; projectName?: unknown; composerId?: unknown; at?: unknown }) => {
+        if (typeof message?.requestId !== 'string') return;
+        let result: unknown = null;
+        try {
+          result = handler({ projectId: message.projectId, projectName: message.projectName, composerId: message.composerId, at: message.at }) ?? null;
+        } catch { result = null; }
+        ipcRenderer.send('remote:dismiss-hint-result', { requestId: message.requestId, result });
+      });
+    },
     reviewReferenceTake: (takeId: string, decision: string, notes?: string) =>
       ipcRenderer.invoke('remote:reviewReferenceTake', takeId, decision, notes),
   },

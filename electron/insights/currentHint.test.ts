@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { matchAgentIntent } from '../../src/lib/agentIntent';
 import { CURRENT_HINT_BUDGET_MS, DISMISSED_PATTERN, companionHintId, currentHint, parseDismissed, type CurrentHintDeps } from './currentHint';
 import { createAgentCommandExecutor } from '../agentCommands';
@@ -48,6 +48,16 @@ describe('current_hint', () => {
     const result = await currentHint(deps({ hints: [] }), input);
     expect(result).toEqual({ summary: expect.stringMatching(/^No hint for Glass Harbor right now\. /), evidence: [], next: [] });
     expect('hint' in result).toBe(false);
+  });
+
+  it('says the hints were dismissed in Studio when the window reports that, and remembers only a hint it returns', async () => {
+    const remember = vi.fn();
+    expect(await currentHint(deps({ hints: [], dismissedInStudio: true }, { remember }), input)).toEqual({
+      summary: 'No hint for Glass Harbor right now: the ones Studio has were dismissed or answered in Wavi Studio.', evidence: [], next: [] });
+    expect(await currentHint(deps({ hints: [followup] }, { remember }), { ...input, dismissed: new Set([followupId]) })).toMatchObject({ summary: expect.stringMatching(/^No other hint/) });
+    expect(remember).not.toHaveBeenCalled();
+    await currentHint(deps({ hints: [followup] }, { remember }), input);
+    expect(remember).toHaveBeenCalledWith(followupId, { composerId: followup.id, at: followup.at, expiresAt: followup.expiresAt });
   });
 
   it('scopes the composer commands to the project, through the matcher', async () => {

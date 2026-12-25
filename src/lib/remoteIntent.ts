@@ -1,6 +1,7 @@
 import { api } from './api';
 import { matchAgentIntent } from './agentIntent';
-import { answerCompanionHint } from './companionHint';
+import { answerCompanionHint, answerDismissHint } from './companionHint';
+import { clearHintDismissals } from './hintDismissalStore';
 import { recordEvent, type HintEvent } from './proactiveHints';
 
 /**
@@ -18,13 +19,19 @@ export function listenForRemoteIntent() {
 }
 
 /**
- * Registered once at startup too: keeps the watcher events the composer reads, whatever page is open, and answers
- * main's current_hint request with the composer's hint for one project (companionHint.ts).
+ * Registered once at startup too: keeps the watcher events the composer reads, whatever page is open, answers
+ * main's current_hint request with the composer's hint for one project (companionHint.ts), and records the
+ * companion's dismiss_hint in the composer's own dismissal store (hintDismissalStore.ts).
  */
 export function listenForCompanionHint() {
   let events: HintEvent[] = [];
   api.on('watcher:event', (payload: unknown) => { events = recordEvent(events, payload, Date.now()); });
   // A new account starts with no hints, as the composer's clear() does; the account event at startup is not a switch.
-  api.on('auth:account', (event: unknown) => { if (!(event as { initial?: boolean } | undefined)?.initial) events = []; });
+  api.on('auth:account', (event: unknown) => {
+    if ((event as { initial?: boolean } | undefined)?.initial) return;
+    events = [];
+    clearHintDismissals();
+  });
   api.remote.onCurrentHint?.(request => answerCompanionHint(events, request, Date.now()));
+  api.remote.onDismissHint?.(request => answerDismissHint(events, request, Date.now()));
 }

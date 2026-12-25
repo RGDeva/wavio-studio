@@ -1783,6 +1783,41 @@
       },
       {
         "argumentSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "hintId": {
+              "maxLength": 21,
+              "pattern": "^hint_[0-9a-f]{16}$",
+              "type": "string"
+            },
+            "projectId": {
+              "maxLength": 128,
+              "pattern": "\\S",
+              "type": "string"
+            }
+          },
+          "required": [
+            "projectId",
+            "hintId"
+          ],
+          "type": "object"
+        },
+        "available": true,
+        "permissions": [
+          "read_project",
+          "dismiss_studio_hint"
+        ],
+        "resultStatuses": [
+          "denied",
+          "not_found",
+          "unavailable",
+          "ambiguous",
+          "verified"
+        ],
+        "tool": "dismiss_hint"
+      },
+      {
+        "argumentSchema": {
           "oneOf": [
             {
               "additionalProperties": false,
@@ -2513,6 +2548,25 @@
         "projectId": "p1"
       },
       "confirming": false,
+      "id": "current_hint.dismissed_in_studio",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "evidence": [],
+          "projectId": "p1",
+          "summary": "No hint for Glass Harbor right now: the ones Studio has were dismissed or answered in Wavi Studio.",
+          "tool": "current_hint"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "currentHint",
+      "tool": "current_hint"
+    },
+    {
+      "arguments": {
+        "projectId": "p1"
+      },
+      "confirming": false,
       "id": "current_hint.followup",
       "outcome": "accepted",
       "result": {
@@ -2639,6 +2693,123 @@
         "status": "verified"
       },
       "tool": "diff_versions"
+    },
+    {
+      "arguments": {
+        "hintId": "hint_7f1cc3c22563fa27",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "dismiss_hint.already_dismissed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "dismissal": {
+            "id": "hint_7f1cc3c22563fa27",
+            "outcome": "already_dismissed"
+          },
+          "evidence": [
+            "Nothing changed in Studio."
+          ],
+          "projectId": "p1",
+          "summary": "Already dismissed in Studio: this hint for Glass Harbor was dismissed or answered there before.",
+          "tool": "dismiss_hint"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "dismissHint",
+      "tool": "dismiss_hint"
+    },
+    {
+      "arguments": {
+        "hintId": "hint_7f1cc3c22563fa27",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "dismiss_hint.dismissed",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "dismissal": {
+            "id": "hint_7f1cc3c22563fa27",
+            "outcome": "dismissed"
+          },
+          "evidence": [
+            "Changed only which hints Studio’s window shows, in its memory. No file was written and nothing was sent."
+          ],
+          "projectId": "p1",
+          "summary": "Dismissed in Studio too: Wavi Studio won’t show this hint for Glass Harbor again.",
+          "tool": "dismiss_hint"
+        },
+        "status": "verified"
+      },
+      "stubbedDependency": "dismissHint",
+      "tool": "dismiss_hint"
+    },
+    {
+      "arguments": {
+        "hintId": "hint_7f1cc3c22563fa27",
+        "projectId": "p2"
+      },
+      "confirming": false,
+      "id": "dismiss_hint.other_project",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "dismissal": {
+            "id": "hint_7f1cc3c22563fa27",
+            "outcome": "nothing_to_dismiss"
+          },
+          "evidence": [
+            "Nothing changed in Studio."
+          ],
+          "projectId": "p2",
+          "summary": "Nothing to dismiss in Studio: it has no current hint for Empty Room with that id. It may have expired, or Studio restarted.",
+          "tool": "dismiss_hint"
+        },
+        "status": "verified"
+      },
+      "tool": "dismiss_hint"
+    },
+    {
+      "arguments": {
+        "hintId": "hint_7f1cc3c22563fa27",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "dismiss_hint.unavailable",
+      "outcome": "refused",
+      "result": {
+        "reason": "Studio’s hints live in its window, and the window did not answer in time, so Wavi cannot say whether Studio recorded the dismissal.",
+        "status": "unavailable"
+      },
+      "stubbedDependency": "dismissHint",
+      "tool": "dismiss_hint"
+    },
+    {
+      "arguments": {
+        "hintId": "hint_0000000000000000",
+        "projectId": "p1"
+      },
+      "confirming": false,
+      "id": "dismiss_hint.unknown_id",
+      "outcome": "accepted",
+      "result": {
+        "receipt": {
+          "dismissal": {
+            "id": "hint_0000000000000000",
+            "outcome": "nothing_to_dismiss"
+          },
+          "evidence": [
+            "Nothing changed in Studio."
+          ],
+          "projectId": "p1",
+          "summary": "Nothing to dismiss in Studio: it has no current hint for Glass Harbor with that id. It may have expired, or Studio restarted.",
+          "tool": "dismiss_hint"
+        },
+        "status": "verified"
+      },
+      "tool": "dismiss_hint"
     },
     {
       "arguments": {

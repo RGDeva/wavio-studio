@@ -103,6 +103,7 @@ export const REMOTE_READ_ONLY_TOOLS: ReadonlySet<AgentCommand> = new Set<AgentCo
   'preview_session_report',
   // Not current_hint: it reads the desktop composer's hints, and the follow-up and the return digest are
   // desktop-only. Left out here rather than in REQUIRES_DESKTOP, which would park the request for the computer.
+  // Not dismiss_hint either, for the same reason: the phone never sees those hints, so it has none to dismiss.
 ]);
 
 /** Tools that write locally, are visible to others, or drive this computer. The phone is told why instead. */

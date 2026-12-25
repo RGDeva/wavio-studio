@@ -44,7 +44,7 @@ import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
 import { REMOTE_READ_ONLY_TOOLS, StudioRemoteReceiver } from './remoteReceiver';
-import { createRendererHintReader, createRendererIntentMatcher } from './remoteIntentBridge';
+import { createRendererHintDismisser, createRendererHintReader, createRendererIntentMatcher } from './remoteIntentBridge';
 import { RemotePoller } from './remotePoller';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
@@ -2574,6 +2574,8 @@ const agentManifest: NonNullable<Parameters<typeof createAgentCommandExecutor>[0
 const rendererIntentMatcher = createRendererIntentMatcher({ getWindow: () => mainWindow, ipcMain });
 // The composer's top hint for one project, read through the window the same way, for the companion's current_hint.
 const rendererHintReader = createRendererHintReader({ getWindow: () => mainWindow, ipcMain });
+// And the companion's dismiss_hint, recorded in the composer's own dismissal set in that window.
+const rendererHintDismisser = createRendererHintDismisser({ getWindow: () => mainWindow, ipcMain });
 // The published review notes read next_fixes, collaborator_activity and project_summary share. Through
 // Note Insight, so a read here is also its chance to notice new notes; no request of its own.
 const publishedReviewVersions = (projectId: string) =>
@@ -2603,6 +2605,7 @@ const agentCommand = createAgentCommandExecutor({
     insights: projectId => insightLog.snapshot(projectId),
     matchIntent: rendererIntentMatcher,
     currentHint: rendererHintReader,
+    dismissHint: rendererHintDismisser,
     project: id => {
       const row = getProjectById(id) as { project_name: string; file_path: string } | undefined;
       return row ? { name: row.project_name, source: row.file_path } : null;
