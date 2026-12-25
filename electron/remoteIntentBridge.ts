@@ -33,9 +33,12 @@ export function createRendererIntentMatcher(deps: {
   getWindow: () => WindowLike | null;
   ipcMain: IpcMainLike;
   timeoutMs?: number;
-}): (text: string) => Promise<unknown> {
+}): (text: string, knownProjects?: readonly string[]) => Promise<unknown> {
   const ask = createRendererRequest(deps, MATCH_INTENT_REQUEST, MATCH_INTENT_RESULT);
-  return (text: string) => ask({ text });
+  // knownProjects: the only project names the matcher may read for this sentence. Studio Remote sends the names the
+  // phone can already see, so the answer cannot tell it whether some other project exists. Without it the window
+  // reads with the names the composer listed (next_fixes checking a command Studio built itself).
+  return (text: string, knownProjects?: readonly string[]) => ask(knownProjects ? { text, knownProjects: [...knownProjects] } : { text });
 }
 
 /**

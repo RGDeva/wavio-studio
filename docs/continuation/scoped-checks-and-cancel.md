@@ -100,6 +100,9 @@ Results are in the slice report.
   reachable by name in these phrases.
 - A name starting with The, My and the like, or containing Mix, Master, Stems, Takes or Versions, is not routable by
   name, as for the other named tools.
+  Slice 30 (`docs/continuation/reachable-project-names.md`) lifts this and the Radio/Now limit above for these
+  measuring phrases: a quoted name, or a name Studio lists, is reachable whatever words it holds. The other named tools
+  are unchanged; that report lists the names they still cannot reach.
 - send_readiness Next commands (audit F5): every one now names the project just checked, offered only when it routes
   back to that project through the matcher: "Draft a reply to Maya's note on Glass Harbor", "Play from 1:12 in Glass
   Harbor", "Check the latest mix in Glass Harbor", "Check “Glass Harbor Master.wav” for distribution in Glass Harbor",

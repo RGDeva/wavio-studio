@@ -1,5 +1,6 @@
 import { api } from './api';
 import { matchAgentIntent } from './agentIntent';
+import { knownProjectNames, setKnownProjectNames } from './knownProjectNames';
 import { answerCompanionHint, answerDismissHint } from './companionHint';
 import { clearHintDismissals } from './hintDismissalStore';
 import { hintEventTime } from './hintEventTime';
@@ -9,14 +10,25 @@ import { recordEvent, type HintEvent } from './proactiveHints';
  * Read a phone's typed sentence exactly as the composer reads the same sentence typed in Studio.
  * No pinned Room and no conversation: the phone has neither, so anything that needs them comes
  * back as a question. Main treats this answer as untrusted and re-checks it before running.
+ * `knownProjects` is the list main sent with the sentence: for Studio Remote, only the names the phone can already
+ * see (its selected project), so a label or a duplicate question never tells the phone whether another project
+ * exists. Without it (next_fixes checking a command Studio built), the names the composer last listed are used.
  */
-export function answerRemoteIntent(text: string, now: Date = new Date()) {
-  return matchAgentIntent(text, false, now);
+export function answerRemoteIntent(text: string, now: Date = new Date(), knownProjects?: readonly string[]) {
+  return matchAgentIntent(text, false, now, knownProjects ?? knownProjectNames());
 }
 
-/** Registered once at startup so Studio Remote can read typed requests whatever page is open. */
+/**
+ * Registered once at startup so Studio Remote can read typed requests whatever page is open. The listed names are
+ * dropped on sign-out or an account switch here, whatever page is open, so nothing reads the previous account's
+ * project names before the composer lists the new account's.
+ */
 export function listenForRemoteIntent() {
-  api.remote.onMatchIntent?.(text => answerRemoteIntent(text));
+  api.remote.onMatchIntent?.((text, knownProjects) => answerRemoteIntent(text, new Date(), knownProjects));
+  api.on('auth:account', (event: unknown) => {
+    if ((event as { initial?: boolean } | undefined)?.initial) return;
+    setKnownProjectNames([]);
+  });
 }
 
 /**

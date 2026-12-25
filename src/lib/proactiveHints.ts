@@ -9,6 +9,7 @@
  * the composer only fills the input when the producer clicks.
  */
 import { matchAgentIntent } from './agentIntent';
+import { knownProjectNames } from './knownProjectNames';
 import { intentRoutesExactly } from '../../electron/agentRoute';
 
 /** A watcher event as the renderer receives it, stamped with when it arrived. */
@@ -174,7 +175,7 @@ const QUOTE_CHAR = /["\u201c\u201d]/;
 
 /** The project name a command routes to, if any. */
 function routedProject(command: string): string | undefined {
-  const intent = matchAgentIntent(command);
+  const intent = matchAgentIntent(command, false, new Date(), knownProjectNames());
   return intent && 'tool' in intent ? (intent as { project?: string }).project : undefined;
 }
 
@@ -185,7 +186,7 @@ function routedProject(command: string): string | undefined {
  */
 export function routesExactly(command: string, tool: string, fields: Record<string, string>): boolean {
   // The same check the main process runs on the matcher's answer for next_fixes (electron/agentRoute.ts).
-  return intentRoutesExactly(matchAgentIntent(command), { tool, fields });
+  return intentRoutesExactly(matchAgentIntent(command, false, new Date(), knownProjectNames()), { tool, fields });
 }
 /** "Details?" on a stem hint runs check_stems on exactly that folder. See matchStemCheckIntent. */
 export const stemsCommand = (folder: string) => `Check the stems in \u201c${folder}\u201d`;

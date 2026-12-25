@@ -159,12 +159,15 @@ contextBridge.exposeInMainWorld('waviAPI', {
     listReferenceTakes: (reviewStatus?: string) => ipcRenderer.invoke('remote:listReferenceTakes', reviewStatus),
     // Main asks the window to read a phone's sentence with the composer's matcher. The request id
     // stays here, so the page can only answer the request it was given. Registering again replaces the handler.
-    onMatchIntent: (handler: (text: string) => unknown) => {
+    // knownProjects, when main sends it, is the only list of project names the page may read the sentence with.
+    onMatchIntent: (handler: (text: string, knownProjects?: string[]) => unknown) => {
       ipcRenderer.removeAllListeners('remote:match-intent');
-      ipcRenderer.on('remote:match-intent', (_event, message: { requestId?: unknown; text?: unknown }) => {
+      ipcRenderer.on('remote:match-intent', (_event, message: { requestId?: unknown; text?: unknown; knownProjects?: unknown }) => {
         if (typeof message?.requestId !== 'string' || typeof message.text !== 'string') return;
+        const knownProjects = Array.isArray(message.knownProjects)
+          ? message.knownProjects.filter((name): name is string => typeof name === 'string').slice(0, 50) : undefined;
         let result: unknown = null;
-        try { result = handler(message.text) ?? null; } catch { result = null; }
+        try { result = handler(message.text, knownProjects) ?? null; } catch { result = null; }
         ipcRenderer.send('remote:match-intent-result', { requestId: message.requestId, result });
       });
     },

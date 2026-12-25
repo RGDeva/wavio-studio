@@ -29,6 +29,7 @@
  * re-routes the command through the matcher before anything reaches the companion.
  */
 import { matchAgentIntent } from './agentIntent';
+import { knownProjectNames } from './knownProjectNames';
 import { desktopHides, dismissHint, hintDismissalOrigins, hintDismissals, type DismissalOrigin } from './hintDismissalStore';
 import {
   EXPIRE_MS, FOLLOWUP_INSIGHT_TYPE, NOTE_INSIGHT_TYPE, RETURN_DIGEST_TYPE, SAMPLE_INSIGHT_TYPE, STEM_INSIGHT_TYPE, TAKE_INSIGHT_TYPE,
@@ -98,7 +99,7 @@ export function deriveCompanionHint(events: HintEvent[], project: { id: string; 
   return deriveCompanionHints(events, project, now, hasRoute, 1)[0] ?? null;
 }
 
-const composerRoutes = (command: string) => { const intent = matchAgentIntent(command); return !!intent && 'tool' in intent; };
+const composerRoutes = (command: string) => { const intent = matchAgentIntent(command, false, new Date(), knownProjectNames()); return !!intent && 'tool' in intent; };
 
 /** The window's answer to main's request: the hints for the project main named, read with the composer's matcher. */
 export function answerCompanionHint(events: HintEvent[], request: { projectId?: unknown; projectName?: unknown; depth?: unknown } | null, now: number) {

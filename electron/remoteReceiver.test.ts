@@ -152,7 +152,7 @@ function remote(options: {
   projects?: object[];
   agentCommand?: ReturnType<typeof vi.fn>;
   runWorkflow?: ReturnType<typeof vi.fn>;
-  matchIntent?: (text: string) => Promise<unknown>;
+  matchIntent?: (text: string, knownProjects?: readonly string[]) => Promise<unknown>;
   onListSessions?: () => object | void;
   handoff?: { add: (request: any) => any };
 }) {
@@ -618,7 +618,8 @@ describe('remote agent_text: a typed sentence read by the desktop matcher', () =
     const agentCommand = vi.fn().mockResolvedValue(stemReceipt);
     const { receiver, acks } = remote({ ...text('  Are my stems ready to send?  '), agentCommand, matchIntent: desktopMatcher });
     await receiver.pollAndExecute();
-    expect(desktopMatcher).toHaveBeenCalledWith('Are my stems ready to send?');
+    // The selected project has no name here, so the matcher gets no project names at all.
+    expect(desktopMatcher).toHaveBeenCalledWith('Are my stems ready to send?', []);
     expect(agentCommand).toHaveBeenCalledWith('check_stems', { projectId: 'local' }, { remote: true });
     expect(acks.map(a => a.status)).toEqual(['running', 'completed']);
     expect(acks[1].receipt).toEqual({ ...stemReceipt, understood: { tool: 'check_stems', label: 'Stem Check', message: 'Understood as: Stem Check' } });
@@ -707,6 +708,47 @@ describe('remote agent_text: a typed sentence read by the desktop matcher', () =
       projects: [{ ...local, project_name: 'Glass Harbor' }] });
     await same.receiver.pollAndExecute();
     expect(same.acks[1].receipt.status).toBe('verified');
+  });
+
+  // Slice 30 audit L6: the desktop library's names must not turn the phone's sentence into an existence oracle.
+  describe('project names the phone cannot see', () => {
+    const library = ['Glass Harbor', 'Spotify', 'Night Drive', 'Night Drive'];
+    // The window's answerRemoteIntent: the list main sends, or the whole library when main sends none.
+    const windowMatcher = vi.fn(async (sentence: string, known?: readonly string[]) => matchAgentIntent(sentence, false, new Date(), known ?? library));
+    const selected = [{ ...local, project_name: 'Glass Harbor' }];
+    const ask = async (sentence: string, agentCommand = vi.fn().mockResolvedValue(verified)) => {
+      const { receiver, acks } = remote({ ...text(sentence), agentCommand, matchIntent: windowMatcher, projects: selected });
+      await receiver.pollAndExecute();
+      return { receipt: acks[acks.length - 1].receipt, agentCommand };
+    };
+
+    it('reads the sentence with the selected project name only', async () => {
+      windowMatcher.mockClear();
+      await ask('Check my mix in Glass Harbor');
+      expect(windowMatcher).toHaveBeenCalledWith('Check my mix in Glass Harbor', ['Glass Harbor']);
+    });
+
+    it('never names a hidden project in a choice', async () => {
+      const { receipt, agentCommand } = await ask('Check the mix for Spotify');
+      expect(JSON.stringify(receipt)).not.toMatch(/project “Spotify”/);
+      // Read as the target on the selected project, exactly as if no project were named Spotify.
+      expect(agentCommand).toHaveBeenCalledWith('check_mix', { projectId: 'local', target: 'spotify' }, { remote: true });
+    });
+
+    it('answers a hidden duplicate exactly as a name that does not exist', async () => {
+      const hidden = await ask('Check my mix in Night Drive');
+      const missing = await ask('Check my mix in Nowhere Song');
+      expect(JSON.stringify(hidden.receipt)).not.toMatch(/More than one project/);
+      expect(hidden.receipt).toEqual(missing.receipt);
+      expect(hidden.agentCommand).not.toHaveBeenCalled();
+    });
+
+    it('still reads a listed name that holds a measuring word when it is the selected project', async () => {
+      const { receiver, acks } = remote({ ...text('Check the mix in Master Plan'), agentCommand: vi.fn().mockResolvedValue(verified),
+        matchIntent: windowMatcher, projects: [{ ...local, project_name: 'Master Plan' }] });
+      await receiver.pollAndExecute();
+      expect(acks[1].receipt.status).toBe('verified');
+    });
   });
 
   it('answers not_understood with example sentences and never guesses', async () => {
