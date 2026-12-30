@@ -104,7 +104,11 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
     setLink(null);
     setExisting(null);
     setProgress({});
-    api.restore.resolve(token).then(async (data) => {
+    // Let StrictMode retire the first effect before issuing its network request.
+    async function resolveLink() {
+      await Promise.resolve();
+      if (!active) return;
+      const data = await api.restore.resolve(token);
       if (!active) return;
       if (data.error) {
         const code = data.status === 410 || String(data.error).includes('expired') ? 'expired_link'
@@ -122,7 +126,8 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
       if (!active) return;
       setExisting(ex);
       setPhase(ex ? 'existing_found' : 'confirm');
-    }).catch(() => {
+    }
+    resolveLink().catch(() => {
       if (!active) return;
       setError({ code: 'network', detail: 'Could not load the project link.' });
       setPhase('error');

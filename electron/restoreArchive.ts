@@ -13,6 +13,66 @@
 import path from 'path';
 import fs from 'fs';
 
+// Copy across volumes without replacing files or merging existing subdirectories.
+function copyRestoreTree(source: string, destination: string) {
+  for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
+    const from = path.join(source, entry.name);
+    const to = path.join(destination, entry.name);
+    if (entry.isDirectory()) {
+      fs.mkdirSync(to, { mode: 0o700 });
+      copyRestoreTree(from, to);
+    } else if (entry.isFile()) {
+      fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+    } else {
+      throw new Error('Unexpected entry in staged restore.');
+    }
+  }
+}
+
+/** Only the private scratch tree belongs to us, never a selected destination. */
+export class RestoreStage {
+  private readonly root: string;
+  private readonly identity: fs.Stats;
+  readonly source: string;
+  readonly handoff: string;
+
+  constructor(temp: string) {
+    this.root = fs.mkdtempSync(path.join(temp, 'wavi-restore-'));
+    this.identity = fs.lstatSync(this.root);
+    this.source = path.join(this.root, 'source');
+    this.handoff = path.join(this.root, 'handoff');
+    try {
+      fs.mkdirSync(this.source);
+      fs.mkdirSync(this.handoff);
+    } catch (error) {
+      this.dispose();
+      throw error;
+    }
+  }
+
+  private ownsRoot() {
+    const current = fs.lstatSync(this.root, { throwIfNoEntry: false });
+    return current?.isDirectory() && current.dev === this.identity.dev && current.ino === this.identity.ino;
+  }
+
+  publish(tree: string, reserve: () => string): string {
+    if ((tree !== this.source && tree !== this.handoff) || !this.ownsRoot() || !fs.lstatSync(tree).isDirectory()) {
+      throw new Error('Restore stage changed.');
+    }
+    const destination = reserve();
+    copyRestoreTree(tree, destination);
+    return destination;
+  }
+
+  dispose() {
+    try {
+      if (this.ownsRoot()) fs.rmSync(this.root, { recursive: true });
+    } catch {
+      console.warn('Could not clean up temporary restore data.');
+    }
+  }
+}
+
 export class RestoreDestinations {
   private readonly picks = new WeakMap<object, { directory: string; expires: number; dev: number; ino: number }>();
 
