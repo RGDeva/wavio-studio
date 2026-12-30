@@ -346,3 +346,15 @@ describe('share and insights phrasing', () => {
     expect(matchAgentIntent(input)).toMatchObject({ tool });
   });
 });
+
+it('prefers exact project spellings before loose ones and never guesses a tie', () => {
+  const resolve = (name: string, ...names: string[]) =>
+    resolveAgentProject(name, names.map((project_name, index) => ({ id: String(index), project_name })))?.id;
+  expect(resolve('Cafe', 'Café', 'Cafe')).toBe('1');
+  expect(resolve('Café.', 'Cafe.', 'Café')).toBe('1');
+  expect(resolve('Cafe', 'Café')).toBe('0');
+  expect(resolve('Strasse', 'Straße')).toBe('0');
+  expect(resolve('Cafe', 'Café', 'Cafè')).toBeUndefined();
+  expect(resolve('Café', 'Café', 'Café\u200b')).toBeUndefined();
+  expect(resolve('\u200b', '\u200b')).toBeUndefined();
+});
