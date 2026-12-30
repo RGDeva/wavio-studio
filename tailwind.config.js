@@ -77,6 +77,7 @@ export default {
         title: ['var(--text-title)', { lineHeight: '1.4' }],
         heading: ['var(--text-heading)', { lineHeight: '1.3' }],
       },
+      transitionDuration: { fast: 'var(--dur-fast)', DEFAULT: 'var(--dur)', slow: 'var(--dur-slow)' },
       transitionTimingFunction: { out: 'var(--ease-out)' },
       fontFamily: {
         // Dense application text stays on the readable Inter / system stack.

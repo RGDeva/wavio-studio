@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react';
 import { Send, Play, Check, Reply } from 'lucide-react';
 import { api } from '../lib/api';
-import { bar, clock, readTime, roomActions, type Room, type RoomEvent } from '../lib/room';
+import { RoomError, bar, clock, readTime, roomActions, type Room, type RoomEvent } from '../lib/room';
 import { request, audioUrl, type AudioData } from '../lib/roomClient';
 import type { Project } from '../types';
 import type { DetailFile } from '../lib/projectDetailView';
@@ -35,6 +35,7 @@ export function RoomThread({ room, project, files = [], connected, expanded = tr
   const [calling,setCalling] = useState(false);
   const [recording,setRecording] = useState(false);
   const [loading,setLoading] = useState(true);
+  const comment = useRef<HTMLInputElement>(null);
   const player = useRef<HTMLAudioElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   const pending = useRef<{key:string;id:string}>();
@@ -58,7 +59,7 @@ export function RoomThread({ room, project, files = [], connected, expanded = tr
 
   async function run(work: () => Promise<void>) {
     setBusy(true); setNotice('');
-    try { await work(); } catch (e) { setNotice(e instanceof Error ? e.message : 'Action not confirmed.'); }
+    try { await work(); } catch (e) { setNotice(e instanceof RoomError ? e.message : 'Action not confirmed. Check the thread before retrying.'); }
     finally { setBusy(false); }
   }
   async function post(action:string, values:Record<string,unknown>) {
@@ -151,15 +152,15 @@ export function RoomThread({ room, project, files = [], connected, expanded = tr
             {canSeek && <Button size="compact" variant="primary" disabled={busy || !connected} onClick={() => seek(e.id)}>{isFl ? 'Play in FL Studio' : 'Play in Live'}</Button>}
             <Button size="compact" variant="ghost" disabled={!mix} onClick={() => play(at)}><Play/>Play here</Button>
             {resolved ? <span className="text-xs text-primary">Resolved</span> : <>
-              <Button size="compact" variant="ghost" onClick={() => setReply(e)}><Reply/>Reply</Button>
+              <Button size="compact" variant="ghost" onClick={() => { setReply(e); comment.current?.focus(); }}><Reply/>Reply</Button>
               {canResolve && <Button size="compact" variant="ghost" disabled={busy || !connected} onClick={() => run(() => post('resolve',{targetId:e.id}))}><Check/>Resolve</Button>}
             </>}
           </div>
         </article>;
       })}
     </div>
-    {room.canContribute === true && <div className="flex gap-2 border-t border-border p-3">
-      <select aria-label="Synced harmony WAV" value={contribution} onChange={event => setContribution(event.target.value)}>
+    {room.canContribute === true && <div className="flex flex-wrap gap-2 border-t border-border p-3">
+      <select className="min-w-0 flex-1 bg-layer-2" aria-label="Synced harmony WAV" value={contribution} onChange={event => setContribution(event.target.value)}>
         <option value="">Choose a synced WAV from this local project</option>
         {returnable.map(file => <option key={file.id} value={file.cloud_asset_id!}>{file.file_name}</option>)}
       </select>
@@ -172,6 +173,8 @@ export function RoomThread({ room, project, files = [], connected, expanded = tr
     </div>}
     <form className="space-y-2 border-t border-border bg-layer-2 p-3 text-xs" onSubmit={event => {
       event.preventDefault();
+      if (busy) return;
+      comment.current?.focus();
       const time = stamp === null ? player.current?.currentTime ?? 0 : seconds;
       void run(async () => {
         if (reply) await post('reply',{targetId:reply.id,text:body.trim()});
@@ -181,13 +184,13 @@ export function RoomThread({ room, project, files = [], connected, expanded = tr
     }}>
       {confirm && <div>Set changed or publish time unknown. <Button type="button" disabled={busy || !connected || !bpm} onClick={() => seek(confirm.id,confirm.modified)}>Play anyway</Button> <button type="button" onClick={() => setConfirm(undefined)}>Cancel</button></div>}
       {notice && <p role="status">{notice}</p>}
-      {reply ? <button type="button" onClick={() => setReply(undefined)}>Reply to {reply.author} · Cancel</button> : <div className="flex items-center gap-2">
+      {reply ? <button type="button" onClick={() => { setReply(undefined); comment.current?.focus(); }}>Reply to {reply.author} · Cancel</button> : <div className="flex items-center gap-2">
         <Input className="h-7 w-20 px-2 font-mono text-xs" aria-label="Time m:ss" value={stamp ?? clock(position)} onChange={e => setStamp(e.target.value)} />
-        <button type="button" onClick={() => setStamp(null)}>{stamp !== null ? 'Follow player' : 'Player'}</button>
+        {stamp !== null ? <button type="button" onClick={() => setStamp(null)}>Follow player</button> : <span>Player</span>}
         <span>{Number.isFinite(seconds) && bar(seconds,bpm)}</span>
         <select className="ml-auto bg-layer-2" aria-label="Track label" value={track} onChange={e => setTrack(e.target.value)}>{['Mix','Lead','Harmony','Bass','Drums','Vocals'].map(t => <option key={t}>{t}</option>)}</select>
       </div>}
-      <div className="flex items-center gap-2"><Input disabled={busy} className="flex-1" aria-label="Comment" placeholder="Add a note…" value={body} onChange={e => setBody(e.target.value)} />
+      <div className="flex items-center gap-2"><Input ref={comment} readOnly={busy} className="flex-1" aria-label="Comment" placeholder="Add a note…" value={body} onChange={e => setBody(e.target.value)} />
         <Button variant="primary" aria-label="Send" disabled={busy || !connected || !body.trim() || (!reply && (!Number.isFinite(seconds) || (!mix && !stamp)))}><Send/></Button></div>
     </form>
   </>;
