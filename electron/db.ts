@@ -41,6 +41,12 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   // app restart happened to patch them in (ALTER now succeeds once the table
   // exists). Moved here so a fresh DB is fully migrated on its very first launch.
   db.exec(`
+    CREATE TABLE IF NOT EXISTS audio_facts (
+      file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      checksum TEXT NOT NULL,
+      facts TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
       project_name TEXT NOT NULL,
@@ -431,6 +437,7 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_files_modified ON files(modified_at DESC)'); } catch {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_files_sync ON files(sync_status)'); } catch {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_sync_queue_status ON sync_queue(status)'); } catch {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_sync_queue_file ON sync_queue(file_id, type, project_id, status)'); } catch {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_log(created_at DESC)'); } catch {}
 
   // ── Startup maintenance ───────────────────────────────────────────────────────
@@ -526,6 +533,27 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
     );
   }
 
+  // Both project and standalone upserts can replace a path. Retire only
+  // columns still equal to this revision's automatic values, not later edits.
+  instance.exec(`
+    CREATE TABLE IF NOT EXISTS inferred_audio_fields (
+      file_id TEXT PRIMARY KEY REFERENCES files(id) ON DELETE CASCADE,
+      checksum TEXT NOT NULL, inferred_bpm REAL, inferred_key TEXT, inferred_duration REAL
+    );
+    DROP TRIGGER IF EXISTS expire_audio_facts;
+    CREATE TRIGGER expire_audio_facts AFTER UPDATE OF checksum ON files
+    WHEN OLD.checksum IS NOT NEW.checksum
+    BEGIN
+      UPDATE files SET
+        bpm = CASE WHEN bpm = a.inferred_bpm THEN NULL ELSE bpm END,
+        key_note = CASE WHEN key_note = a.inferred_key THEN NULL ELSE key_note END,
+        duration = CASE WHEN duration = a.inferred_duration THEN NULL ELSE duration END
+      FROM inferred_audio_fields AS a
+      WHERE files.id = NEW.id AND a.file_id = NEW.id AND a.checksum = OLD.checksum;
+      DELETE FROM inferred_audio_fields WHERE file_id = NEW.id AND checksum = OLD.checksum;
+      DELETE FROM audio_facts WHERE file_id = NEW.id AND checksum = OLD.checksum;
+    END;
+  `);
   db = instance;
   return instance;
 }
@@ -571,6 +599,10 @@ export function upsertProject(project: {
 
 export function getProjects() {
   return db.prepare('SELECT * FROM projects ORDER BY modified_at DESC').all();
+}
+
+export function hasLocalProjectPath(filePath: string): boolean {
+  return !!db.prepare("SELECT 1 FROM projects WHERE file_path = ? AND sync_status <> 'missing'").get(filePath);
 }
 
 export function getProjectById(id: string) {
@@ -925,11 +957,39 @@ export function getFileByPath(filePath: string): {
   return db.prepare('SELECT id, checksum, bpm, key_note, duration, role FROM files WHERE file_path = ?').get(filePath) as ReturnType<typeof getFileByPath>;
 }
 
-export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null, key: string | null, duration: number | null): boolean {
-  return db.prepare(`
-    UPDATE files SET bpm = COALESCE(?, bpm), key_note = COALESCE(?, key_note), duration = COALESCE(?, duration)
-    WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
-  `).run(bpm, key, duration, id, checksum).changes > 0;
+export function updateImportedAudioMetadata(id: string, checksum: string, bpm: number | null,
+  key: string | null, duration: number | null, facts?: import('./audioFacts').AudioFacts): boolean {
+  return db.transaction(() => {
+    // Sync can fill columns before a worker supplies its full evidence bundle.
+    // Record just what this operation actually fills, never pre-existing values.
+    db.prepare(`
+      INSERT INTO inferred_audio_fields (file_id, checksum, inferred_bpm, inferred_key, inferred_duration)
+      SELECT id, checksum, CASE WHEN bpm IS NULL THEN ? END,
+        CASE WHEN key_note IS NULL THEN ? END, CASE WHEN duration IS NULL THEN ? END
+      FROM files WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
+      ON CONFLICT(file_id) DO UPDATE SET
+        inferred_bpm = COALESCE(excluded.inferred_bpm, inferred_bpm),
+        inferred_key = COALESCE(excluded.inferred_key, inferred_key),
+        inferred_duration = COALESCE(excluded.inferred_duration, inferred_duration)
+    `).run(bpm, key, duration, id, checksum);
+    const updated = db.prepare(`
+      UPDATE files SET bpm = COALESCE(bpm, ?), key_note = COALESCE(key_note, ?), duration = COALESCE(duration, ?)
+      WHERE id = ? AND checksum = ? AND local_status IS NOT 'missing'
+    `).run(bpm, key, duration, id, checksum).changes > 0;
+    if (updated && facts) {
+      db.prepare('INSERT OR REPLACE INTO audio_facts (file_id, checksum, facts) VALUES (?, ?, ?)')
+        .run(id, checksum, JSON.stringify(facts));
+    }
+    return updated;
+  })();
+}
+
+export function getAudioFacts(id: string): import('./audioFacts').AudioFacts | undefined {
+  const row = db.prepare(`
+    SELECT facts FROM audio_facts a JOIN files f ON f.id = a.file_id AND f.checksum = a.checksum
+    WHERE f.id = ? AND f.local_status IS NOT 'missing'
+  `).get(id) as { facts: string } | undefined;
+  return row && JSON.parse(row.facts);
 }
 
 export function getAllFiles(limit = 500, offset = 0) {
@@ -990,16 +1050,14 @@ export function updateFileSyncStatus(id: string, status: string, cloudUrl?: stri
   checksum: string; size: number; modifiedAt: string; bpm: number | null; keyNote: string | null; duration: number | null;
 }) {
   if (uploaded) {
-    db.prepare(`
-      UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?,
-        bpm = CASE WHEN checksum = @checksum THEN COALESCE(@bpm, bpm) ELSE @bpm END,
-        key_note = CASE WHEN checksum = @checksum THEN COALESCE(@key, key_note) ELSE @key END,
-        duration = CASE WHEN checksum = @checksum THEN COALESCE(@duration, duration) ELSE @duration END
-      WHERE id = @id
-    `)
-      .run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, {
-        checksum: uploaded.checksum, bpm: uploaded.bpm, key: uploaded.keyNote, duration: uploaded.duration, id,
-      });
+    db.transaction(() => {
+      // Retire old inferred fields before filling gaps from the uploaded revision.
+      db.prepare(`
+        UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ?, checksum = ?, file_size = ?, modified_at = ?
+        WHERE id = ?
+      `).run(status, cloudUrl ?? null, cloudAssetId ?? null, uploaded.checksum, uploaded.size, uploaded.modifiedAt, id);
+      updateImportedAudioMetadata(id, uploaded.checksum, uploaded.bpm, uploaded.keyNote, uploaded.duration);
+    })();
   } else {
     db.prepare('UPDATE files SET sync_status = ?, cloud_url = ?, cloud_asset_id = ? WHERE id = ?')
       .run(status, cloudUrl ?? null, cloudAssetId ?? null, id);
@@ -1007,6 +1065,23 @@ export function updateFileSyncStatus(id: string, status: string, cloudUrl?: stri
 }
 
 // ── Sync Queue ────────────────────────────────────────────────────────────────
+
+// A rescan can enqueue a standalone upload while the watcher is stabilizing
+// the same WAV. Only discard waiting work once the owning project has a job.
+function removeSupersededImports(fileId?: string) {
+  return db.prepare(`
+    DELETE FROM sync_queue
+    WHERE type = 'dependency_upload' AND project_id = '__standalone__'
+      AND status IN ('pending', 'retrying')
+      ${fileId ? 'AND file_id = ?' : ''}
+      AND EXISTS (
+        SELECT 1 FROM files f JOIN sync_queue owned
+          ON owned.file_id = f.id AND owned.project_id = f.project_id
+        WHERE f.id = sync_queue.file_id AND f.project_id <> '__standalone__'
+          AND owned.type = 'dependency_upload' AND owned.status IN ('pending', 'retrying', 'uploading')
+      )
+  `).run(...(fileId ? [fileId] : [])).changes;
+}
 
 export function enqueueSyncItemIdempotent(item: {
   id: string;
@@ -1017,6 +1092,13 @@ export function enqueueSyncItemIdempotent(item: {
   priority?: number;
   created_at: string;
 }): { inserted: boolean; id?: string; existingId?: string } {
+  if (item.type === 'dependency_upload' && item.project_id === '__standalone__' && item.file_id) {
+    const owned = db.prepare(`
+      SELECT q.id FROM files f JOIN sync_queue q ON q.file_id = f.id AND q.project_id = f.project_id
+      WHERE f.id = ? AND q.type = 'dependency_upload' AND q.status IN ('pending', 'retrying', 'uploading')
+    `).get(item.file_id) as { id: string } | undefined;
+    if (owned) return { inserted: false, existingId: owned.id };
+  }
   const existing = db.prepare(`
     SELECT id FROM sync_queue
     WHERE type = ? AND project_id = ? AND COALESCE(file_id, '') = COALESCE(?, '')
@@ -1024,15 +1106,16 @@ export function enqueueSyncItemIdempotent(item: {
     LIMIT 1
   `).get(item.type, item.project_id, item.file_id ?? null) as { id: string } | undefined;
 
-  if (existing) {
-    return { inserted: false, existingId: existing.id };
+  if (!existing) {
+    db.prepare(`
+      INSERT OR IGNORE INTO sync_queue (id, project_id, file_id, file_name, type, priority, created_at)
+      VALUES (@id, @project_id, @file_id, @file_name, @type, @priority, @created_at)
+    `).run({ priority: 5, file_id: null, file_name: null, ...item });
   }
-
-  db.prepare(`
-    INSERT OR IGNORE INTO sync_queue (id, project_id, file_id, file_name, type, priority, created_at)
-    VALUES (@id, @project_id, @file_id, @file_name, @type, @priority, @created_at)
-  `).run({ priority: 5, file_id: null, file_name: null, ...item });
-
+  if (item.type === 'dependency_upload' && item.project_id !== '__standalone__' && item.file_id) {
+    removeSupersededImports(item.file_id);
+  }
+  if (existing) return { inserted: false, existingId: existing.id };
   return { inserted: true, id: item.id };
 }
 
@@ -1108,6 +1191,7 @@ export function repairStalledQueue(): { recovered: number; deduped: number } {
     deduped += ids.length;
   }
 
+  deduped += removeSupersededImports();
   if (recovered > 0 || deduped > 0) {
     db.prepare(`
       INSERT INTO activity_log (id, type, message, created_at)

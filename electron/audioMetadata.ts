@@ -1,9 +1,9 @@
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 
-export const BPM_EXTENSIONS = new Set(['.wav', '.aif', '.aiff', '.flac', '.mp3', '.m4a']);
+export const BPM_EXTENSIONS = new Set(['.wav', '.aif', '.aiff', '.flac', '.mp3', '.m4a', '.ogg', '.aac', '.opus', '.wma', '.caf']);
 
-export type AudioMetadata = { bpm: number | null; key_note: string | null; duration: number | null };
+export type AudioMetadata = { facts?: import('./audioFacts').AudioFacts; bpm: number | null; key_note: string | null; duration: number | null };
 const emptyMetadata: AudioMetadata = { bpm: null, key_note: null, duration: null };
 
 export function needsAudioMetadata(filePath: string, metadata: Partial<AudioMetadata>): boolean {
@@ -39,7 +39,7 @@ function dispatch() {
 
 function getWorker() {
   if (worker) return worker;
-  const started = new Worker(path.join(__dirname, 'audioMetadataWorker.js'));
+  const started = new Worker(path.join(__dirname, 'audioMetadataWorker.mjs'));
   worker = started;
   const onClose = () => {
     if (worker !== started) return;

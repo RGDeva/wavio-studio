@@ -17,13 +17,14 @@ function readMainProcessArg(flag: string): string | undefined {
 const CHANNEL_PRELOAD = (readMainProcessArg('wavi-channel') as 'production' | 'qa' | 'development' | undefined) ?? 'production';
 const API_BASE_PRELOAD = (readMainProcessArg('wavi-api-base') ?? 'https://wavi.stream/api').replace(/\/$/, '');
 
-const rendererListeners = new WeakMap<(...args: unknown[]) => void, Map<string, (event: Electron.IpcRendererEvent, ...args: unknown[]) => void>>();
-const restoreProgressListeners = new WeakMap<(data: Record<string, unknown>) => void, (event: Electron.IpcRendererEvent, data: Record<string, unknown>) => void>();
 const ALLOWED_CHANNELS = new Set(['watcher:event', 'sync:progress', 'auth:token-received', 'auth:account', 'update:ready', 'tray:sync-now', 'context:updated', 'copilot:tool:done', 'bounce:detected', 'version:created', 'musehub:session', 'musehub:error', 'main:ready', 'discovery:progress', 'project:open-link', 'restore:progress']);
 const ALLOWED_SETTINGS_KEYS = new Set(['theme', 'autoSync', 'syncInterval', 'serverUrl', 'autoStart', 'syncOnSave', 'chunkSizeMB', 'maxConcurrent', 'dawPaths', 'folderScanMeta']);
 ALLOWED_CHANNELS.add('agent:focus');
+ALLOWED_CHANNELS.add('auth:exchanging');
+ALLOWED_CHANNELS.add('auth:error');
+const LOGIN_ERRORS = new Set(['exchange-failed', 'account-unverified', 'profile-archive-failed', 'different-profile-account']);
 
-contextBridge.exposeInMainWorld('waviAPI', {
+contextBridge.exposeInMainWorld('waviBridge', {
   room: {
     agentContext: (input: unknown) => ipcRenderer.invoke('room:agentContext', input),
     size: (mode: string) => ipcRenderer.invoke('room:size', mode),
@@ -149,9 +150,10 @@ contextBridge.exposeInMainWorld('waviAPI', {
 
   // Studio Remote & Reference Takes
   remote: {
-    createPairing: (ttlHours?: number) => ipcRenderer.invoke('remote:createPairing', ttlHours),
+    createPairing: (ttlHours?: number, assistantRead = false) => ipcRenderer.invoke('remote:createPairing', ttlHours, assistantRead),
     listSessions: () => ipcRenderer.invoke('remote:listSessions'),
     revokeSession: (sessionId: string) => ipcRenderer.invoke('remote:revokeSession', sessionId),
+    automaticDelivery: (enabled?: boolean) => ipcRenderer.invoke('remote:automaticDelivery', enabled),
     pollNow: () => ipcRenderer.invoke('remote:pollNow'),
     listReferenceTakes: (reviewStatus?: string) => ipcRenderer.invoke('remote:listReferenceTakes', reviewStatus),
     reviewReferenceTake: (takeId: string, decision: string, notes?: string) =>
@@ -247,15 +249,6 @@ contextBridge.exposeInMainWorld('waviAPI', {
     pickDestination:  (defaultName: string) => ipcRenderer.invoke('restore:pickDestination', defaultName),
     start:            (opts: Record<string, unknown>) => ipcRenderer.invoke('restore:start', opts),
     openExisting:     (restoreId: string) => ipcRenderer.invoke('restore:openExisting', restoreId),
-    onProgress:       (cb: (data: Record<string, unknown>) => void) => {
-      const wrapper = (_e: Electron.IpcRendererEvent, data: Record<string, unknown>) => cb(data);
-      restoreProgressListeners.set(cb, wrapper);
-      ipcRenderer.on('restore:progress', wrapper);
-    },
-    offProgress:      (cb: (data: Record<string, unknown>) => void) => {
-      const wrapper = restoreProgressListeners.get(cb);
-      if (wrapper) { ipcRenderer.removeListener('restore:progress', wrapper); restoreProgressListeners.delete(cb); }
-    },
   },
 
   // App
@@ -282,6 +275,11 @@ contextBridge.exposeInMainWorld('waviAPI', {
   },
   actions: {
     execute: (input: unknown) => ipcRenderer.invoke('actions:execute', input),
+  },
+  scout: {
+    list: (query: unknown) => ipcRenderer.invoke('scout:list', query),
+    drag: (id: string) => ipcRenderer.invoke('scout:drag', id),
+    splice: (role: string) => ipcRenderer.invoke('scout:splice', role),
   },
   agent: {
     selectProject: (projectId: string | null) => ipcRenderer.invoke('agent:selectProject', projectId),
@@ -359,23 +357,15 @@ contextBridge.exposeInMainWorld('waviAPI', {
   },
 
   // Event listeners (restricted to safe channels)
-  // The renderer never sees the IPC event object, so each listener is wrapped. off() must
-  // remove that same wrapper, or every remount leaves another live listener behind.
   on: (channel: string, listener: (...args: unknown[]) => void) => {
     if (!ALLOWED_CHANNELS.has(channel)) return;
-    const wrapper = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => listener(...args);
-    let byChannel = rendererListeners.get(listener);
-    if (!byChannel) { byChannel = new Map(); rendererListeners.set(listener, byChannel); }
-    const previous = byChannel.get(channel);
-    if (previous) ipcRenderer.removeListener(channel, previous);
-    byChannel.set(channel, wrapper);
+    const wrapper = (_event: Electron.IpcRendererEvent, ...args: unknown[]) => {
+      if (channel === 'auth:exchanging' && args.length !== 0) return;
+      if (channel === 'auth:error' &&
+          (args.length !== 1 || typeof args[0] !== 'string' || !LOGIN_ERRORS.has(args[0]))) return;
+      listener(...args);
+    };
     ipcRenderer.on(channel, wrapper);
-  },
-  off: (channel: string, listener: (...args: unknown[]) => void) => {
-    if (!ALLOWED_CHANNELS.has(channel)) return;
-    const wrapper = rendererListeners.get(listener)?.get(channel);
-    if (!wrapper) return;
-    ipcRenderer.removeListener(channel, wrapper);
-    rendererListeners.get(listener)!.delete(channel);
+    return () => { ipcRenderer.removeListener(channel, wrapper); };
   },
 });

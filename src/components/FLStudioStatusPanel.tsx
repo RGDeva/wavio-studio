@@ -1,3 +1,4 @@
+import { useIndexRefresh } from '../lib/useIndexRefresh';
 import { useState, useEffect, useCallback } from 'react';
 import {
   CheckCircle2, Circle, FolderOpen, Music2, Tag, UploadCloud,
@@ -84,16 +85,10 @@ export function FLStudioStatusPanel({ projectId }: Props) {
     } catch { /* IPC unavailable */ }
   }, [projectId]);
 
+  useIndexRefresh(refresh, true, 800);
   useEffect(() => {
     setLoading(true);
     refresh().finally(() => setLoading(false));
-    const handler = () => setTimeout(refresh, 800);
-    api.on('watcher:event', handler);
-    api.on('sync:progress', handler);
-    return () => {
-      api.off('watcher:event', handler);
-      api.off('sync:progress', handler);
-    };
   }, [refresh]);
 
   if (!status) return null;

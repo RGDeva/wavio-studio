@@ -5,7 +5,8 @@ import crypto from 'crypto';
 import Database from 'better-sqlite3';
 import { upsertProject, upsertFile, upsertStandaloneFile, enqueueSyncItem, enqueueSyncItemIdempotent, logActivity, addBounceCandidate, getBounceCandidateByPath, updateFileClassificationByPath, markFileMissing, getMissingFiles, reconcileMovedFile, findProjectForDirectory, associateUnclaimedFilesInDirectory, getFileByPath } from './db';
 import { saveCheckpoint } from './checkpoints';
-import { BPM_EXTENSIONS, readAudioMetadata } from './audioMetadata';
+import { updateImportedAudioMetadata } from './db';
+import { BPM_EXTENSIONS, analyzeImportedAudio } from './audioMetadata';
 import { classifyFile as classifyFileLegacy } from './classifier';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { runAssociationEngine } from './projectAssociation/projectAssociationEngine';
@@ -439,7 +440,7 @@ export class WatcherManager {
         return; // same content, already registered — nothing to do
       }
 
-      const { bpm, key_note, duration } = await readAudioMetadata(filePath);
+
       if (!isSameFileSnapshot(filePath, stats)) return;
 
       // IMPORTANT: when the path already exists, the upserts keep the EXISTING
@@ -458,9 +459,6 @@ export class WatcherManager {
           file_type: ext.slice(1),
           file_size: stats.size,
           checksum,
-          bpm,
-          key_note,
-          duration,
           role,
           created_at: now,
           modified_at: stats.mtime.toISOString(),
@@ -479,13 +477,32 @@ export class WatcherManager {
           file_type: ext.slice(1),
           file_size: stats.size,
           checksum,
-          bpm,
-          key_note,
-          duration,
           role,
           created_at: now,
           modified_at: stats.mtime.toISOString(),
         });
+      }
+
+      if (BPM_EXTENSIONS.has(ext)) {
+        void analyzeImportedAudio(filePath, checksum).then(({ bpm, key_note, duration, facts }) => {
+          if (facts && isSameFileSnapshot(filePath, stats)) {
+            if (!updateImportedAudioMetadata(resolvedFileId, checksum, bpm, key_note, duration, facts)) return;
+            const parts: string[] = [];
+            if (bpm) parts.push(`${bpm} BPM`);
+            if (key_note) parts.push(key_note);
+            if (role !== 'unknown') parts.push(role);
+            if (parts.length) {
+              logActivity({
+                id: generateId(),
+                type: 'file_analyzed',
+                message: `${fileName}: ${parts.join(' · ')}`,
+                project_id: ownerProjectId,
+                metadata: { filePath, bpm, key_note, duration, role },
+              });
+            }
+
+          }
+        }).catch(() => { /* optional analysis must not interrupt sync */ });
       }
 
       // Phase 1 classification — runs synchronously (pure string ops, no I/O)
@@ -514,20 +531,8 @@ export class WatcherManager {
         }
       }, 30_000);
 
-      const parts: string[] = [];
-      if (bpm) parts.push(`${bpm} BPM`);
-      if (key_note) parts.push(key_note);
-      if (role !== 'unknown') parts.push(role);
-      if (parts.length) {
-        logActivity({
-          id: generateId(),
-          type: 'file_analyzed',
-          message: `${fileName}: ${parts.join(' · ')}`,
-          project_id: ownerProjectId,
-          metadata: { filePath, bpm, key_note, duration, role },
-        });
-      }
-
+      // Consumers can now read the indexed row, even for a bounce detected earlier.
+      this.onEvent({ type: 'dependency_found', filePath, projectId: ownerProjectId, timestamp: now });
       if (existingRow?.local_status === 'missing' && this.db
         .prepare("SELECT 1 FROM files WHERE id = ? AND local_status = 'present' AND sync_status = 'synced'")
         .get(resolvedFileId)) return;
@@ -612,8 +617,6 @@ export class WatcherManager {
           this.onEvent({ type: 'bounce_detected', filePath, projectId, role: effectiveRole, candidateId, timestamp: now });
         }
       });
-    } else {
-      this.onEvent({ type: 'dependency_found', filePath, projectId, timestamp: now });
     }
   }
 

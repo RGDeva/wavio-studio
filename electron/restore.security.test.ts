@@ -26,17 +26,20 @@
  *   - Resolver strips ownerUserId / asset_id / cloud_url
  */
 
-import { describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { reserveRestoreDirectory } from './recipientHandoff';
 
 // These are now imported from the REAL implementation rather than mirrored by
 // hand. The old mirror meant these tests exercised a copy of the predicate
 // while the code that decides which names ever reach the predicate went
 // untested — which is exactly where the zip-slip validation defect lived.
 import {
+  RestoreDestinations,
+  RestoreStage,
   isSafeRestorePath,
   isDestinationSafe,
   parseZipEntryNames,
@@ -401,5 +404,96 @@ describe('archive entry scanning — the listing parser that feeds the predicate
       '        0  00-00-1980 00:00   Ableton Project Info/',
     ]));
     expect(out.ok).toBe(true);
+  });
+});
+
+describe('restore destination approval', () => {
+  it('requires the same frame and directory and consumes the approval once', () => {
+    const picks = new RestoreDestinations();
+    const frame = {};
+    const directory = picks.select(frame, os.tmpdir())!;
+    expect(picks.consume({}, directory)).toBeNull();
+    expect(picks.consume(frame, directory)?.()).toBe(true);
+    expect(picks.consume(frame, directory)).toBeNull();
+    picks.select(frame, directory);
+    expect(picks.consume(frame, path.join(directory, 'other'))).toBeNull();
+    expect(picks.consume(frame, directory)).toBeNull();
+  });
+
+  it('rejects cancelled or expired selections', () => {
+    const picks = new RestoreDestinations();
+    const frame = {};
+    const directory = picks.select(frame, os.tmpdir())!;
+    picks.clear(frame);
+    expect(picks.consume(frame, directory)).toBeNull();
+    vi.useFakeTimers();
+    try {
+      picks.select(frame, directory);
+      vi.advanceTimersByTime(60_000);
+      expect(picks.consume(frame, directory)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('rejects a directory replaced during authorization', () => {
+    const picks = new RestoreDestinations();
+    const frame = {};
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'restore-picker-'));
+    try {
+      const selected = path.join(root, 'selected');
+      fs.mkdirSync(selected);
+      const directory = picks.select(frame, selected)!;
+      const stillSelected = picks.consume(frame, directory)!;
+      fs.renameSync(selected, path.join(root, 'original'));
+      fs.mkdirSync(selected);
+      expect(stillSelected()).toBe(false);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe('restore staging', () => {
+  let temp: string;
+  let stage: RestoreStage;
+  let destination: string;
+
+  beforeEach(() => {
+    temp = fs.mkdtempSync(path.join(os.tmpdir(), 'stage-test-'));
+    destination = reserveRestoreDirectory(temp, 'existing');
+    fs.writeFileSync(path.join(destination, 'mix.wav'), 'keep');
+    stage = new RestoreStage(temp);
+    fs.writeFileSync(path.join(stage.source, 'mix.wav'), 'new');
+  });
+  afterEach(() => fs.rmSync(temp, { recursive: true, force: true }));
+
+  it('discards rejected source and incomplete handoff without touching previous files', () => {
+    fs.writeFileSync(path.join(stage.handoff, 'partial'), 'partial');
+    stage.dispose();
+    expect(fs.readdirSync(temp)).toEqual(['existing']);
+    expect(fs.readFileSync(path.join(destination, 'mix.wav'), 'utf8')).toBe('keep');
+  });
+
+  it.each(['source', 'handoff'] as const)('keeps the published %s after cleanup', key => {
+    const tree = stage[key];
+    fs.mkdirSync(path.join(tree, 'nested'));
+    fs.writeFileSync(path.join(tree, 'nested', 'project.als'), 'verified');
+    const published = stage.publish(tree, () => reserveRestoreDirectory(temp, 'existing'));
+    stage.dispose();
+    expect(published).not.toBe(destination);
+    expect(fs.readFileSync(path.join(published, 'nested', 'project.als'), 'utf8')).toBe('verified');
+    expect(fs.readFileSync(path.join(destination, 'mix.wav'), 'utf8')).toBe('keep');
+  });
+
+  it('does not overwrite a file that appeared after reservation', () => {
+    expect(() => stage.publish(stage.source, () => destination)).toThrow();
+    stage.dispose();
+    expect(fs.readFileSync(path.join(destination, 'mix.wav'), 'utf8')).toBe('keep');
+  });
+
+  it('leaves a replacement scratch directory alone', () => {
+    const root = path.dirname(stage.source);
+    fs.renameSync(root, root + '-moved');
+    fs.mkdirSync(root);
+    expect(() => stage.publish(stage.source, () => destination)).toThrow();
+    stage.dispose();
+    expect(fs.existsSync(root)).toBe(true);
   });
 });
