@@ -303,6 +303,7 @@ export interface WaviAPI {
       Promise<{ ok?: boolean; resolved?: boolean; target?: SafeInviteTarget; message?: string; error?: string; reason?: string }>;
     inviteCollaborator: (opts: { projectId: string; targetRef: string; role: 'view' | 'comment'; canContribute?: boolean }) =>
       Promise<{ ok?: boolean; collaborator?: SafeCollaborator; alreadyInvited?: boolean; error?: string; reason?: string }>;
+    listInvitations: () => Promise<{ items?: { ref: string; name: string; role: 'view' | 'comment'; canContribute: boolean }[]; error?: string }>;
     respondInvite: (opts: { ref: string; accept: boolean }) =>
       Promise<{ ok?: boolean; collaborator?: SafeCollaborator; accepted?: boolean; alreadyResponded?: boolean; error?: string; reason?: string }>;
     revokeCollaborator: (opts: { ref: string }) =>
@@ -510,7 +511,7 @@ const _stub: WaviAPI = {
     listActivity: () => Promise.resolve({ ok: false, events: [] }),
     listContributions: () => Promise.resolve({ ok: false, contributions: [] }),
     resolveInviteTarget: () => Promise.resolve({ ok: false, resolved: false }),
-    inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
+    listInvitations: _noop, inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
     pendingWav: _noop,
     acceptedAudio: _noop,
     publishContribution: _noop, respondContribution: _noop, withdrawContribution: _noop,

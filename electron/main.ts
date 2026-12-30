@@ -2695,9 +2695,10 @@ ipcMain.handle('multiplayer:listContributions', async (_e, opts: {
  * ever run from an explicit user action — never a background or automatic search.
  */
 ipcMain.handle('multiplayer:resolveInviteTarget', async (_e, opts: { projectId: string; identifier: string }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
-  const epochAtStart = plCoordinator.generation();
   const res = await resolveInviteTargetFlow(mpDeps(a.token), {
     projectId: opts?.projectId ?? '', identifier: opts?.identifier ?? '',
   });
@@ -2706,8 +2707,10 @@ ipcMain.handle('multiplayer:resolveInviteTarget', async (_e, opts: { projectId: 
       ? { error: res.message, reason: 'rejected' }
       : mpFailure(res.reason);
   }
-  if (plCoordinator.generation() !== epochAtStart) return mpFailure('stale-session');
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
   if (res.kind === 'unresolved') {
     return { ok: true, resolved: false, message: INVITE_TARGET_UNRESOLVED_MESSAGE };
   }
@@ -2736,6 +2739,8 @@ ipcMain.handle('multiplayer:resolveInviteTarget', async (_e, opts: { projectId: 
 ipcMain.handle('multiplayer:inviteCollaborator', async (_e, opts: {
   projectId: string; targetRef: string; role: 'view' | 'comment'; canContribute?: boolean;
 }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
   const r = multiplayerRefs.resolve(opts?.targetRef, {
@@ -2759,7 +2764,10 @@ ipcMain.handle('multiplayer:inviteCollaborator', async (_e, opts: {
   }
   // The server capability is single-use in effect; drop our handle to it.
   multiplayerRefs.forget(opts.targetRef);
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
   const ref = multiplayerRefs.mint({
     kind: 'member', serverId: res.membership.membershipId, accountId: res.accountId,
     projectId: res.membership.projectId, epoch: plCoordinator.generation(),
@@ -2782,14 +2790,53 @@ function resolveContribRef(ref: unknown, projectId?: string | null) {
   });
 }
 
+ipcMain.handle('multiplayer:listInvitations', async event => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return mpFailure('unauthorized');
+  const auth = mpAuth();
+  if ('error' in auth) return auth.error;
+  const epoch = plCoordinator.generation();
+  const reply = await postDesktopAction(auth.token, 'list-project-invitations', {});
+  const data = reply.json as { accountId?: string; items?: Record<string, unknown>[] } | null;
+  if (reply.status !== 200 || !data || typeof data.accountId !== 'string' || !data.accountId ||
+      !Array.isArray(data.items) || data.items.length > 50) return mpFailure('malformed');
+  const accountId = data.accountId;
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== auth.token ||
+      (currentAccountId && accountId !== currentAccountId)) return mpFailure('stale-session');
+  captureAccountId(accountId, auth.token);
+  if (accountId !== currentAccountId) return mpFailure('stale-session');
+  const items = [];
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  for (const item of data.items) {
+    if (!item || typeof item.membershipId !== 'string' || !uuid.test(item.membershipId) ||
+        typeof item.projectId !== 'string' || !uuid.test(item.projectId) ||
+        (item.role !== 'view' && item.role !== 'comment')) return mpFailure('malformed');
+    const ref = multiplayerRefs.mint({
+      kind: 'member', serverId: item.membershipId, projectId: item.projectId, accountId, epoch,
+    });
+    const name = typeof item.name === 'string' && !/[@/\\]|did:|invt_|[\x00-\x1f\u202a-\u202e]/i.test(item.name)
+      ? item.name.trim().slice(0, 100) : '';
+    items.push({ ref, name: name || 'Shared project', role: item.role,
+      canContribute: item.role === 'comment' && item.canContribute === true });
+  }
+  return { items };
+});
+
 ipcMain.handle('multiplayer:respondInvite', async (_e, opts: { ref: string; accept: boolean }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
+  if (typeof opts?.accept !== 'boolean') return mpFailure('rejected');
   const r = resolveMemberRef(opts.ref);
   if (!r.ok) return { error: 'That invitation is no longer available.', reason: r.reason };
   const res = await respondInviteFlow(mpDeps(a.token), { membershipId: r.binding.serverId, accept: opts.accept });
   if (res.kind === 'failure') return mpFailure(res.reason);
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
+  if (res.membership.membershipId !== r.binding.serverId || res.membership.projectId !== r.binding.projectId ||
+      res.accepted !== opts.accept) return mpFailure('malformed');
   return {
     ok: true, accountId: rendererAccountHandle(),
     collaborator: toSafeMembership(opts.ref, res.membership),
@@ -2799,6 +2846,8 @@ ipcMain.handle('multiplayer:respondInvite', async (_e, opts: { ref: string; acce
 
 /** Remove a collaborator — or leave the project yourself; the server decides. */
 ipcMain.handle('multiplayer:revokeCollaborator', async (_e, opts: { ref: string }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
   const r = resolveMemberRef(opts.ref);
@@ -2809,7 +2858,10 @@ ipcMain.handle('multiplayer:revokeCollaborator', async (_e, opts: { ref: string 
     projectId: r.binding.projectId, membershipId: r.binding.serverId,
   });
   if (res.kind === 'failure') return mpFailure(res.reason);
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
   return {
     ok: true, accountId: rendererAccountHandle(),
     collaborator: toSafeMembership(opts.ref, res.membership), alreadyRevoked: res.alreadyRevoked,
