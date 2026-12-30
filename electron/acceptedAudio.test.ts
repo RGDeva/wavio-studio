@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { acceptedAudio } from './acceptedAudio';
+import { acceptedAudio, pendingWav } from './acceptedAudio';
 
 const bytes = Buffer.from('RIFF1234WAVEdata');
 const choice = 'a'.repeat(64);
@@ -86,5 +86,35 @@ describe('owner audio retrieval', () => {
     if (mode === 'collision') expect(fs.readFileSync(target, 'utf8')).toBe('existing');
     else if (mode === 'dangling symlink') expect(fs.lstatSync(target).isSymbolicLink()).toBe(true);
     else expect(fs.readdirSync(output)).toEqual([]);
+  });
+});
+
+describe('pending WAV preview', () => {
+  it('returns only verified bytes in memory after a fresh pending check', async () => {
+    const d = deps();
+    expect(await pendingWav(d)).toEqual({ audio: [{ fileName: 'Take.wav', fileSize: bytes.length, choice }] });
+    expect(fetch).not.toHaveBeenCalled();
+    const result = await pendingWav(d, choice);
+    expect(result).toEqual({ wav: Uint8Array.from(bytes).buffer });
+    expect(d.request.mock.calls).toEqual([[], [], [choice], []]);
+    expect(d.pickFolder).not.toHaveBeenCalled();
+    expect(fs.readdirSync(output)).toEqual([]);
+  });
+
+  it.each(['withdrawn', 'account', 'corrupt', 'short', 'oversized', 'changed pin', 'wrong choice', 'not WAV'])('blocks %s', async mode => {
+    const d = deps();
+    if (mode === 'not WAV') d.request.mockResolvedValue({ accountId: 'owner', audio: [{ ...audio, fileName: 'Take.mp3' }] });
+    vi.stubGlobal('fetch', async () => {
+      if (mode === 'account') d.active = () => false;
+      if (mode === 'withdrawn') d.request.mockResolvedValue({ accountId: 'owner', audio: [] });
+      if (mode === 'changed pin') d.request.mockResolvedValue({ accountId: 'owner', audio: [{ ...audio, sha256: '0'.repeat(64) }] });
+      if (mode === 'corrupt') return new Response(Buffer.alloc(bytes.length));
+      if (mode === 'short') return new Response(bytes.subarray(1));
+      if (mode === 'oversized') return new Response(Buffer.concat([bytes, bytes]));
+      return new Response(bytes);
+    });
+    expect(await pendingWav(d, mode === 'wrong choice' ? 'bad' : choice)).toEqual({ error: expect.any(String) });
+    expect(d.pickFolder).not.toHaveBeenCalled();
+    expect(fs.readdirSync(output)).toEqual([]);
   });
 });

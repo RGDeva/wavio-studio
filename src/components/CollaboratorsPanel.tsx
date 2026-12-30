@@ -322,6 +322,71 @@ export function CollaboratorActivityFeed({ projectId }: { projectId: string }) {
   );
 }
 
+function WavPlayer({ wav, name }: { wav: ArrayBuffer; name: string }) {
+  const [player, setPlayer] = useState<HTMLAudioElement | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!player) return;
+    const url = URL.createObjectURL(new Blob([wav], { type: 'audio/wav' }));
+    player.src = url;
+    return () => {
+      player.pause();
+      player.removeAttribute('src');
+      player.load();
+      URL.revokeObjectURL(url);
+    };
+  }, [player, wav]);
+  return (
+    <div className="space-y-1">
+      <p className="text-meta" role="status">{failed ? 'Cannot play this WAV.' : 'Verified preview: ' + name}</p>
+      <audio ref={setPlayer} controls controlsList="nodownload" className="w-full" aria-label={'Preview ' + name}
+        onContextMenu={event => event.preventDefault()} onError={() => setFailed(true)} />
+    </div>
+  );
+}
+
+function PendingAudio({ contributionRef }: { contributionRef: string }) {
+  const [files, setFiles] = useState<{ fileName: string; fileSize: number; choice: string }[]>([]);
+  const [clip, setClip] = useState<{ wav: ArrayBuffer; name: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const preview = async (file?: typeof files[number]) => {
+    setBusy(true);
+    setClip(null);
+    setMessage('');
+    try {
+      const result = await api.multiplayer.pendingWav({ ref: contributionRef, choice: file?.choice });
+      if (result.audio) {
+        setFiles(result.audio);
+        if (!result.audio.length) setMessage('No WAV available for preview.');
+      } else if (file && result.wav) {
+        setClip({ wav: result.wav, name: file.fileName });
+      } else {
+        setMessage(result.error || 'Preview unavailable.');
+      }
+    } catch {
+      setMessage('Preview unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-2 space-y-1">
+      {!files.length && <Button variant="secondary" size="compact" loading={busy} onClick={() => void preview()}>View submitted WAVs</Button>}
+      {files.map(file => (
+        <div key={file.choice}>
+          <Button variant="secondary" size="compact" disabled={busy} onClick={() => void preview(file)}>
+            Preview {file.fileName} · {file.fileSize.toLocaleString()} bytes
+          </Button>
+        </div>
+      ))}
+      {busy && <p role="status" className="text-meta">Checking submitted audio…</p>}
+      {clip && <WavPlayer {...clip} />}
+      {message && <p role="status" className="text-meta">{message}</p>}
+    </div>
+  );
+}
+
 function AcceptedAudio({ contributionRef }: { contributionRef: string }) {
   const [files, setFiles] = useState<{ fileName: string; fileSize: number; choice: string }[]>([]);
   const [busy, setBusy] = useState(false);
@@ -468,6 +533,9 @@ export function ContributionsList({
                   </div>
                   <StatusBadge tone={TONE_BADGE[contributionTone(c.state)]} label={CONTRIBUTION_STATE_LABEL[c.state]} />
                 </div>
+                {isOwner && c.state === 'submitted' && busy !== c.ref && (
+                  <PendingAudio key={projectId + filter} contributionRef={c.ref} />
+                )}
                 {isOwner && c.state === 'accepted' && <AcceptedAudio contributionRef={c.ref} />}
                 {actions.length > 0 && (
                   <div className="flex gap-2 mt-2">

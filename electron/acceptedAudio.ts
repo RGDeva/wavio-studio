@@ -62,42 +62,16 @@ export async function acceptedAudio(deps: Deps, choice?: string) {
     const files = deps.projectFiles();
     if (!files.length || insideProject(folder, files)) return { error: 'Choose a folder outside the original project.' };
     const target = path.join(folder, item.fileName);
-    const signed = await deps.request(choice);
-    if (!deps.active() || signed.accountId !== deps.account || typeof signed.signedUrl !== 'string' ||
-        signed.choice !== choice || signed.sha256 !== item.sha256 || signed.fileSize !== item.fileSize ||
-        signed.fileName !== item.fileName) return unavailable;
-    const url = new URL(signed.signedUrl);
-    const local = ['localhost', '127.0.0.1'].includes(url.hostname) && ['localhost', '127.0.0.1'].includes(new URL(deps.apiBase).hostname);
-    if (url.username || url.password || !(local && url.protocol === 'http:' ||
-        url.protocol === 'https:' && url.hostname.endsWith('.supabase.co') &&
-        url.pathname.startsWith('/storage/v1/object/sign/audio-files/'))) return unavailable;
-    const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(120_000) });
-    if (response.status !== 200 || !response.body || !deps.active()) return unavailable;
+    const response = await download(deps, item);
+    if (!response) return unavailable;
     const temp = path.join(folder, '.wavi-' + randomUUID() + '.part');
     const file = await fs.promises.open(temp, 'wx', 0o600);
     try {
-      const hash = createHash('sha256');
-      let size = 0;
-      const header = Buffer.alloc(12);
-      const reader = response.body.getReader();
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (!deps.active() || size + value.length > item.fileSize) return unavailable;
-          if (size < header.length) header.set(value.subarray(0, header.length - size), size);
-          size += value.length;
-          hash.update(value);
-          await file.writeFile(value);
-        }
-      } finally {
-        await reader.cancel().catch(() => {});
-      }
-      if (size !== item.fileSize || hash.digest('hex') !== item.sha256 || !audioHeader(item.fileName, header)) return unavailable;
+      if (!await verifyStream(deps, item, response, chunk => file.writeFile(chunk))) return unavailable;
       await file.sync();
       const stats = await file.stat();
       const staged = fs.lstatSync(temp);
-      if (!deps.active() || stats.size !== size || staged.ino !== stats.ino || staged.dev !== stats.dev ||
+      if (!deps.active() || stats.size !== item.fileSize || staged.ino !== stats.ino || staged.dev !== stats.dev ||
           fs.realpathSync(folder) !== folder || insideProject(folder, files)) return unavailable;
       // Publish only verified bytes. Unlike rename, link cannot replace even a dangling symlink.
       fs.linkSync(temp, target);
@@ -109,5 +83,73 @@ export async function acceptedAudio(deps: Deps, choice?: string) {
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EEXIST'
       ? { error: 'A file with that name already exists. Choose another folder.' } : unavailable;
+  }
+}
+
+type ReaderDeps = Pick<Deps, 'account' | 'active' | 'request' | 'apiBase'>;
+
+async function download(deps: ReaderDeps, item: Audio) {
+  const signed = await deps.request(item.choice);
+  if (!deps.active() || signed.accountId !== deps.account || typeof signed.signedUrl !== 'string' ||
+      signed.choice !== item.choice || signed.sha256 !== item.sha256 || signed.fileSize !== item.fileSize ||
+      signed.fileName !== item.fileName) return null;
+  const url = new URL(signed.signedUrl);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname) && ['localhost', '127.0.0.1'].includes(new URL(deps.apiBase).hostname);
+  if (url.username || url.password || !(local && url.protocol === 'http:' ||
+      url.protocol === 'https:' && url.hostname.endsWith('.supabase.co') &&
+      url.pathname.startsWith('/storage/v1/object/sign/audio-files/'))) return null;
+  const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(120_000) });
+  if (response.status !== 200 || !response.body || !deps.active()) return null;
+  return response.body;
+}
+
+async function verifyStream(deps: ReaderDeps, item: Audio, stream: ReadableStream<Uint8Array>,
+  write: (chunk: Uint8Array, offset: number) => Promise<void> | void) {
+  const hash = createHash('sha256');
+  let size = 0;
+  const header = Buffer.alloc(12);
+  const reader = stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!deps.active() || size + value.length > item.fileSize) return false;
+      if (size < header.length) header.set(value.subarray(0, header.length - size), size);
+      size += value.length;
+      hash.update(value);
+      await write(value, size - value.length);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  if (size !== item.fileSize || hash.digest('hex') !== item.sha256 || !audioHeader(item.fileName, header)) return false;
+  return deps.active();
+}
+
+export async function pendingWav(deps: ReaderDeps, choice?: string) {
+  const failed = { error: 'Could not verify this pending WAV. Reopen Versions to retry.' };
+  const list = async () => {
+    const result = await deps.request();
+    if (!deps.active() || result.accountId !== deps.account || !Array.isArray(result.audio) ||
+        !result.audio.every(item => valid(item) && /\.wav$/i.test(item.fileName))) return null;
+    return result.audio as Audio[];
+  };
+  try {
+    const audio = await list();
+    if (!audio) return failed;
+    if (choice === undefined) return { audio: audio.map(({ fileName, fileSize, choice }) => ({ fileName, fileSize, choice })) };
+    const item = audio.find(row => row.choice === choice);
+    if (!item) return failed;
+    const stream = await download(deps, item);
+    if (!stream) return failed;
+    const bytes = new Uint8Array(item.fileSize);
+    if (!await verifyStream(deps, item, stream, (chunk, offset) => bytes.set(chunk, offset))) return failed;
+    // A withdrawal or account change during download invalidates the preview.
+    const current = await list();
+    if (!deps.active() || !current?.some(row => row.choice === choice && row.sha256 === item.sha256 &&
+        row.fileName === item.fileName && row.fileSize === item.fileSize)) return failed;
+    return { wav: bytes.buffer };
+  } catch {
+    return failed;
   }
 }

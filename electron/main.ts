@@ -2910,36 +2910,44 @@ ipcMain.handle('multiplayer:publishContribution', async (_e, opts: {
   };
 });
 
+function contributionAudio(pending: boolean) {
+  return async (event: Electron.IpcMainInvokeEvent, opts: { ref: string; choice?: string }) => {
+    const window = mainWindow;
+    const token = getDecryptedToken();
+    const ref = resolveContribRef(opts?.ref);
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+        !token || !ref.ok || (opts?.choice !== undefined && typeof opts.choice !== 'string')) {
+      return { error: 'Reopen Versions to verify your account.' };
+    }
+    const { accountId, epoch, projectId, serverId } = ref.binding;
+    const { acceptedAudio, pendingWav } = await import('./acceptedAudio');
+    const reader = {
+      account: accountId, apiBase: API_BASE,
+      active: () => !window.isDestroyed() && window === mainWindow && currentAccountId === accountId &&
+        plCoordinator.generation() === epoch && getDecryptedToken() === token,
+      request: (choice?: string) => desktopApiPost(token, pending ? 'pending-contribution-wav' : 'accepted-contribution-audio', { projectId, contributionId: serverId, choice }),
+    };
+    if (pending) return pendingWav(reader, opts.choice);
+    return acceptedAudio({
+      ...reader,
+      projectFiles: () => (getProjects() as { cloud_id: string; file_path: string }[])
+        .filter(row => row.cloud_id === projectId).map(row => row.file_path),
+      pickFolder: async name => {
+        const result = await dialog.showOpenDialog(window, {
+          title: 'Save ' + name + ' outside the project', buttonLabel: 'Save audio here',
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        return result.canceled ? undefined : result.filePaths[0];
+      },
+    }, opts.choice);
+  };
+}
+ipcMain.handle('multiplayer:acceptedAudio', contributionAudio(false));
+ipcMain.handle('multiplayer:pendingWav', contributionAudio(true));
+
 // Accept / reject. The locked contract carries NO reviewer note, so none is
 // accepted here — silently dropping something a reviewer typed would be worse
 // than not offering the field.
-ipcMain.handle('multiplayer:acceptedAudio', async (event, opts: { ref: string; choice?: string }) => {
-  const window = mainWindow;
-  const token = getDecryptedToken();
-  const ref = resolveContribRef(opts?.ref);
-  if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
-      !token || !ref.ok || (opts?.choice !== undefined && typeof opts.choice !== 'string')) {
-    return { error: 'Reopen Versions to verify your account.' };
-  }
-  const { accountId, epoch, projectId, serverId } = ref.binding;
-  const { acceptedAudio } = await import('./acceptedAudio');
-  return acceptedAudio({
-    account: accountId, apiBase: API_BASE,
-    active: () => !window.isDestroyed() && window === mainWindow && currentAccountId === accountId &&
-      plCoordinator.generation() === epoch && getDecryptedToken() === token,
-    request: choice => desktopApiPost(token, 'accepted-contribution-audio', { projectId, contributionId: serverId, choice }),
-    projectFiles: () => (getProjects() as { cloud_id: string; file_path: string }[])
-      .filter(row => row.cloud_id === projectId).map(row => row.file_path),
-    pickFolder: async name => {
-      const result = await dialog.showOpenDialog(window, {
-        title: 'Save ' + name + ' outside the project', buttonLabel: 'Save audio here',
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      return result.canceled ? undefined : result.filePaths[0];
-    },
-  }, opts.choice);
-});
-
 ipcMain.handle('multiplayer:respondContribution', async (_e, opts: { ref: string; accept: boolean }) => {
   const a = mpAuth();
   if ('error' in a) return a.error;

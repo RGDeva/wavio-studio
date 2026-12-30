@@ -309,6 +309,9 @@ export interface WaviAPI {
       Promise<{ ok?: boolean; collaborator?: SafeCollaborator; alreadyRevoked?: boolean; error?: string; reason?: string }>;
     publishContribution: (opts: { localProjectId: string; parentVersionId?: string | null; contributorNote?: string | null }) =>
       Promise<{ ok?: boolean; contribution?: SafeContribution | null; alreadySubmitted?: boolean; error?: string; reason?: string }>;
+    pendingWav: (opts: { ref: string; choice?: string }) => Promise<{
+      audio?: { fileName: string; fileSize: number; choice: string }[]; wav?: ArrayBuffer; error?: string;
+    }>;
     acceptedAudio: (opts: { ref: string; choice?: string }) => Promise<{
       audio?: { fileName: string; fileSize: number; choice: string }[]; saved?: string; cancelled?: boolean; error?: string;
     }>;
@@ -508,6 +511,7 @@ const _stub: WaviAPI = {
     listContributions: () => Promise.resolve({ ok: false, contributions: [] }),
     resolveInviteTarget: () => Promise.resolve({ ok: false, resolved: false }),
     inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
+    pendingWav: _noop,
     acceptedAudio: _noop,
     publishContribution: _noop, respondContribution: _noop, withdrawContribution: _noop,
   },
