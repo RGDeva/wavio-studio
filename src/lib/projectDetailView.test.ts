@@ -1,6 +1,6 @@
 /** Project Detail presentation logic (Phase D). */
 import { describe, it, expect } from 'vitest';
-import { rosterProjectId, deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
+import { versionParentLabel, versionReturnAccess, rosterProjectId, deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
 
 describe('rosterProjectId', () => {
   const project = { id: crypto.randomUUID(), cloud_id: crypto.randomUUID(), sync_status: 'synced' as const };
@@ -266,5 +266,36 @@ describe('pickShareAsset', () => {
   });
   it('requires a synced cloud asset', () => {
     expect(pickShareAsset([f({ sync_status: 'pending' })])).toBeNull();
+  });
+});
+
+describe('Versions return review', () => {
+  const owner = { role: 'owner', projectId: 'a', state: 'active' } as const;
+  it('requires a current owner row for the displayed project', () => {
+    const roster = { ok: true, collaborators: [owner] };
+    expect(versionReturnAccess('a', roster)).toBe('owner');
+    expect(versionReturnAccess('b', roster)).toBe('unavailable');
+    expect(versionReturnAccess('a', { ok: true, collaborators: [{ ...owner, state: 'revoked' }] })).toBe('unavailable');
+    expect(versionReturnAccess('a', null)).toBe('unavailable');
+    expect(versionReturnAccess('a', { reason: 'stale-session' })).toBe('unavailable');
+  });
+  it('allows only the contributor queue after a hidden roster', () => {
+    expect(versionReturnAccess('a', { reason: 'not-found' })).toBe('contributor');
+  });
+});
+
+describe('versionParentLabel', () => {
+  const v1 = { id: 'owner-v1', label: 'v1', version_type: 'project' };
+  const v2 = { id: 'owner-v2', label: 'v2', version_type: 'project' };
+  const v3 = { id: 'owner-v3', label: 'v3', parent_version_id: v1.id };
+  it('never infers a parent from adjacent rows', () => {
+    expect(versionParentLabel(v2, [v2, v1])).toBeNull();
+    expect(versionParentLabel({ ...v2, parent_version_id: null }, [v2, v1])).toBeNull();
+  });
+  it('resolves a unique explicit parent even across independent versions', () => {
+    expect(versionParentLabel(v3, [v3, v2, v1])).toBe('v1');
+    expect(versionParentLabel(v3, [v3, v2])).toBeNull();
+    expect(versionParentLabel(v3, [v1, v1])).toBeNull();
+    expect(versionParentLabel(v3, [{ ...v1, version_type: 'bounce' }])).toBeNull();
   });
 });

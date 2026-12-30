@@ -267,3 +267,24 @@ export function formatFileSize(bytes: number): string {
   const n = bytes / Math.pow(1024, i);
   return `${i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
 }
+
+export function versionReturnAccess(projectId: string, result: {
+  ok?: boolean;
+  reason?: string;
+  collaborators?: Pick<import('./api').SafeCollaborator, 'projectId' | 'role' | 'state'>[];
+} | null) {
+  // Roster lookup hides other users' projects with 404. Their queue is independently scoped on the server.
+  if (!result?.ok) return result?.reason === 'not-found' ? 'contributor' : 'unavailable';
+  return result.collaborators?.some(row =>
+    row.projectId === projectId && row.role === 'owner' && row.state === 'active'
+  ) ? 'owner' : 'unavailable';
+}
+
+type VersionRow = { id: string; parent_version_id?: string | null; version_type?: string; label?: string };
+
+export function versionParentLabel(version: VersionRow, history: VersionRow[]): string | null {
+  const parentId = version.parent_version_id;
+  if (!parentId || parentId === version.id || version.version_type === 'bounce') return null;
+  const matches = history.filter(row => row.id === parentId);
+  return matches.length === 1 && matches[0].version_type !== 'bounce' ? matches[0].label ?? null : null;
+}

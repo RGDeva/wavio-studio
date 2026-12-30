@@ -13,7 +13,7 @@ import { SyncStatusBadge } from './SyncStatusBadge';
 import {
   DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, ROLE_ORDER,
   buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
-  rosterProjectId,
+  rosterProjectId, versionReturnAccess, versionParentLabel,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
 import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION } from '../lib/projectLinks';
@@ -65,6 +65,29 @@ interface ProjectDetailProps {
   onNavigate?: (page: Page) => void;
   workspace?: boolean;
   onAskAgent?: (projectId: string, prompt: string) => void;
+}
+
+function VersionReturns({ projectId }: { projectId: string }) {
+  const [access, setAccess] = useState<'loading' | 'owner' | 'contributor' | 'unavailable'>('loading');
+  useEffect(() => {
+    let request = 0;
+    const load = async () => {
+      const current = ++request;
+      setAccess('loading');
+      const result = await api.multiplayer.listCollaborators({ projectId }).catch(() => null);
+      if (current !== request) return;
+      setAccess(versionReturnAccess(projectId, result));
+    };
+    void load();
+    api.on('auth:account', load);
+    return () => {
+      request++;
+      api.off('auth:account', load);
+    };
+  }, [projectId]);
+  if (access === 'loading') return <p>Checking review access…</p>;
+  if (access === 'unavailable') return <p>Could not verify review access. Reopen Versions to retry.</p>;
+  return <ContributionsList projectId={projectId} isOwner={access === 'owner'} />;
 }
 
 export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAgent }: ProjectDetailProps) {
@@ -363,7 +386,7 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
       });
       if (!r?.ok) setStatusMsg(`Could not publish changes: ${r?.error ?? r?.reason ?? 'unknown'}`);
       else if (r.alreadySubmitted) setStatusMsg('These changes were already sent — the original is unchanged.');
-      else setStatusMsg('Changes sent back as a new version. The version you received is unchanged.');
+      else setStatusMsg('Changes submitted for owner review. The original version is unchanged.');
     } catch (e: any) {
       setStatusMsg(`Could not publish changes: ${e?.message ?? 'unknown'}`);
     }
@@ -627,13 +650,8 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                     description="Synced bounces appear here. Publish Version creates an immutable snapshot you can share and restore." />
                 ) : (
                   <div className="space-y-2">
-                    {versions.map((v: any, i: number) => {
-                      // Compact lineage: the server stays authoritative; this
-                      // only labels what it already told us. Restoring an older
-                      // version creates a NEW descendant — never a rewrite.
-                      const parentLabel = v.version_type !== 'bounce' && versions[i + 1]?.version_type !== 'bounce' && i + 1 < versions.length
-                        ? (versions[i + 1].label ?? `v${versions.length - i - 1}`)
-                        : null;
+                    {versions.map((v: any) => {
+                      const parentLabel = versionParentLabel(v, versions);
                       const caption = lineageCaption({ parentVersionLabel: parentLabel, isContribution: false });
                       return (
                         <div key={v.id} className="flex items-center gap-3 py-2.5 border-b border-border-subtle">
@@ -659,7 +677,7 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                 {/* P3-4-CL: the authoritative server queue. The component loads
                     and paginates it itself; visibility is the server's call. */}
                 {rosterId ? (
-                  <ContributionsList key={rosterId} projectId={rosterId} isOwner={isProjectOwner} />
+                  <VersionReturns key={rosterId} projectId={rosterId} />
                 ) : <p className="text-sm text-muted-fg">Sync this project to view contributions.</p>}
               </section>
             </div>
