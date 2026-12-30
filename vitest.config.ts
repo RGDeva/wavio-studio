@@ -58,6 +58,7 @@ export default defineConfig({
       'electron/adapters/adapters.test.ts',
       'electron/portableHandoff.test.ts',
       'electron/recipientHandoff.test.ts',
+      'electron/linkHandoff.test.ts',
       'electron/yamahaFixture.test.ts',
       'electron/yamahaSync.test.ts',
       'electron/exportIntegrity.test.ts',

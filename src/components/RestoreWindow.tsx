@@ -24,6 +24,8 @@ interface CompatibilityMeta {
 }
 
 interface ResolvedLink {
+  reports?: Record<string, string>;
+  aligned?: boolean;
   shareId: string;
   token: string;
   projectId: string;
@@ -80,7 +82,8 @@ const ERROR_LABELS: Record<string, string> = {
 
 export default function RestoreWindow({ token, onClose }: { token: string; onClose: () => void }) {
   const lastMode = useRef(false);
-  const portableTarget = useRef<'fl-studio' | undefined>(undefined);
+  const portableTarget = useRef<'fl-studio' | 'reaper' | undefined>(undefined);
+  const [target, setTarget] = useState('reaper');
   const [phase, setPhase] = useState<Phase>('resolving');
   const [attempt, setAttempt] = useState(0);
   const [link, setLink] = useState<ResolvedLink | null>(null);
@@ -143,7 +146,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
 
   }, []);
 
-  async function handlePickDestination(portable = false, target?: 'fl-studio') {
+  async function handlePickDestination(portable = false, target?: 'fl-studio' | 'reaper') {
     const projectName = link?.project?.name ?? 'Wavi Project';
     const dest = await api.restore.pickDestination(projectName);
     if (!dest) return;
@@ -209,7 +212,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div className="w-full max-w-md bg-[#0f0f0f] border border-hairline-strong rounded-2xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-[95vh] bg-[#0f0f0f] border border-hairline-strong rounded-2xl shadow-2xl overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-hairline-strong">
           <div className="flex items-center gap-2.5">
@@ -233,6 +236,20 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 {link.totalSize != null && <span>{formatBytes(link.totalSize)}</span>}
                 {compat?.bpm && <span>{compat.bpm} BPM</span>}
               </div>
+              {link?.aligned && <section className="space-y-2 rounded-xl bg-layer-3 p-3 text-xs">
+                <label>Check on this computer
+                  <select className="ml-2 rounded bg-layer-4 p-1" value={target} onChange={e => setTarget(e.target.value)}>
+                    <option value="reaper">REAPER</option><option value="ableton">Ableton Live</option>
+                    <option value="fl-studio">FL Studio</option><option value="logic">Logic</option>
+                    <option value="pro-tools">Pro Tools</option>
+                  </select>
+                </label>
+                <p className="max-h-36 overflow-y-auto break-words text-fg-secondary">{link.reports?.[target] ?? 'No plugin recipe attached.'}</p>
+                {target === 'reaper' && phase === 'confirm' && <>
+                  <p>Creates and indexes a local project with WAV stems at zero, version tempo and supplied markers. No device state or automation. {link.collaboratorMode === 'comment' ? 'Returns require collaborator access.' : 'View only. Returns are disabled.'}</p>
+                  <button onClick={() => handlePickDestination(true, 'reaper')} className="w-full rounded-lg bg-primary p-2 text-white">Prepare and index REAPER project</button>
+                </>}
+              </section>}
               {compat?.plugins?.length ? (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {compat.plugins.slice(0, 5).map((p, i) => (
@@ -420,6 +437,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 <div>
                   <p className="text-sm font-semibold text-white">{lastMode.current ? 'Portable Handoff Ready' : 'Project Restored'}</p>
                   <p className="text-xs text-fg-quaternary mt-0.5 font-mono break-all">{result.projectDir}</p>
+                  {portableTarget.current === 'reaper' && <p className="text-xs mt-2">Open Handoff.rpp manually in REAPER. Check timing before recording.</p>}
                   {portableTarget.current === 'fl-studio' && (
                     <p className="text-xs text-fg-secondary mt-2">Read wavi/PORTABLE.md, then manually import the WAV stems into the FL Studio Playlist. A mixdown is not a stem. No FL Studio project was created.</p>
                   )}
