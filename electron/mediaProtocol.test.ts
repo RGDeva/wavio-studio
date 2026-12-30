@@ -226,6 +226,7 @@ describe('wavi-media opaque URLs (renderer never receives a raw path)', () => {
   it('round-trips build → parse', () => {
     const url = buildMediaUrl(PROJECT, 'asset-bounce')!;
     expect(parseMediaUrl(url)).toEqual({ projectId: PROJECT, assetId: 'asset-bounce' });
+    expect(parseMediaUrl(url + '?audition=' + crypto.randomUUID())).toEqual({ projectId: PROJECT, assetId: 'asset-bounce' });
   });
 
   it('rejects a URL embedding a raw local path', () => {

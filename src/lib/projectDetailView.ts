@@ -161,6 +161,17 @@ export function buildBounceMediaUrl(projectId: string | undefined, file: DetailF
   return `wavi-media://asset/${projectId}/${file.id}`;
 }
 
+export function playOverviewAudio(audio: Pick<HTMLAudioElement, 'ended' | 'currentTime' | 'src' | 'play'>, adopted: boolean) {
+  // The opaque URL survives atomic replacements. Refresh a fresh audition even
+  // before the watcher delivers the new checksum, but preserve pause/resume.
+  if (adopted && (audio.ended || audio.currentTime === 0)) {
+    const url = new URL(audio.src);
+    url.searchParams.set('audition', crypto.randomUUID());
+    audio.src = url.href;
+  }
+  return audio.play();
+}
+
 export function listComparisonBounces(projectId: string, files: DetailFile[], versions: Array<{
   file_path?: string;
   checksum?: string | null;

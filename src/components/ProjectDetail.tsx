@@ -12,7 +12,7 @@ import { DawLogo } from './DawLogo';
 import { SyncStatusBadge } from './SyncStatusBadge';
 import {
   DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, ROLE_ORDER,
-  buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
+  buildBounceMediaUrl, playOverviewAudio, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
   rosterProjectId, versionReturnAccess, versionParentLabel, mergeVersionHistory, watchPublishedHistory,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
@@ -303,6 +303,16 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   // Opaque, id-only media URL — never a raw filesystem path. null → no playable
   // bounce, so we never hand the <audio> element an empty or file:// src.
   const bounceMediaUrl = useMemo(() => buildBounceMediaUrl(project.id, bounce), [project.id, bounce]);
+  const playbackKey = JSON.stringify([bounceMediaUrl, bounce?.checksum]);
+  const attachAudio = useCallback((next: HTMLAudioElement | null) => {
+    audioRef.current?.pause();
+    audioRef.current = next;
+    if (next) {
+      setPlaying(false);
+      setPlayError(false);
+      setBounceProgress(0);
+    }
+  }, []);
   const comparisonBounces = useMemo(() => listComparisonBounces(project.id, files, versions, projectRoot), [project.id, files, versions, projectRoot]);
   const comparisonOpen = comparisonBounces.length >= 2 && comparisonProjectId === project.id;
   const missingFiles = useMemo(() => files.filter((f) => f.local_status === 'missing'), [files]);
@@ -326,7 +336,12 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
     if (!el) return;
     setComparisonProjectId(null);
     if (playing) { el.pause(); setPlaying(false); }
-    else { el.play().then(() => setPlaying(true)).catch(() => setPlayError(true)); }
+    else {
+      playOverviewAudio(el, adoption?.isAdopted === true).then(
+        () => { if (audioRef.current === el) setPlaying(true); },
+        () => { if (audioRef.current === el) setPlayError(true); },
+      );
+    }
   };
 
   const handleOpenInDaw = () => { if (project.file_path) api.shell.openPath(project.file_path); };
@@ -460,11 +475,11 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
         </p>
       </div>
       {bounceMediaUrl && !playError && bounce.file_size <= 16 * 1024 * 1024 && (
-        <div className="w-2/5"><WaveformPreview key={bounceMediaUrl} source={bounceMediaUrl} progress={bounceProgress} eager /></div>
+        <div className="w-2/5"><WaveformPreview key={playbackKey} source={bounceMediaUrl} progress={bounceProgress} eager /></div>
       )}
       {/* Opaque protocol URL only; never file://. Element omitted (no src="") when unplayable. */}
       {bounceMediaUrl && (
-        <audio ref={audioRef} src={bounceMediaUrl} onEnded={() => setPlaying(false)} onError={() => setPlayError(true)}
+        <audio key={playbackKey} ref={attachAudio} src={bounceMediaUrl} onEnded={() => setPlaying(false)} onError={() => setPlayError(true)}
           onTimeUpdate={event => {
             const { currentTime, duration } = event.currentTarget;
             setBounceProgress(Number.isFinite(duration) && duration ? currentTime / duration : 0);

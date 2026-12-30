@@ -1,6 +1,6 @@
 /** Project Detail presentation logic (Phase D). */
 import { describe, it, expect } from 'vitest';
-import { watchPublishedHistory, mergeVersionHistory, versionParentLabel, versionReturnAccess, rosterProjectId, deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
+import { watchPublishedHistory, mergeVersionHistory, versionParentLabel, versionReturnAccess, rosterProjectId, deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, playOverviewAudio, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
 
 describe('rosterProjectId', () => {
   const project = { id: crypto.randomUUID(), cloud_id: crypto.randomUUID(), sync_status: 'synced' as const };
@@ -356,4 +356,25 @@ it('clears published rows on account changes and ignores stale replies after swi
   pending[3]({ versions: ['late'] });
   await closing;
   expect(visible).toBeNull();
+});
+
+describe('Overview checkout audition', () => {
+  it.each([
+    [true, false, 0, ['load', 'play']],
+    [true, true, 3, ['load', 'play']],
+    [true, false, 1, ['play']],
+    [false, false, 0, ['play']],
+  ] as const)('adopted %s, ended %s, position %s', async (adopted, ended, currentTime, expected) => {
+    const calls: string[] = [];
+    await playOverviewAudio({
+      ended, currentTime,
+      get src() { return 'wavi-media://asset/project/file?audition=previous'; },
+      set src(value) {
+        expect(value).toMatch(/^wavi-media:\/\/asset\/project\/file\?audition=[a-f0-9-]{36}$/);
+        calls.push('load');
+      },
+      play: async () => { calls.push('play'); },
+    }, adopted);
+    expect(calls).toEqual(expected);
+  });
 });
