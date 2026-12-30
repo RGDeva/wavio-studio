@@ -92,6 +92,8 @@ export default defineConfig({
       'src/lib/designSystem.test.ts',
       'electron/coreWorkflow.integration.test.ts',
       'electron/restoreAdoption.test.ts',
+      'electron/sharedCheckout.test.ts',
+      'electron/checkoutEdits.test.ts',
       'electron/adapters/daws.test.ts',
       'electron/adapters/flMidi.test.ts',
       'electron/flRoomSeek.test.ts',

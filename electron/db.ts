@@ -295,6 +295,13 @@ function _initDatabaseAtPath(dbPath: string): Database.Database {
   // Never overwrites the owner's original version — collaboration is one-way
   // at this stage (collaborator publishes a NEW version, not into owner's branch).
   db.exec(`
+    CREATE TABLE IF NOT EXISTS checkout_pins (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      file_id TEXT PRIMARY KEY,
+      file_path TEXT NOT NULL UNIQUE,
+      original TEXT NOT NULL,
+      account TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS restored_projects (
       id                    TEXT PRIMARY KEY,
       source_project_id     TEXT NOT NULL,

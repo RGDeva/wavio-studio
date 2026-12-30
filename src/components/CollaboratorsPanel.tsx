@@ -239,6 +239,8 @@ export function CollaboratorsPanel({ projectId, isOwner, onOwnershipResolved }: 
                 <div className="min-w-0 flex-1">
                   <div className="text-xs text-foreground truncate">{c.displayName ?? 'Wavi account'}</div>
                   <div className="text-meta text-muted-fg">{permissionSummary(c)}</div>
+                  {isOwner && c.state === 'active' && c.role === 'comment' && c.canContribute &&
+                    <VersionGrant member={c} />}
                 </div>
                 <StatusBadge tone={TONE_BADGE[collaboratorTone(c.state)]} label={COLLABORATOR_STATE_LABEL[c.state]} />
                 {canRemoveCollaborator(c, isOwner) && (
@@ -568,4 +570,46 @@ export function ContributionsList({
       </p>
     </div>
   );
+}
+
+function VersionGrant({ member }: { member: SafeCollaborator }) {
+  const [files, setFiles] = useState<Awaited<ReturnType<typeof api.multiplayer.checkout>>['files']>();
+  const [choices, setChoices] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  async function run(command: 'preview' | 'grant' | 'stop') {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await api.multiplayer.checkout({ command, ref: member.ref,
+        ...(command === 'grant' ? { choices } : {}) });
+      if (command === 'preview' && result.files) {
+        setFiles(result.files);
+        setChoices([]);
+        if (result.shared) setMessage('V1 already shared. A new selection replaces the previous one.');
+      } else if (result.stopped || result.shared) {
+        setFiles(undefined);
+        setMessage(result.stopped ? 'Future V1 downloads stopped.' : 'V1 shared. Check shared projects in Settings to restore.');
+      } else throw new Error();
+    } catch {
+      setMessage('Could not verify V1. Refresh collaborators and check access.');
+    } finally { setBusy(false); }
+  }
+  const valid = files?.filter(f => f.role === 'project' && choices.includes(f.choice)).length === 1;
+  return <div className="mt-2 space-y-2 text-xs">
+    <Button size="compact" variant="ghost" disabled={busy} onClick={() => run('preview')}>Review V1 files</Button>
+    <Button size="compact" variant="ghost" disabled={busy} onClick={() => run('stop')}>Stop sharing V1</Button>
+    {files && <fieldset disabled={busy} className="space-y-2">
+      <legend>Choose one project and any media for {member.displayName ?? 'this contributor'}.</legend>
+      {files.map(f => <label className="flex gap-2 break-all cursor-pointer" key={f.choice}>
+        <input type="checkbox" checked={choices.includes(f.choice)} onChange={event =>
+          setChoices(event.target.checked ? [...choices, f.choice] : choices.filter(c => c !== f.choice))} />
+        {f.relativePath} · {f.fileSize} bytes
+      </label>)}
+      <p>Only checked files will transfer. Missing samples may need relinking. Stopping access cannot recall downloaded copies.</p>
+      <Button size="compact" disabled={!valid || busy} onClick={() => run('grant')}>Share selected V1 files</Button>
+      <Button size="compact" variant="ghost" onClick={() => setFiles(undefined)}>Cancel</Button>
+    </fieldset>}
+    <p role="status">{message}</p>
+  </div>;
 }

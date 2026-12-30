@@ -365,11 +365,22 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   const [publishingBack, setPublishingBack] = useState(false);
 
   useEffect(() => {
-    let live = true;
-    api.projects.getAdoptionInfo(project.id)
-      .then((info) => { if (live) setAdoption(info ?? null); })
-      .catch(() => { if (live) setAdoption(null); });
-    return () => { live = false; };
+    let generation = 0;
+    const refresh = (event?: unknown) => {
+      if (event && (event as { projectId?: string }).projectId !== project.id) return;
+      const request = ++generation;
+      api.projects.getAdoptionInfo(project.id)
+        .then(info => { if (generation === request) setAdoption(info ?? null); })
+        .catch(() => { if (generation === request) setAdoption(null); });
+    };
+    refresh();
+    api.on('sync:progress', refresh);
+    api.on('watcher:event', refresh);
+    return () => {
+      generation++;
+      api.off('sync:progress', refresh);
+      api.off('watcher:event', refresh);
+    };
   }, [project.id]);
 
   const returnAffordance = useMemo(() => resolveReturnAffordance(adoption, {

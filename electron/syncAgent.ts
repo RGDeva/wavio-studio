@@ -1,3 +1,4 @@
+import { checkoutPins, safeCheckoutFile } from './checkoutEdits';
 import { assertExportComplete } from './exportIntegrity';
 import { resumeAudio } from './resumeAudio';
 import fs from 'fs';
@@ -596,11 +597,18 @@ export class SyncAgent {
       return;
     }
 
-    const stats = fs.statSync(file.file_path);
+    const project = item.project_id && item.project_id !== '__standalone__'
+      ? getProjectById(item.project_id) as any : null;
+    const privateCheckout = project && isCheckout(project);
+    const pins = privateCheckout ? checkoutPins(project.id) : [];
+    const pin = pins.find(p => p.file_id === file.id && p.file_path === file.file_path);
+    if (pins.length && !pin) throw new Error('Not a restored file');
+    const stats = pin ? safeCheckoutFile(file.file_path) : fs.statSync(file.file_path);
     await assertExportComplete(file.file_path, stats.size);
     const checksum = await fileChecksum(file.file_path);
+    if (pin && (checksum !== file.checksum || checksum === pin.original)) return;
     const assertUnchanged = () => {
-      const current = fs.statSync(file.file_path);
+      const current = pin ? safeCheckoutFile(file.file_path) : fs.statSync(file.file_path);
       if (current.size !== stats.size || current.ctimeMs !== stats.ctimeMs || current.mtimeMs !== stats.mtimeMs || current.ino !== stats.ino) {
         throw new Error('File changed during sync; retrying the latest revision');
       }
@@ -665,6 +673,7 @@ export class SyncAgent {
         }),
       });
       if (!uploaded) {
+        assertUnchanged();
         const uploadRes = await fetchWithTimeout(presignData.uploadUrl, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(fileSize2) },
@@ -707,9 +716,6 @@ export class SyncAgent {
 
     // Step 3: ALWAYS register asset (even on dedup) so user gets an asset row in Supabase.
     // Resolve cloud project ID — local IDs do not exist in Supabase, use cloud_id.
-    const project = item.project_id && item.project_id !== '__standalone__'
-      ? getProjectById(item.project_id) as any : null;
-    const privateCheckout = project && isCheckout(project);
     const daw = project?.daw_type ?? null;
     const projectName = project?.project_name ?? null;
     const cloudProjectId = privateCheckout ? null : project?.cloud_id ?? null;
@@ -731,6 +737,7 @@ export class SyncAgent {
       cloudVersionId = version.cloudVersionId;
     }
 
+    assertUnchanged();
     const registerRes = await fetchWithTimeout(`${API_BASE}/desktop/index`, {
       method: 'POST',
       headers: {

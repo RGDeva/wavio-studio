@@ -373,12 +373,13 @@ function SettingRow({ label, description, children }: { label: string; descripti
 }
 
 function InvitationInbox() {
+  const [projects, setProjects] = useState<{ ref: string; name: string }[]>([]);
   const [items, setItems] = useState<Awaited<ReturnType<typeof api.multiplayer.listInvitations>>['items']>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const epoch = useRef(0);
   useEffect(() => {
-    const clear = () => { epoch.current++; setItems([]); setMessage(''); setBusy(false); };
+    const clear = () => { epoch.current++; setProjects([]); setItems([]); setMessage(''); setBusy(false); };
     api.on('auth:account', clear);
     return () => { epoch.current++; api.off('auth:account', clear); };
   }, []);
@@ -410,10 +411,37 @@ function InvitationInbox() {
       if (epoch.current === request) setBusy(false);
     }
   }
+  async function checkout(ref?: string) {
+    const request = ++epoch.current;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await api.multiplayer.checkout(ref ? { command: 'restore', ref } : { command: 'list' });
+      if (epoch.current !== request) return;
+      if (result.items) {
+        setProjects(result.items);
+        if (!result.items.length) setMessage('No shared projects yet. Ask the owner to share V1 files.');
+      } else if (result.restored) setMessage('Verified V1 restored. Open Projects to review your copy.');
+      else if (!result.cancelled) throw new Error();
+    } catch {
+      if (epoch.current === request) {
+        setProjects([]);
+        setMessage('Could not restore shared files. Check access and try again.');
+      }
+    } finally { if (epoch.current === request) setBusy(false); }
+  }
   const button = 'text-xs px-3 py-2 rounded bg-layer-3 hover:bg-layer-4 text-fg-secondary cursor-pointer disabled:opacity-50';
   return (
     <Section title="Project invitations" icon={<Music2 className="w-4 h-4 text-primary" />}>
-      <button className={button} disabled={busy} onClick={() => update()}>Check invitations</button>
+      <div className="flex gap-2 p-3">
+        <button className={button} disabled={busy} onClick={() => update()}>Check invitations</button>
+        <button className={button} disabled={busy} onClick={() => checkout()}>Check shared projects</button>
+      </div>
+      {projects.map(project => <div key={project.ref} className="p-3 space-y-2 text-sm">
+        <div>{project.name} · Shared V1</div>
+        <p className="text-xs text-fg-tertiary">Restore a new local copy. Studio can sync edits privately. Sending a contribution is separate.</p>
+        <button className={button} disabled={busy} onClick={() => checkout(project.ref)}>Restore V1</button>
+      </div>)}
       {items?.map(item => (
         <div key={item.ref} className="flex items-center gap-2 py-3 text-sm">
           <span className="flex-1 break-all">{item.name} · {item.role}{item.canContribute && ' + contribute'}</span>

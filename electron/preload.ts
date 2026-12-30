@@ -208,6 +208,7 @@ contextBridge.exposeInMainWorld('waviBridge', {
     listContributions: (opts: { projectId: string; state?: string | null; limit?: number }) => ipcRenderer.invoke('multiplayer:listContributions', opts),
     resolveInviteTarget: (opts: { projectId: string; identifier: string }) => ipcRenderer.invoke('multiplayer:resolveInviteTarget', opts),
     inviteCollaborator: (opts: { projectId: string; targetRef: string; role: 'view' | 'comment'; canContribute?: boolean }) => ipcRenderer.invoke('multiplayer:inviteCollaborator', opts),
+    checkout: (opts: { command: string; ref?: string; choices?: string[] }) => ipcRenderer.invoke('multiplayer:checkout', opts),
     listInvitations: () => ipcRenderer.invoke('multiplayer:listInvitations'),
     respondInvite: (opts: { ref: string; accept: boolean }) => ipcRenderer.invoke('multiplayer:respondInvite', opts),
     revokeCollaborator: (opts: { ref: string }) => ipcRenderer.invoke('multiplayer:revokeCollaborator', opts),
