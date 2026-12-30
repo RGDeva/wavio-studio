@@ -333,7 +333,7 @@ export interface WaviAPI {
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => Promise<{ linkUrl?: string; trackingId?: string; versionId?: string; error?: string }>;
     revokeLink: (opts: { trackingId: string }) => Promise<{ success?: boolean; error?: string }>;
-    getCloudFiles: (opts: { cloudProjectId: string }) => Promise<{ assets?: unknown[]; versions?: unknown[]; error?: string }>;
+    getCloudFiles: (opts: { cloudProjectId: string; historyOnly?: boolean }) => Promise<{ assets?: unknown[]; versions?: unknown[]; error?: string }>;
     takeOpenLink: () => Promise<string | null>;
     onOpenLink: (cb: (data: { token: string }) => void) => void;
   };

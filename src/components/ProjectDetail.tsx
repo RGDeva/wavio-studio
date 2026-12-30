@@ -13,7 +13,7 @@ import { SyncStatusBadge } from './SyncStatusBadge';
 import {
   DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, ROLE_ORDER,
   buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
-  rosterProjectId, versionReturnAccess, versionParentLabel,
+  rosterProjectId, versionReturnAccess, versionParentLabel, mergeVersionHistory, watchPublishedHistory,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
 import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION } from '../lib/projectLinks';
@@ -67,7 +67,7 @@ interface ProjectDetailProps {
   onAskAgent?: (projectId: string, prompt: string) => void;
 }
 
-function VersionReturns({ projectId }: { projectId: string }) {
+function VersionReturns({ projectId, onAccepted }: { projectId: string; onAccepted: () => void }) {
   const [access, setAccess] = useState<'loading' | 'owner' | 'contributor' | 'unavailable'>('loading');
   useEffect(() => {
     let request = 0;
@@ -87,7 +87,7 @@ function VersionReturns({ projectId }: { projectId: string }) {
   }, [projectId]);
   if (access === 'loading') return <p>Checking review access…</p>;
   if (access === 'unavailable') return <p>Could not verify review access. Reopen Versions to retry.</p>;
-  return <ContributionsList projectId={projectId} isOwner={access === 'owner'} />;
+  return <ContributionsList projectId={projectId} isOwner={access === 'owner'} onAccepted={onAccepted} />;
 }
 
 export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAgent }: ProjectDetailProps) {
@@ -105,6 +105,15 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   // roster's own `owner` row, never from a local guess. Until the roster
   // loads we assume NOT owner, so owner-only controls never flash on.
   const rosterId = rosterProjectId(project);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const refreshHistory = useCallback(() => setHistoryRevision(n => n + 1), []);
+  const [published, setPublished] = useState<{ projectId: string; rows: unknown[] } | null>(null);
+  useEffect(() => {
+    if (tab !== 'versions' || !rosterId) return;
+    return watchPublishedHistory(rosterId, api, setPublished);
+  }, [rosterId, tab, historyRevision]);
+  const history = useMemo(() => mergeVersionHistory(versions,
+    published?.projectId === rosterId ? published.rows : []), [versions, published, rosterId]);
   const [ownedRoster, setOwnedRoster] = useState<string | null>(null);
   const isProjectOwner = !!rosterId && ownedRoster === rosterId;
   const setIsProjectOwner = useCallback((owner: boolean) => setOwnedRoster(owner ? rosterId : null), [rosterId]);
@@ -644,14 +653,14 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
           ) : tab === 'versions' ? (
             <div className="p-4 space-y-6">
               <section>
-                <SectionHeader label="Versions" count={versions.length} />
-                {versions.length === 0 ? (
+                <SectionHeader label="Versions" count={history.length} />
+                {history.length === 0 ? (
                   <EmptyState icon={CheckCircle2} title="No versions yet"
                     description="Synced bounces appear here. Publish Version creates an immutable snapshot you can share and restore." />
                 ) : (
                   <div className="space-y-2">
-                    {versions.map((v: any) => {
-                      const parentLabel = versionParentLabel(v, versions);
+                    {history.map((v: any) => {
+                      const parentLabel = versionParentLabel(v, history);
                       const caption = lineageCaption({ parentVersionLabel: parentLabel, isContribution: false });
                       return (
                         <div key={v.id} className="flex items-center gap-3 py-2.5 border-b border-border-subtle">
@@ -677,7 +686,7 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                 {/* P3-4-CL: the authoritative server queue. The component loads
                     and paginates it itself; visibility is the server's call. */}
                 {rosterId ? (
-                  <VersionReturns key={rosterId} projectId={rosterId} />
+                  <VersionReturns key={rosterId} projectId={rosterId} onAccepted={refreshHistory} />
                 ) : <p className="text-sm text-muted-fg">Sync this project to view contributions.</p>}
               </section>
             </div>

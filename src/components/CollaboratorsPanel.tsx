@@ -334,10 +334,11 @@ export function CollaboratorActivityFeed({ projectId }: { projectId: string }) {
  * the mutation, and a 409 reconciles rather than reporting a fabricated success.
  */
 export function ContributionsList({
-  projectId, isOwner,
+  projectId, isOwner, onAccepted,
 }: {
   projectId: string;
   isOwner: boolean;
+  onAccepted?: () => void;
 }) {
   const [rows, setRows] = useState<SafeContribution[] | null>(null);
   const [pageComplete, setPageComplete] = useState(true);
@@ -376,10 +377,11 @@ export function ContributionsList({
     if (outcome.kind === 'failed') { setNotice(outcome.message); return; }
     if (outcome.kind === 'reconcile') setNotice(outcome.message);
     else if (outcome.alreadyResolved) setNotice('That was already decided — nothing changed.');
+    if (action === 'accept') onAccepted?.();
     // Always re-read: the row's state, and whether it still matches the filter,
     // are the server's to decide.
     await load(filter, limit);
-  }, [load, filter, limit]);
+  }, [load, filter, limit, onAccepted]);
 
   return (
     <div className="space-y-3">

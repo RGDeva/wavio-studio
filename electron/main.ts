@@ -2943,10 +2943,13 @@ ipcMain.handle('multiplayer:withdrawContribution', async (_e, opts: { ref: strin
   };
 });
 
-ipcMain.handle('project:getCloudFiles', async (_e, opts: { cloudProjectId: string }) => {
+ipcMain.handle('project:getCloudFiles', async (_e, opts: { cloudProjectId: string; historyOnly?: boolean }) => {
   const token = getDecryptedToken();
   if (!token) return { error: 'Not authenticated' };
-  return desktopApiPost(token, 'get-project-files', { projectId: opts.cloudProjectId });
+  const result = await desktopApiPost(token, 'get-project-files', { projectId: opts.cloudProjectId });
+  if (getDecryptedToken() !== token) return { error: 'Account changed' };
+  if (!opts.historyOnly || result.error) return result;
+  return { versions: result.versions };
 });
 
 // Open-project deep link: supports wavi://open-project/:token AND

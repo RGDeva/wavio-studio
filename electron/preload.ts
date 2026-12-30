@@ -235,7 +235,7 @@ contextBridge.exposeInMainWorld('waviBridge', {
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => ipcRenderer.invoke('project:createLink', opts),
     revokeLink: (opts: { trackingId: string }) => ipcRenderer.invoke('project:revokeLink', opts),
-    getCloudFiles: (opts: { cloudProjectId: string }) => ipcRenderer.invoke('project:getCloudFiles', opts),
+    getCloudFiles: (opts: { cloudProjectId: string; historyOnly?: boolean }) => ipcRenderer.invoke('project:getCloudFiles', opts),
     takeOpenLink: () => ipcRenderer.invoke('project:takeOpenLink'),
     onOpenLink: (cb: (data: { token: string }) => void) => {
       ipcRenderer.on('project:open-link', (_e, data) => cb(data));
