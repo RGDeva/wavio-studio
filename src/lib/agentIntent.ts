@@ -388,13 +388,26 @@ export function matchAgentIntent(raw: string, pinnedRoom = false, now: Date = ne
   return null;
 }
 
+// Keep these comparisons aligned with WaviStudioCapabilities.commandProjectId.
+const EDGE_SPACES = /^[\s\u0085]+|[\s\u0085]+$/gu;
+const HIDDEN_IN_FOLD = /[\u0000-\u0008\u000e-\u001f\u007f-\u0084\u0086-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069]/gu;
+const foldProjectName = (value: string) =>
+  value.replace(HIDDEN_IN_FOLD, '').normalize('NFKC').toLowerCase().replace(/ς/gu, 'σ').replace(EDGE_SPACES, '');
+const COMBINING_DIACRITICS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/gu;
+const looseProjectName = (value: string) =>
+  foldProjectName(value).normalize('NFD').replace(COMBINING_DIACRITICS, '').replace(/ß/gu, 'ss').normalize('NFC');
+
 export function resolveAgentProject<T extends { id: string; project_name: string }>(name: string, projects: T[]): T | undefined {
-  const canonical = (value: string) => value.normalize('NFKC').toLowerCase().trim();
-  let matches = projects.filter(p => canonical(p.project_name) === canonical(name));
-  if (!matches.length && name.endsWith('.') && !name.endsWith('..')) {
-    matches = projects.filter(p => canonical(p.project_name) === canonical(name.slice(0, -1)));
+  const candidates = name.endsWith('.') && !name.endsWith('..') ? [name, name.slice(0, -1)] : [name];
+  for (const fold of [foldProjectName, looseProjectName]) {
+    for (const candidate of candidates) {
+      const key = fold(candidate);
+      if (!key) continue;
+      const matches = projects.filter(project => fold(project.project_name) === key);
+      if (matches.length) return matches.length === 1 ? matches[0] : undefined;
+    }
   }
-  return matches.length === 1 ? matches[0] : undefined;
+  return undefined;
 }
 
 export function resolveAgentProjectId(
