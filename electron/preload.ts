@@ -211,6 +211,7 @@ contextBridge.exposeInMainWorld('waviBridge', {
     respondInvite: (opts: { ref: string; accept: boolean }) => ipcRenderer.invoke('multiplayer:respondInvite', opts),
     revokeCollaborator: (opts: { ref: string }) => ipcRenderer.invoke('multiplayer:revokeCollaborator', opts),
     publishContribution: (opts: { localProjectId: string; parentVersionId?: string | null; contributorNote?: string | null }) => ipcRenderer.invoke('multiplayer:publishContribution', opts),
+    acceptedAudio: (opts: { ref: string; choice?: string }) => ipcRenderer.invoke('multiplayer:acceptedAudio', opts),
     respondContribution: (opts: { ref: string; accept: boolean }) => ipcRenderer.invoke('multiplayer:respondContribution', opts),
     withdrawContribution: (opts: { ref: string }) => ipcRenderer.invoke('multiplayer:withdrawContribution', opts),
   },

@@ -322,6 +322,45 @@ export function CollaboratorActivityFeed({ projectId }: { projectId: string }) {
   );
 }
 
+function AcceptedAudio({ contributionRef }: { contributionRef: string }) {
+  const [files, setFiles] = useState<{ fileName: string; fileSize: number; choice: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const retrieve = async (choice?: string) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await api.multiplayer.acceptedAudio({ ref: contributionRef, choice });
+      if (result.audio) {
+        setFiles(result.audio);
+        if (!result.audio.length) setMessage('No supported audio in this return.');
+      } else if (result.saved) {
+        setMessage('Saved ' + result.saved + '. Import it manually in your DAW.');
+      } else if (!result.cancelled) {
+        setMessage(result.error || 'Could not verify this return.');
+      }
+    } catch {
+      setMessage('Could not confirm the save. Check your folder.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mt-2 space-y-1">
+      {!files.length && <Button variant="secondary" size="compact" loading={busy} onClick={() => void retrieve()}>View accepted audio</Button>}
+      {files.map(file => (
+        <div key={file.choice}>
+          <Button variant="secondary" size="compact" disabled={busy} onClick={() => void retrieve(file.choice)}>
+            Save {file.fileName} · {file.fileSize.toLocaleString()} bytes…
+          </Button>
+        </div>
+      ))}
+      {!!files.length && <p className="text-meta text-muted-fg">Choose a folder outside the project. Existing files won’t be replaced.</p>}
+      {message && <p className="text-meta" role="status">{message}</p>}
+    </div>
+  );
+}
+
 /**
  * P3-4-CL — the authoritative contribution queue.
  *
@@ -429,6 +468,7 @@ export function ContributionsList({
                   </div>
                   <StatusBadge tone={TONE_BADGE[contributionTone(c.state)]} label={CONTRIBUTION_STATE_LABEL[c.state]} />
                 </div>
+                {isOwner && c.state === 'accepted' && <AcceptedAudio contributionRef={c.ref} />}
                 {actions.length > 0 && (
                   <div className="flex gap-2 mt-2">
                     {actions.includes('accept') && (

@@ -309,6 +309,9 @@ export interface WaviAPI {
       Promise<{ ok?: boolean; collaborator?: SafeCollaborator; alreadyRevoked?: boolean; error?: string; reason?: string }>;
     publishContribution: (opts: { localProjectId: string; parentVersionId?: string | null; contributorNote?: string | null }) =>
       Promise<{ ok?: boolean; contribution?: SafeContribution | null; alreadySubmitted?: boolean; error?: string; reason?: string }>;
+    acceptedAudio: (opts: { ref: string; choice?: string }) => Promise<{
+      audio?: { fileName: string; fileSize: number; choice: string }[]; saved?: string; cancelled?: boolean; error?: string;
+    }>;
     // The locked contract carries no reviewer note, so none is accepted.
     respondContribution: (opts: { ref: string; accept: boolean }) =>
       Promise<{ ok?: boolean; contribution?: SafeContribution; alreadyResolved?: boolean; error?: string; reason?: string }>;
@@ -505,6 +508,7 @@ const _stub: WaviAPI = {
     listContributions: () => Promise.resolve({ ok: false, contributions: [] }),
     resolveInviteTarget: () => Promise.resolve({ ok: false, resolved: false }),
     inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
+    acceptedAudio: _noop,
     publishContribution: _noop, respondContribution: _noop, withdrawContribution: _noop,
   },
   project: { getCheckpoint: _noop, saveCheckpoint: _noop, getInviteDraft: async () => null, saveInviteDraft: _noop, getShareExclusions: async () => [], setShareExclusion: async () => [], publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, takeOpenLink: _noop, onOpenLink: () => {} },

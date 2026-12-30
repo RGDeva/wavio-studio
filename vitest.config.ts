@@ -78,6 +78,7 @@ export default defineConfig({
       'electron/multiplayerContract.test.ts',
       'electron/multiplayerMembership.test.ts',
       'electron/multiplayerContribution.test.ts',
+      'electron/acceptedAudio.test.ts',
       'electron/multiplayerPrivacy.test.ts',
       'electron/multiplayerIdentity.test.ts',
       'electron/copilotTools/assistantMultiplayer.test.ts',
