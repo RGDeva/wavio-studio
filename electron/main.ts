@@ -1,6 +1,7 @@
 import { registerAudition } from './sampleScout/registerAudition';
 import { checkpointStatus, inviteDraft, saveCheckpoint, type InviteDraft } from './checkpoints';
 import { getDb } from './db';
+import { checkoutMediaPaths, checkoutPins, eligibleEdits, pinCheckout, resumeCheckoutAccount, safeCheckoutFile, stopCheckoutEdits, watchCheckoutEdits } from './checkoutEdits';
 import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -566,12 +567,19 @@ app.whenReady().then(async () => {
     mainLog(`[brain] local model not installed: ${e?.message}`);
   }
 
-  // Secure local bounce playback (wavi-media://asset/{projectId}/{assetId}).
-  // Authorization source is the local files table; approved roots are the
-  // user's watched folders. Works in dev and packaged builds.
+  // Reverify pinned checkouts before the first media read, without blocking window creation.
+  const checkoutReady = resumeCheckoutAccount({
+    owner: () => boundProfileOwner(profileSession.getOwner()),
+    token: getDecryptedToken,
+    epoch: () => plCoordinator.generation(),
+    verify: verifyDesktopAccount,
+    handle: toRendererAccountHandle,
+    capture: captureAccountId,
+  }).catch(() => { mainLog('[checkout] Could not resume verified session'); });
   const readMediaBuffer = registerWaviMediaProtocol({
     db,
-    getApprovedRoots: () => (store.get('watchedFolders', []) as string[]),
+    checkoutReady,
+    getApprovedRoots: () => [...store.get('watchedFolders', []) as string[], ...checkoutMediaPaths(rendererAccountHandle())],
     log: (event, data) => authLog(event, data),
   });
   ipcMain.handle('media:readBuffer', (event, mediaUrl: unknown) => {
@@ -1023,6 +1031,7 @@ app.whenReady().then(async () => {
 // Gracefully close watchers BEFORE Node/Electron tears down — prevents
 // fsevents native module SIGABRT on mutex cleanup race.
 app.on('before-quit', async (e) => {
+  stopCheckoutEdits();
   if (watcherManager) {
     e.preventDefault();
     unregisterCopilot();
@@ -1488,6 +1497,7 @@ function restartWithCleanProfile() {
 }
 
 function clearDesktopSession() {
+  stopCheckoutEdits();
   store.delete('authToken');
   syncAgent?.setAuthToken(null);
   // Logout: drop the active account DID so no account-scoped cache is served,
@@ -1679,7 +1689,7 @@ function getDecryptedToken(): string | null {
  * is the SAME snapshot with contribution fields added on top (see
  * buildContributionBody in multiplayerService.ts).
  */
-async function buildPublishManifestBody(localProjectId: string, excludedFileIds: readonly string[] = [], audioOnly = false):
+async function buildPublishManifestBody(localProjectId: string, excludedFileIds: readonly string[] = [], audioOnly = false, contribution = false):
   Promise<{ error: string }
   | { body: Record<string, unknown>; project: any; previewAutoSelected: boolean; previewName: string | null }> {
   const project = getProjectById(localProjectId) as any;
@@ -1690,7 +1700,12 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
   const projectRoot = path.dirname(projectFilePath);
 
   // Collect all files associated with this project
-  const localFiles = getFilesByProject(localProjectId) as any[];
+  const pins = checkoutPins(localProjectId);
+  if (pins.length && (!contribution || pins.some(p => p.account !== rendererAccountHandle()))) {
+    return { error: 'Shared V1 edits can only be submitted for review.' };
+  }
+  const allFiles = getFilesByProject(localProjectId) as any[];
+  const localFiles = pins.length ? eligibleEdits(allFiles, pins) : allFiles;
   const synced = selectPublishFiles(localFiles, excludedFileIds);
   const intendedFiles = audioOnly ? localFiles.filter(f => !excludedFileIds.includes(f.id)) : synced;
   const previewCandidate = findPreviewCandidate(intendedFiles, projectRoot, audioOnly ? 'latest-mix' : 'preview');
@@ -1713,7 +1728,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
   const includedPaths: string[] = [];
 
   // Include the primary project file itself (the .als/.ptx/etc.)
-  if (!audioOnly && fs.existsSync(projectFilePath)) {
+  if (!pins.length && !audioOnly && fs.existsSync(projectFilePath)) {
     if (!project.project_asset_id || !project.project_asset_checksum) {
       return { error: 'Sync the DAW project file before publishing.' };
     }
@@ -1734,6 +1749,12 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
 
   // Add all synced associated files
   for (const f of syncedFiles) {
+    if (pins.length) {
+      const stat = safeCheckoutFile(f.file_path);
+      if (stat.size !== f.file_size || await fileChecksum(f.file_path) !== f.checksum) {
+        return { error: 'Wait for the latest edit to sync before submitting.' };
+      }
+    }
     const rel = safeRelativePath(f.file_path, projectRoot + path.sep);
     if (!rel) continue;
     includedPaths.push(f.file_path);
@@ -1750,7 +1771,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
 
   // Ableton: always include the (possibly empty) "Ableton Project Info" directory
   // marker so restored packs are recognized as a real Project, not a Temp Project.
-  if (!audioOnly) fileManifest.push(...getAdapterForProject(project.daw_type, projectFilePath).manifestExtras(projectFilePath, projectRoot));
+  if (!pins.length && !audioOnly) fileManifest.push(...getAdapterForProject(project.daw_type, projectFilePath).manifestExtras(projectFilePath, projectRoot));
 
   if (!fileManifest.length) return { error: 'No eligible files to publish in this project version' };
 
@@ -1758,7 +1779,7 @@ async function buildPublishManifestBody(localProjectId: string, excludedFileIds:
   // over auto-selecting an arbitrary stem. If none exists, fall back to the
   // server's auto-selection but flag it so a stem is never silently treated as
   // the canonical preview.
-  const bpm = await resolvePublishTempo(projectFilePath, project.daw_type, includedPaths, previewCandidate?.bpm);
+  const bpm = pins.length ? null : await resolvePublishTempo(projectFilePath, project.daw_type, includedPaths, previewCandidate?.bpm);
 
   return {
     project,
@@ -2415,6 +2436,12 @@ function rendererAccountHandle(): string | null {
   return currentAccountId ? toRendererAccountHandle(currentAccountId) : null;
 }
 
+function startCheckoutEdits(account: string) {
+  watchCheckoutEdits(account, projectId => {
+    mainWindow?.webContents.send('watcher:event', { type: 'dependency_found', projectId });
+  });
+}
+
 /** Record the server-authoritative account DID (main-only). A DID change is an
  *  account switch: invalidate in-flight work and tell the renderer via the
  *  OPAQUE handle only — the DID itself never crosses the IPC boundary. */
@@ -2428,6 +2455,8 @@ function captureAccountId(did: string, token: string) {
     if (currentAccountId) assistantLinkRefs.clear();
     if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }
     currentAccountId = did;
+    stopCheckoutEdits();
+    startCheckoutEdits(account);
     mainWindow?.webContents.send('auth:account', { accountId: toRendererAccountHandle(did), initial });
   }
 }
@@ -2695,9 +2724,10 @@ ipcMain.handle('multiplayer:listContributions', async (_e, opts: {
  * ever run from an explicit user action — never a background or automatic search.
  */
 ipcMain.handle('multiplayer:resolveInviteTarget', async (_e, opts: { projectId: string; identifier: string }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
-  const epochAtStart = plCoordinator.generation();
   const res = await resolveInviteTargetFlow(mpDeps(a.token), {
     projectId: opts?.projectId ?? '', identifier: opts?.identifier ?? '',
   });
@@ -2706,8 +2736,10 @@ ipcMain.handle('multiplayer:resolveInviteTarget', async (_e, opts: { projectId: 
       ? { error: res.message, reason: 'rejected' }
       : mpFailure(res.reason);
   }
-  if (plCoordinator.generation() !== epochAtStart) return mpFailure('stale-session');
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
   if (res.kind === 'unresolved') {
     return { ok: true, resolved: false, message: INVITE_TARGET_UNRESOLVED_MESSAGE };
   }
@@ -2736,6 +2768,8 @@ ipcMain.handle('multiplayer:resolveInviteTarget', async (_e, opts: { projectId: 
 ipcMain.handle('multiplayer:inviteCollaborator', async (_e, opts: {
   projectId: string; targetRef: string; role: 'view' | 'comment'; canContribute?: boolean;
 }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
   const r = multiplayerRefs.resolve(opts?.targetRef, {
@@ -2759,7 +2793,10 @@ ipcMain.handle('multiplayer:inviteCollaborator', async (_e, opts: {
   }
   // The server capability is single-use in effect; drop our handle to it.
   multiplayerRefs.forget(opts.targetRef);
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
   const ref = multiplayerRefs.mint({
     kind: 'member', serverId: res.membership.membershipId, accountId: res.accountId,
     projectId: res.membership.projectId, epoch: plCoordinator.generation(),
@@ -2782,14 +2819,156 @@ function resolveContribRef(ref: unknown, projectId?: string | null) {
   });
 }
 
+ipcMain.handle('multiplayer:checkout', async (event, opts: {
+  command: 'list' | 'preview' | 'grant' | 'stop' | 'restore'; ref?: string; choices?: string[];
+}) => {
+  const window = mainWindow;
+  const token = getDecryptedToken();
+  const epoch = plCoordinator.generation();
+  const failure = { error: 'Could not verify V1 access or files. Refresh and try again.' };
+  if (!window || event.sender !== window.webContents || event.senderFrame !== event.sender.mainFrame || !token) return failure;
+  try {
+    const { restoreShared, validPin } = await import('./sharedCheckout');
+    const account = currentAccountId ?? await verifyDesktopAccount(token);
+    const active = () => !!account && currentAccountId === account && getDecryptedToken() === token &&
+      plCoordinator.generation() === epoch && mainWindow === window && !window.isDestroyed();
+    if (!account || getDecryptedToken() !== token || epoch !== plCoordinator.generation()) return failure;
+    captureAccountId(account, token);
+    async function send(body: Record<string, unknown>) {
+      if (!active()) throw new Error();
+      const result = await postDesktopAction(token!, 'desktop-checkout', body);
+      const data = result.json as Record<string, unknown>;
+      if (!active() || result.status !== 200 || data?.accountId !== account) throw new Error();
+      return data;
+    }
+    if (opts.command === 'list') {
+      const { items } = await send({ command: 'list' });
+      if (!Array.isArray(items)) return failure;
+      return { items: items.map(item => {
+        if (!/^[a-f0-9-]{36}$/i.test(item.membershipId) || !/^[a-f0-9-]{36}$/i.test(item.projectId)) throw new Error();
+        const ref = multiplayerRefs.mint({ kind: 'member', serverId: item.membershipId, projectId: item.projectId,
+          accountId: account, epoch });
+        return { ref, name: typeof item.name === 'string' && /^[\p{L}\p{N} _().-]{1,100}$/u.test(item.name)
+          ? item.name : 'Shared project' };
+      }) };
+    }
+    const binding = resolveMemberRef(opts.ref);
+    if (!binding.ok) return failure;
+    const { projectId, serverId: membershipId } = binding.binding;
+    const scope = { projectId, membershipId };
+    if (opts.command === 'stop') return (await send({ ...scope, command: 'stop' })).stopped === true ? { stopped: true } : failure;
+    if (opts.command === 'preview' || opts.command === 'grant') {
+      const { files, shared } = await send({ ...scope, command: 'preview' });
+      if (!Array.isArray(files)) return failure;
+      const originals = (getProjects() as { id: string; cloud_id: string }[]).filter(p => p.cloud_id === projectId);
+      if (originals.length !== 1) return failure;
+      const local = originals[0].id;
+      const excluded = getProjectShareExclusions(local);
+      const rows = getFilesByProject(local) as { id: string; file_name: string; checksum?: string }[];
+      const blocked = rows.filter(f => excluded.includes(f.id));
+      if (blocked.length !== excluded.length) return failure;
+      const safe = files.filter(f => validPin(f) && !blocked.some(b => b.checksum === f.sha256 ||
+        b.file_name.toLowerCase() === path.basename(f.relativePath).toLowerCase()));
+      if (opts.command === 'preview') return { shared: shared === true, files: safe.map(f => ({
+        choice: f.choice, relativePath: f.relativePath, fileSize: f.fileSize, role: f.role,
+      })) };
+      if (!Array.isArray(opts.choices) || !opts.choices.every(choice => safe.some(f => f.choice === choice))) return failure;
+      return (await send({ ...scope, command: 'grant', choices: opts.choices })).shared === true ? { shared: true } : failure;
+    }
+    if (opts.command !== 'restore') return failure;
+    return await restoreShared({
+      temp: app.getPath('temp'), apiBase: API_BASE, active,
+      request: choice => send({ ...scope, command: 'restore', choice }),
+      pick: async () => (await dialog.showOpenDialog(window, {
+        title: 'Restore shared V1 into a new folder', properties: ['openDirectory','createDirectory'],
+      })).filePaths[0],
+      allowed: folder => !(store.get('watchedFolders', []) as string[]).some(root => {
+        if (!fs.existsSync(root)) return false;
+        const real = fs.realpathSync(root);
+        return folder === real || folder.startsWith(real + path.sep);
+      }) && !(getProjects() as { file_path: string }[]).some(p => {
+        const root = path.dirname(p.file_path);
+        if (!fs.existsSync(root)) return false;
+        const relative = path.relative(fs.realpathSync(root), folder);
+        return !relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep));
+      }),
+      adopt: ({ directory, versionId, name, project, files, daw }) => {
+        const dawProjectPath = path.join(directory, project.relativePath);
+        const now = new Date().toISOString();
+        getDb().transaction(() => {
+          const restored = insertRestoredProject({
+            source_project_id: projectId, source_version_id: versionId, share_id: crypto.randomUUID(),
+            owner_user_id: null, local_checkout_id: crypto.randomUUID(), collaborator_permission: 'comment',
+            parent_version_id: versionId, local_project_path: dawProjectPath, project_name: name, daw_type: daw,
+            file_count: files.length, total_size: files.reduce((sum, f) => sum + f.fileSize, 0),
+            sha256_manifest: crypto.createHash('sha256').update(JSON.stringify(files)).digest('hex'), restored_at: now,
+          });
+          const plan = planRestoreAdoption({
+            restoreId: restored.id, projectName: name, dawProjectPath, projectDir: directory, dawType: daw,
+            sourceProjectId: projectId, sourceVersionId: versionId, collaboratorPermission: 'comment',
+            projectFileSize: project.fileSize, now, newId: () => crypto.randomUUID(),
+            restoredAssets: files.map(f => ({ ...f, absolutePath: path.join(directory, f.relativePath) })),
+          });
+          if (!plan.ok || plan.skipped.length) throw new Error();
+          upsertProject(plan.project);
+          for (const file of plan.files) upsertFile(file);
+          pinCheckout(plan.project.id, toRendererAccountHandle(account));
+          updateProjectSyncStatus(plan.project.id, 'pending', projectId, versionId);
+        })();
+        startCheckoutEdits(toRendererAccountHandle(account));
+        window.webContents.send('watcher:event', { type: 'restored' });
+      },
+    });
+  } catch { return failure; }
+});
+
+ipcMain.handle('multiplayer:listInvitations', async event => {
+  if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) return mpFailure('unauthorized');
+  const auth = mpAuth();
+  if ('error' in auth) return auth.error;
+  const epoch = plCoordinator.generation();
+  const reply = await postDesktopAction(auth.token, 'list-project-invitations', {});
+  const data = reply.json as { accountId?: string; items?: Record<string, unknown>[] } | null;
+  if (reply.status !== 200 || !data || typeof data.accountId !== 'string' || !data.accountId ||
+      !Array.isArray(data.items) || data.items.length > 50) return mpFailure('malformed');
+  const accountId = data.accountId;
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== auth.token ||
+      (currentAccountId && accountId !== currentAccountId)) return mpFailure('stale-session');
+  captureAccountId(accountId, auth.token);
+  if (accountId !== currentAccountId) return mpFailure('stale-session');
+  const items = [];
+  const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+  for (const item of data.items) {
+    if (!item || typeof item.membershipId !== 'string' || !uuid.test(item.membershipId) ||
+        typeof item.projectId !== 'string' || !uuid.test(item.projectId) ||
+        (item.role !== 'view' && item.role !== 'comment')) return mpFailure('malformed');
+    const ref = multiplayerRefs.mint({
+      kind: 'member', serverId: item.membershipId, projectId: item.projectId, accountId, epoch,
+    });
+    const name = typeof item.name === 'string' && !/[@/\\]|did:|invt_|[\x00-\x1f\u202a-\u202e]/i.test(item.name)
+      ? item.name.trim().slice(0, 100) : '';
+    items.push({ ref, name: name || 'Shared project', role: item.role,
+      canContribute: item.role === 'comment' && item.canContribute === true });
+  }
+  return { items };
+});
+
 ipcMain.handle('multiplayer:respondInvite', async (_e, opts: { ref: string; accept: boolean }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
+  if (typeof opts?.accept !== 'boolean') return mpFailure('rejected');
   const r = resolveMemberRef(opts.ref);
   if (!r.ok) return { error: 'That invitation is no longer available.', reason: r.reason };
   const res = await respondInviteFlow(mpDeps(a.token), { membershipId: r.binding.serverId, accept: opts.accept });
   if (res.kind === 'failure') return mpFailure(res.reason);
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
+  if (res.membership.membershipId !== r.binding.serverId || res.membership.projectId !== r.binding.projectId ||
+      res.accepted !== opts.accept) return mpFailure('malformed');
   return {
     ok: true, accountId: rendererAccountHandle(),
     collaborator: toSafeMembership(opts.ref, res.membership),
@@ -2799,6 +2978,8 @@ ipcMain.handle('multiplayer:respondInvite', async (_e, opts: { ref: string; acce
 
 /** Remove a collaborator — or leave the project yourself; the server decides. */
 ipcMain.handle('multiplayer:revokeCollaborator', async (_e, opts: { ref: string }) => {
+  if (!mainWindow || _e.sender !== mainWindow.webContents || _e.senderFrame !== _e.sender.mainFrame) return mpFailure('unauthorized');
+  const epoch = plCoordinator.generation();
   const a = mpAuth();
   if ('error' in a) return a.error;
   const r = resolveMemberRef(opts.ref);
@@ -2809,7 +2990,10 @@ ipcMain.handle('multiplayer:revokeCollaborator', async (_e, opts: { ref: string 
     projectId: r.binding.projectId, membershipId: r.binding.serverId,
   });
   if (res.kind === 'failure') return mpFailure(res.reason);
+  if (epoch !== plCoordinator.generation() || getDecryptedToken() !== a.token ||
+      (currentAccountId && res.accountId !== currentAccountId)) return mpFailure('stale-session');
   captureAccountId(res.accountId, a.token);
+  if (res.accountId !== currentAccountId) return mpFailure('stale-session');
   return {
     ok: true, accountId: rendererAccountHandle(),
     collaborator: toSafeMembership(opts.ref, res.membership), alreadyRevoked: res.alreadyRevoked,
@@ -2835,7 +3019,7 @@ async function publishContributionAuthoritative(opts: {
 > {
   const token = getDecryptedToken();
   if (!token) return { ok: false, reason: 'unauthorized' };
-  const built = await buildPublishManifestBody(opts.localProjectId, getProjectShareExclusions(opts.localProjectId));
+  const built = await buildPublishManifestBody(opts.localProjectId, getProjectShareExclusions(opts.localProjectId), false, true);
   if ('error' in built) return { ok: false, reason: 'rejected', message: built.error };
   if (getDecryptedToken() !== token) return { ok: false, reason: 'stale-session' };
 
@@ -2845,6 +3029,9 @@ async function publishContributionAuthoritative(opts: {
     return { ok: false, reason: 'rejected', message: 'This project has no parent version to contribute to.' };
   }
 
+  if (checkoutPins(opts.localProjectId).length && parentVersionId !== built.body.parentVersionId) {
+    return { ok: false, reason: 'rejected', message: 'The restored V1 parent must match.' };
+  }
   const seed = { projectId: cloudProjectId, parentVersionId, localProjectId: opts.localProjectId };
   const op = contributionOps.acquire(seed);
   const epochAtStart = plCoordinator.generation();
@@ -2910,6 +3097,41 @@ ipcMain.handle('multiplayer:publishContribution', async (_e, opts: {
   };
 });
 
+function contributionAudio(pending: boolean) {
+  return async (event: Electron.IpcMainInvokeEvent, opts: { ref: string; choice?: string }) => {
+    const window = mainWindow;
+    const token = getDecryptedToken();
+    const ref = resolveContribRef(opts?.ref);
+    if (!window || event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
+        !token || !ref.ok || (opts?.choice !== undefined && typeof opts.choice !== 'string')) {
+      return { error: 'Reopen Versions to verify your account.' };
+    }
+    const { accountId, epoch, projectId, serverId } = ref.binding;
+    const { acceptedAudio, pendingWav } = await import('./acceptedAudio');
+    const reader = {
+      account: accountId, apiBase: API_BASE,
+      active: () => !window.isDestroyed() && window === mainWindow && currentAccountId === accountId &&
+        plCoordinator.generation() === epoch && getDecryptedToken() === token,
+      request: (choice?: string) => desktopApiPost(token, pending ? 'pending-contribution-wav' : 'accepted-contribution-audio', { projectId, contributionId: serverId, choice }),
+    };
+    if (pending) return pendingWav(reader, opts.choice);
+    return acceptedAudio({
+      ...reader,
+      projectFiles: () => (getProjects() as { cloud_id: string; file_path: string }[])
+        .filter(row => row.cloud_id === projectId).map(row => row.file_path),
+      pickFolder: async name => {
+        const result = await dialog.showOpenDialog(window, {
+          title: 'Save ' + name + ' outside the project', buttonLabel: 'Save audio here',
+          properties: ['openDirectory', 'createDirectory'],
+        });
+        return result.canceled ? undefined : result.filePaths[0];
+      },
+    }, opts.choice);
+  };
+}
+ipcMain.handle('multiplayer:acceptedAudio', contributionAudio(false));
+ipcMain.handle('multiplayer:pendingWav', contributionAudio(true));
+
 // Accept / reject. The locked contract carries NO reviewer note, so none is
 // accepted here — silently dropping something a reviewer typed would be worse
 // than not offering the field.
@@ -2943,10 +3165,13 @@ ipcMain.handle('multiplayer:withdrawContribution', async (_e, opts: { ref: strin
   };
 });
 
-ipcMain.handle('project:getCloudFiles', async (_e, opts: { cloudProjectId: string }) => {
+ipcMain.handle('project:getCloudFiles', async (_e, opts: { cloudProjectId: string; historyOnly?: boolean }) => {
   const token = getDecryptedToken();
   if (!token) return { error: 'Not authenticated' };
-  return desktopApiPost(token, 'get-project-files', { projectId: opts.cloudProjectId });
+  const result = await desktopApiPost(token, 'get-project-files', { projectId: opts.cloudProjectId });
+  if (getDecryptedToken() !== token) return { error: 'Account changed' };
+  if (!opts.historyOnly || result.error) return result;
+  return { versions: result.versions };
 });
 
 // Open-project deep link: supports wavi://open-project/:token AND
@@ -3576,7 +3801,9 @@ ipcMain.handle('projects:getAdoptionInfo', (_e, localProjectId: string) => {
   if (!project?.file_path) return { isAdopted: false, parentVersionId: null, collaboratorPermission: null };
   const checkout = getRestoredProjectByLocalPath(project.file_path);
   if (!checkout) return { isAdopted: false, parentVersionId: null, collaboratorPermission: null };
-  const files = getFilesByProject(localProjectId) as any[];
+  const rows = getFilesByProject(localProjectId) as any[];
+  const pins = checkoutPins(localProjectId);
+  const files = pins.length ? eligibleEdits(rows, pins) : rows;
   return {
     isAdopted: true,
     // The version received is the parent of anything published back.

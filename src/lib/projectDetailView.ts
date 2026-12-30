@@ -161,6 +161,17 @@ export function buildBounceMediaUrl(projectId: string | undefined, file: DetailF
   return `wavi-media://asset/${projectId}/${file.id}`;
 }
 
+export function playOverviewAudio(audio: Pick<HTMLAudioElement, 'ended' | 'currentTime' | 'src' | 'play'>, adopted: boolean) {
+  // The opaque URL survives atomic replacements. Refresh a fresh audition even
+  // before the watcher delivers the new checksum, but preserve pause/resume.
+  if (adopted && (audio.ended || audio.currentTime === 0)) {
+    const url = new URL(audio.src);
+    url.searchParams.set('audition', crypto.randomUUID());
+    audio.src = url.href;
+  }
+  return audio.play();
+}
+
 export function listComparisonBounces(projectId: string, files: DetailFile[], versions: Array<{
   file_path?: string;
   checksum?: string | null;
@@ -266,4 +277,80 @@ export function formatFileSize(bytes: number): string {
   const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
   const n = bytes / Math.pow(1024, i);
   return `${i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+export function versionReturnAccess(projectId: string, result: {
+  ok?: boolean;
+  reason?: string;
+  collaborators?: Pick<import('./api').SafeCollaborator, 'projectId' | 'role' | 'state'>[];
+} | null) {
+  // Roster lookup hides other users' projects with 404. Their queue is independently scoped on the server.
+  if (!result?.ok) return result?.reason === 'not-found' ? 'contributor' : 'unavailable';
+  return result.collaborators?.some(row =>
+    row.projectId === projectId && row.role === 'owner' && row.state === 'active'
+  ) ? 'owner' : 'unavailable';
+}
+
+type VersionRow = { id: string; parent_version_id?: string | null; version_type?: string; label?: string };
+
+export function versionParentLabel(version: VersionRow, history: VersionRow[]): string | null {
+  const parentId = version.parent_version_id;
+  if (!parentId || parentId === version.id || version.version_type === 'bounce') return null;
+  const matches = history.filter(row => row.id === parentId);
+  return matches.length === 1 && matches[0].version_type !== 'bounce' ? matches[0].label ?? null : null;
+}
+
+// Cloud snapshots are display-only: never manufacture a local file or a bounce.
+export function mergeVersionHistory(local: (VersionRow & { cloud_version_id?: string | null })[], rows: unknown[]) {
+  const published = new Map<string, VersionRow & { created_at?: string; file_size?: number }>();
+  const ambiguous = new Set<string>();
+  for (const value of rows) {
+    if (!value || typeof value !== 'object') continue;
+    const row = value as Record<string, unknown>;
+    const id = row.id;
+    if (typeof id !== 'string' || !id || row.version_type === 'bounce' ||
+        typeof row.version_number !== 'number' || !Number.isSafeInteger(row.version_number) || row.version_number < 1) continue;
+    if (published.has(id)) ambiguous.add(id);
+    published.set(id, {
+      id, label: `v${row.version_number}`, version_type: 'project',
+      parent_version_id: typeof row.parent_version_id === 'string' ? row.parent_version_id : null,
+      created_at: typeof row.synced_at === 'string' ? row.synced_at : undefined,
+      file_size: typeof row.file_size === 'number' ? row.file_size : undefined,
+    });
+  }
+  const remaining = local.filter(row => {
+    const id = row.cloud_version_id || row.id;
+    if (row.version_type === 'bounce') {
+      published.delete(id);
+      return true;
+    }
+    return !published.has(id);
+  });
+  for (const row of published.values()) {
+    const parent = row.parent_version_id;
+    if (!parent || ambiguous.has(row.id) || ambiguous.has(parent) || !published.has(parent)) row.parent_version_id = null;
+  }
+  return [...published.values(), ...remaining];
+}
+
+export function watchPublishedHistory(
+  projectId: string,
+  bridge: Pick<import('./api').WaviAPI, 'project' | 'on' | 'off'>,
+  update: (value: { projectId: string; rows: unknown[] } | null) => void,
+) {
+  let request = 0;
+  const refresh = async () => {
+    const current = ++request;
+    update(null);
+    const result = await bridge.project.getCloudFiles({ cloudProjectId: projectId, historyOnly: true }).catch(() => null);
+    if (current !== request) return;
+    if (!result?.error && Array.isArray(result?.versions)) update({ projectId, rows: result.versions });
+  };
+  bridge.on('auth:account', refresh);
+  void refresh();
+  return () => {
+    request++;
+    bridge.off('auth:account', refresh);
+    update(null);
+  };
 }

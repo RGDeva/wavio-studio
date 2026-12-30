@@ -9,6 +9,7 @@ import { buildPluginRecipe } from './pluginRecipes/recipe';
 import { initDatabaseForTesting } from './db';
 
 vi.mock('electron', () => ({ app: {} }));
+vi.mock('./config', () => ({ API_BASE: 'https://fixture.invalid/api' }));
 vi.mock('better-sqlite3', async () => {
   const { NATIVE_SQLITE_PATH } = await import('./test-helpers/native-sqlite');
   return { default: require(NATIVE_SQLITE_PATH) };
@@ -72,4 +73,42 @@ describe('versioned link', () => {
       }
     } finally { fs.rmSync(dir, { recursive: true }); }
   });
+});
+
+it('syncs an adopted edit and bounce privately without moving the checkout parent', async () => {
+  const { SyncAgent } = await import('./syncAgent');
+  const { getFilesByProject, getProjectById } = await import('./db');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'return-'));
+  const db = initDatabaseForTesting(':memory:');
+  try {
+    vi.stubGlobal('fetch', async () => new Response(await pack()));
+    const restored = await restoreReaper(link, dir, 'https://fixture.invalid/api', 'token');
+    const id = restored.adoptedProjectId!;
+    const agent = new SyncAgent(db, () => {});
+    agent.setAuthToken('fixture');
+    const registered: any[] = [];
+    vi.stubGlobal('fetch', async (url: string, opts: RequestInit) => {
+      const body = JSON.parse(opts.body as string);
+      if (url.endsWith('/storage/presign')) return Response.json({ deduplicated: true, storageKey: 'maya/' + body.sha256 });
+      if (url.endsWith('/storage/confirm')) return Response.json({ ...body, confirmed: true });
+      if ((opts.headers as Record<string,string>)['X-Desktop-Action'] !== 'register-asset') throw Error('Unexpected cloud write');
+      registered.push(body);
+      return Response.json({ assetId: 'asset-' + registered.length });
+    });
+    fs.appendFileSync(path.join(restored.projectDir!, 'Handoff.rpp'), '\n');
+    const signal = new AbortController().signal;
+    await agent['syncProject']({ project_id: id, type: 'project' }, signal);
+    const stem = (getFilesByProject(id) as any[]).find(f => f.file_name.endsWith('.wav'));
+    db.prepare("UPDATE files SET role='mix' WHERE id=?").run(stem.id);
+    await agent['syncFile']({ project_id: id, file_id: stem.id }, signal);
+    expect(registered).toMatchObject([{ projectId: null, projectVersionId: null }, { projectId: null, projectVersionId: null }]);
+    expect(getProjectById(id)).toMatchObject({ cloud_id: 'song', cloud_version_id: 'v8', project_asset_id: 'asset-1' });
+    db.prepare("UPDATE projects SET cloud_version_id='different'").run();
+    await expect(agent['syncProject']({ project_id: id, type: 'project' }, signal)).rejects.toThrow(/checkout/i);
+    expect(registered).toHaveLength(2);
+  } finally {
+    vi.unstubAllGlobals();
+    db.close();
+    fs.rmSync(dir, { recursive: true });
+  }
 });

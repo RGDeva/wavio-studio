@@ -208,9 +208,13 @@ contextBridge.exposeInMainWorld('waviBridge', {
     listContributions: (opts: { projectId: string; state?: string | null; limit?: number }) => ipcRenderer.invoke('multiplayer:listContributions', opts),
     resolveInviteTarget: (opts: { projectId: string; identifier: string }) => ipcRenderer.invoke('multiplayer:resolveInviteTarget', opts),
     inviteCollaborator: (opts: { projectId: string; targetRef: string; role: 'view' | 'comment'; canContribute?: boolean }) => ipcRenderer.invoke('multiplayer:inviteCollaborator', opts),
+    checkout: (opts: { command: string; ref?: string; choices?: string[] }) => ipcRenderer.invoke('multiplayer:checkout', opts),
+    listInvitations: () => ipcRenderer.invoke('multiplayer:listInvitations'),
     respondInvite: (opts: { ref: string; accept: boolean }) => ipcRenderer.invoke('multiplayer:respondInvite', opts),
     revokeCollaborator: (opts: { ref: string }) => ipcRenderer.invoke('multiplayer:revokeCollaborator', opts),
     publishContribution: (opts: { localProjectId: string; parentVersionId?: string | null; contributorNote?: string | null }) => ipcRenderer.invoke('multiplayer:publishContribution', opts),
+    pendingWav: (opts: { ref: string; choice?: string }) => ipcRenderer.invoke('multiplayer:pendingWav', opts),
+    acceptedAudio: (opts: { ref: string; choice?: string }) => ipcRenderer.invoke('multiplayer:acceptedAudio', opts),
     respondContribution: (opts: { ref: string; accept: boolean }) => ipcRenderer.invoke('multiplayer:respondContribution', opts),
     withdrawContribution: (opts: { ref: string }) => ipcRenderer.invoke('multiplayer:withdrawContribution', opts),
   },
@@ -235,7 +239,7 @@ contextBridge.exposeInMainWorld('waviBridge', {
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => ipcRenderer.invoke('project:createLink', opts),
     revokeLink: (opts: { trackingId: string }) => ipcRenderer.invoke('project:revokeLink', opts),
-    getCloudFiles: (opts: { cloudProjectId: string }) => ipcRenderer.invoke('project:getCloudFiles', opts),
+    getCloudFiles: (opts: { cloudProjectId: string; historyOnly?: boolean }) => ipcRenderer.invoke('project:getCloudFiles', opts),
     takeOpenLink: () => ipcRenderer.invoke('project:takeOpenLink'),
     onOpenLink: (cb: (data: { token: string }) => void) => {
       ipcRenderer.on('project:open-link', (_e, data) => cb(data));

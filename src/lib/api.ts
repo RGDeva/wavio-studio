@@ -303,12 +303,23 @@ export interface WaviAPI {
       Promise<{ ok?: boolean; resolved?: boolean; target?: SafeInviteTarget; message?: string; error?: string; reason?: string }>;
     inviteCollaborator: (opts: { projectId: string; targetRef: string; role: 'view' | 'comment'; canContribute?: boolean }) =>
       Promise<{ ok?: boolean; collaborator?: SafeCollaborator; alreadyInvited?: boolean; error?: string; reason?: string }>;
+    checkout: (opts: { command: 'list' | 'preview' | 'grant' | 'stop' | 'restore'; ref?: string; choices?: string[] }) =>
+      Promise<{ shared?: boolean; stopped?: boolean; restored?: boolean; cancelled?: boolean; error?: string;
+        items?: { ref: string; name: string }[];
+        files?: { choice: string; relativePath: string; fileSize: number; role: string }[] }>;
+    listInvitations: () => Promise<{ items?: { ref: string; name: string; role: 'view' | 'comment'; canContribute: boolean }[]; error?: string }>;
     respondInvite: (opts: { ref: string; accept: boolean }) =>
       Promise<{ ok?: boolean; collaborator?: SafeCollaborator; accepted?: boolean; alreadyResponded?: boolean; error?: string; reason?: string }>;
     revokeCollaborator: (opts: { ref: string }) =>
       Promise<{ ok?: boolean; collaborator?: SafeCollaborator; alreadyRevoked?: boolean; error?: string; reason?: string }>;
     publishContribution: (opts: { localProjectId: string; parentVersionId?: string | null; contributorNote?: string | null }) =>
       Promise<{ ok?: boolean; contribution?: SafeContribution | null; alreadySubmitted?: boolean; error?: string; reason?: string }>;
+    pendingWav: (opts: { ref: string; choice?: string }) => Promise<{
+      audio?: { fileName: string; fileSize: number; choice: string }[]; wav?: ArrayBuffer; error?: string;
+    }>;
+    acceptedAudio: (opts: { ref: string; choice?: string }) => Promise<{
+      audio?: { fileName: string; fileSize: number; choice: string }[]; saved?: string; cancelled?: boolean; error?: string;
+    }>;
     // The locked contract carries no reviewer note, so none is accepted.
     respondContribution: (opts: { ref: string; accept: boolean }) =>
       Promise<{ ok?: boolean; contribution?: SafeContribution; alreadyResolved?: boolean; error?: string; reason?: string }>;
@@ -333,7 +344,7 @@ export interface WaviAPI {
       collaboratorMode?: 'view' | 'comment' | 'edit';
     }) => Promise<{ linkUrl?: string; trackingId?: string; versionId?: string; error?: string }>;
     revokeLink: (opts: { trackingId: string }) => Promise<{ success?: boolean; error?: string }>;
-    getCloudFiles: (opts: { cloudProjectId: string }) => Promise<{ assets?: unknown[]; versions?: unknown[]; error?: string }>;
+    getCloudFiles: (opts: { cloudProjectId: string; historyOnly?: boolean }) => Promise<{ assets?: unknown[]; versions?: unknown[]; error?: string }>;
     takeOpenLink: () => Promise<string | null>;
     onOpenLink: (cb: (data: { token: string }) => void) => void;
   };
@@ -504,7 +515,9 @@ const _stub: WaviAPI = {
     listActivity: () => Promise.resolve({ ok: false, events: [] }),
     listContributions: () => Promise.resolve({ ok: false, contributions: [] }),
     resolveInviteTarget: () => Promise.resolve({ ok: false, resolved: false }),
-    inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
+    checkout: _noop, listInvitations: _noop, inviteCollaborator: _noop, respondInvite: _noop, revokeCollaborator: _noop,
+    pendingWav: _noop,
+    acceptedAudio: _noop,
     publishContribution: _noop, respondContribution: _noop, withdrawContribution: _noop,
   },
   project: { getCheckpoint: _noop, saveCheckpoint: _noop, getInviteDraft: async () => null, saveInviteDraft: _noop, getShareExclusions: async () => [], setShareExclusion: async () => [], publishVersion: _noop, createLink: _noop, revokeLink: _noop, getCloudFiles: _noop, takeOpenLink: _noop, onOpenLink: () => {} },

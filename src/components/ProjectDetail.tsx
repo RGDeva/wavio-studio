@@ -12,8 +12,8 @@ import { DawLogo } from './DawLogo';
 import { SyncStatusBadge } from './SyncStatusBadge';
 import {
   DetailFile, ROLE_LABELS, groupFilesByRole, pickLatestBounce, ROLE_ORDER,
-  buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
-  rosterProjectId,
+  buildBounceMediaUrl, playOverviewAudio, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts,
+  rosterProjectId, versionReturnAccess, versionParentLabel, mergeVersionHistory, watchPublishedHistory,
 } from '../lib/projectDetailView';
 import { linkDisplayName } from '../lib/linksView';
 import { deriveLinkState, linkGroupForState, LINK_STATE_PRESENTATION } from '../lib/projectLinks';
@@ -67,6 +67,29 @@ interface ProjectDetailProps {
   onAskAgent?: (projectId: string, prompt: string) => void;
 }
 
+function VersionReturns({ projectId, onAccepted }: { projectId: string; onAccepted: () => void }) {
+  const [access, setAccess] = useState<'loading' | 'owner' | 'contributor' | 'unavailable'>('loading');
+  useEffect(() => {
+    let request = 0;
+    const load = async () => {
+      const current = ++request;
+      setAccess('loading');
+      const result = await api.multiplayer.listCollaborators({ projectId }).catch(() => null);
+      if (current !== request) return;
+      setAccess(versionReturnAccess(projectId, result));
+    };
+    void load();
+    api.on('auth:account', load);
+    return () => {
+      request++;
+      api.off('auth:account', load);
+    };
+  }, [projectId]);
+  if (access === 'loading') return <p>Checking review access…</p>;
+  if (access === 'unavailable') return <p>Could not verify review access. Reopen Versions to retry.</p>;
+  return <ContributionsList projectId={projectId} isOwner={access === 'owner'} onAccepted={onAccepted} />;
+}
+
 export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAgent }: ProjectDetailProps) {
   useEffect(() => {
     window.dispatchEvent(new CustomEvent('wavi:active-project', { detail: project.id }));
@@ -82,6 +105,15 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   // roster's own `owner` row, never from a local guess. Until the roster
   // loads we assume NOT owner, so owner-only controls never flash on.
   const rosterId = rosterProjectId(project);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const refreshHistory = useCallback(() => setHistoryRevision(n => n + 1), []);
+  const [published, setPublished] = useState<{ projectId: string; rows: unknown[] } | null>(null);
+  useEffect(() => {
+    if (tab !== 'versions' || !rosterId) return;
+    return watchPublishedHistory(rosterId, api, setPublished);
+  }, [rosterId, tab, historyRevision]);
+  const history = useMemo(() => mergeVersionHistory(versions,
+    published?.projectId === rosterId ? published.rows : []), [versions, published, rosterId]);
   const [ownedRoster, setOwnedRoster] = useState<string | null>(null);
   const isProjectOwner = !!rosterId && ownedRoster === rosterId;
   const setIsProjectOwner = useCallback((owner: boolean) => setOwnedRoster(owner ? rosterId : null), [rosterId]);
@@ -271,6 +303,16 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   // Opaque, id-only media URL — never a raw filesystem path. null → no playable
   // bounce, so we never hand the <audio> element an empty or file:// src.
   const bounceMediaUrl = useMemo(() => buildBounceMediaUrl(project.id, bounce), [project.id, bounce]);
+  const playbackKey = JSON.stringify([bounceMediaUrl, bounce?.checksum]);
+  const attachAudio = useCallback((next: HTMLAudioElement | null) => {
+    audioRef.current?.pause();
+    audioRef.current = next;
+    if (next) {
+      setPlaying(false);
+      setPlayError(false);
+      setBounceProgress(0);
+    }
+  }, []);
   const comparisonBounces = useMemo(() => listComparisonBounces(project.id, files, versions, projectRoot), [project.id, files, versions, projectRoot]);
   const comparisonOpen = comparisonBounces.length >= 2 && comparisonProjectId === project.id;
   const missingFiles = useMemo(() => files.filter((f) => f.local_status === 'missing'), [files]);
@@ -294,7 +336,12 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
     if (!el) return;
     setComparisonProjectId(null);
     if (playing) { el.pause(); setPlaying(false); }
-    else { el.play().then(() => setPlaying(true)).catch(() => setPlayError(true)); }
+    else {
+      playOverviewAudio(el, adoption?.isAdopted === true).then(
+        () => { if (audioRef.current === el) setPlaying(true); },
+        () => { if (audioRef.current === el) setPlayError(true); },
+      );
+    }
   };
 
   const handleOpenInDaw = () => { if (project.file_path) api.shell.openPath(project.file_path); };
@@ -333,11 +380,22 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
   const [publishingBack, setPublishingBack] = useState(false);
 
   useEffect(() => {
-    let live = true;
-    api.projects.getAdoptionInfo(project.id)
-      .then((info) => { if (live) setAdoption(info ?? null); })
-      .catch(() => { if (live) setAdoption(null); });
-    return () => { live = false; };
+    let generation = 0;
+    const refresh = (event?: unknown) => {
+      if (event && (event as { projectId?: string }).projectId !== project.id) return;
+      const request = ++generation;
+      api.projects.getAdoptionInfo(project.id)
+        .then(info => { if (generation === request) setAdoption(info ?? null); })
+        .catch(() => { if (generation === request) setAdoption(null); });
+    };
+    refresh();
+    api.on('sync:progress', refresh);
+    api.on('watcher:event', refresh);
+    return () => {
+      generation++;
+      api.off('sync:progress', refresh);
+      api.off('watcher:event', refresh);
+    };
   }, [project.id]);
 
   const returnAffordance = useMemo(() => resolveReturnAffordance(adoption, {
@@ -363,7 +421,7 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
       });
       if (!r?.ok) setStatusMsg(`Could not publish changes: ${r?.error ?? r?.reason ?? 'unknown'}`);
       else if (r.alreadySubmitted) setStatusMsg('These changes were already sent — the original is unchanged.');
-      else setStatusMsg('Changes sent back as a new version. The version you received is unchanged.');
+      else setStatusMsg('Changes submitted for owner review. The original version is unchanged.');
     } catch (e: any) {
       setStatusMsg(`Could not publish changes: ${e?.message ?? 'unknown'}`);
     }
@@ -417,11 +475,11 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
         </p>
       </div>
       {bounceMediaUrl && !playError && bounce.file_size <= 16 * 1024 * 1024 && (
-        <div className="w-2/5"><WaveformPreview key={bounceMediaUrl} source={bounceMediaUrl} progress={bounceProgress} eager /></div>
+        <div className="w-2/5"><WaveformPreview key={playbackKey} source={bounceMediaUrl} progress={bounceProgress} eager /></div>
       )}
       {/* Opaque protocol URL only; never file://. Element omitted (no src="") when unplayable. */}
       {bounceMediaUrl && (
-        <audio ref={audioRef} src={bounceMediaUrl} onEnded={() => setPlaying(false)} onError={() => setPlayError(true)}
+        <audio key={playbackKey} ref={attachAudio} src={bounceMediaUrl} onEnded={() => setPlaying(false)} onError={() => setPlayError(true)}
           onTimeUpdate={event => {
             const { currentTime, duration } = event.currentTarget;
             setBounceProgress(Number.isFinite(duration) && duration ? currentTime / duration : 0);
@@ -621,19 +679,14 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
           ) : tab === 'versions' ? (
             <div className="p-4 space-y-6">
               <section>
-                <SectionHeader label="Versions" count={versions.length} />
-                {versions.length === 0 ? (
+                <SectionHeader label="Versions" count={history.length} />
+                {history.length === 0 ? (
                   <EmptyState icon={CheckCircle2} title="No versions yet"
                     description="Synced bounces appear here. Publish Version creates an immutable snapshot you can share and restore." />
                 ) : (
                   <div className="space-y-2">
-                    {versions.map((v: any, i: number) => {
-                      // Compact lineage: the server stays authoritative; this
-                      // only labels what it already told us. Restoring an older
-                      // version creates a NEW descendant — never a rewrite.
-                      const parentLabel = v.version_type !== 'bounce' && versions[i + 1]?.version_type !== 'bounce' && i + 1 < versions.length
-                        ? (versions[i + 1].label ?? `v${versions.length - i - 1}`)
-                        : null;
+                    {history.map((v: any) => {
+                      const parentLabel = versionParentLabel(v, history);
                       const caption = lineageCaption({ parentVersionLabel: parentLabel, isContribution: false });
                       return (
                         <div key={v.id} className="flex items-center gap-3 py-2.5 border-b border-border-subtle">
@@ -659,7 +712,7 @@ export function ProjectDetail({ project, onClose, onNavigate, workspace, onAskAg
                 {/* P3-4-CL: the authoritative server queue. The component loads
                     and paginates it itself; visibility is the server's call. */}
                 {rosterId ? (
-                  <ContributionsList key={rosterId} projectId={rosterId} isOwner={isProjectOwner} />
+                  <VersionReturns key={rosterId} projectId={rosterId} onAccepted={refreshHistory} />
                 ) : <p className="text-sm text-muted-fg">Sync this project to view contributions.</p>}
               </section>
             </div>

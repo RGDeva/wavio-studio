@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { LogOut, ExternalLink, Shield, Cpu, HardDrive, Zap, BarChart2, Music2, FolderOpen, Pause, Play } from 'lucide-react';
 import { api } from '../lib/api';
 import { BridgeStatusPanel } from '../components/BridgeStatusPanel';
@@ -21,7 +21,7 @@ interface SettingsPageProps {
   visible?: boolean;
 }
 
-export function SettingsPage({ onLogout }: SettingsPageProps) {
+export function SettingsPage({ onLogout, visible = true }: SettingsPageProps) {
   const [autoStart, setAutoStart] = useState(false);
   const [maxConcurrent, setMaxConcurrent] = useState(2);
   const [planInfo, setPlanInfo] = useState<PlanInfo | null | undefined>(undefined);
@@ -106,6 +106,8 @@ export function SettingsPage({ onLogout }: SettingsPageProps) {
     <div className="h-full overflow-y-auto">
       <div className="p-6 max-w-2xl mx-auto space-y-6">
         <PageHeader title="Settings" subtitle="Manage sync, desktop preferences, and your account." className="p-0" />
+
+        {visible && <InvitationInbox />}
 
         {/* Sync settings */}
         <Section title="Sync" icon={<Cpu className="w-4 h-4 text-primary" />}>
@@ -367,5 +369,87 @@ function SettingRow({ label, description, children }: { label: string; descripti
       </div>
       <div className="flex-shrink-0">{children}</div>
     </div>
+  );
+}
+
+function InvitationInbox() {
+  const [projects, setProjects] = useState<{ ref: string; name: string }[]>([]);
+  const [items, setItems] = useState<Awaited<ReturnType<typeof api.multiplayer.listInvitations>>['items']>([]);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const epoch = useRef(0);
+  useEffect(() => {
+    const clear = () => { epoch.current++; setProjects([]); setItems([]); setMessage(''); setBusy(false); };
+    api.on('auth:account', clear);
+    return () => { epoch.current++; api.off('auth:account', clear); };
+  }, []);
+
+  async function update(decision?: { ref: string; accept: boolean }) {
+    const request = ++epoch.current;
+    setBusy(true);
+    setMessage('');
+    try {
+      if (decision) {
+        const result = await api.multiplayer.respondInvite(decision);
+        if (epoch.current !== request) return;
+        if (!result.ok || result.accepted !== decision.accept) throw new Error();
+        setItems(previous => previous?.filter(item => item.ref !== decision.ref));
+        setMessage(decision.accept ? 'Invitation accepted. No files downloaded.' : 'Invitation declined.');
+      } else {
+        const result = await api.multiplayer.listInvitations();
+        if (epoch.current !== request) return;
+        if (!result.items) throw new Error();
+        setItems(result.items);
+        if (!result.items.length) setMessage('No pending invitations.');
+      }
+    } catch {
+      if (epoch.current === request) {
+        setItems([]);
+        setMessage('Could not verify invitations. Check again.');
+      }
+    } finally {
+      if (epoch.current === request) setBusy(false);
+    }
+  }
+  async function checkout(ref?: string) {
+    const request = ++epoch.current;
+    setBusy(true);
+    setMessage('');
+    try {
+      const result = await api.multiplayer.checkout(ref ? { command: 'restore', ref } : { command: 'list' });
+      if (epoch.current !== request) return;
+      if (result.items) {
+        setProjects(result.items);
+        if (!result.items.length) setMessage('No shared projects yet. Ask the owner to share V1 files.');
+      } else if (result.restored) setMessage('Verified V1 restored. Open Projects to review your copy.');
+      else if (!result.cancelled) throw new Error();
+    } catch {
+      if (epoch.current === request) {
+        setProjects([]);
+        setMessage('Could not restore shared files. Check access and try again.');
+      }
+    } finally { if (epoch.current === request) setBusy(false); }
+  }
+  const button = 'text-xs px-3 py-2 rounded bg-layer-3 hover:bg-layer-4 text-fg-secondary cursor-pointer disabled:opacity-50';
+  return (
+    <Section title="Project invitations" icon={<Music2 className="w-4 h-4 text-primary" />}>
+      <div className="flex gap-2 p-3">
+        <button className={button} disabled={busy} onClick={() => update()}>Check invitations</button>
+        <button className={button} disabled={busy} onClick={() => checkout()}>Check shared projects</button>
+      </div>
+      {projects.map(project => <div key={project.ref} className="p-3 space-y-2 text-sm">
+        <div>{project.name} · Shared V1</div>
+        <p className="text-xs text-fg-tertiary">Restore a new local copy. Studio can sync edits privately. Sending a contribution is separate.</p>
+        <button className={button} disabled={busy} onClick={() => checkout(project.ref)}>Restore V1</button>
+      </div>)}
+      {items?.map(item => (
+        <div key={item.ref} className="flex items-center gap-2 py-3 text-sm">
+          <span className="flex-1 break-all">{item.name} · {item.role}{item.canContribute && ' + contribute'}</span>
+          <button className={button} disabled={busy} onClick={() => update({ ref: item.ref, accept: true })}>Accept</button>
+          <button className={button} disabled={busy} onClick={() => update({ ref: item.ref, accept: false })}>Decline</button>
+        </div>
+      ))}
+      <p role="status" className="text-xs text-fg-tertiary">{message}</p>
+    </Section>
   );
 }

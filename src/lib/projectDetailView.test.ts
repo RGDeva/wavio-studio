@@ -1,6 +1,6 @@
 /** Project Detail presentation logic (Phase D). */
 import { describe, it, expect } from 'vitest';
-import { rosterProjectId, deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
+import { watchPublishedHistory, mergeVersionHistory, versionParentLabel, versionReturnAccess, rosterProjectId, deriveRole, groupFilesByRole, pickLatestBounce, expiryToIso, pickShareAsset, buildBounceMediaUrl, playOverviewAudio, listComparisonBounces, deriveProjectSummary, formatFileSize, deriveNextAction, projectStudioFacts, DetailFile } from './projectDetailView';
 
 describe('rosterProjectId', () => {
   const project = { id: crypto.randomUUID(), cloud_id: crypto.randomUUID(), sync_status: 'synced' as const };
@@ -266,5 +266,115 @@ describe('pickShareAsset', () => {
   });
   it('requires a synced cloud asset', () => {
     expect(pickShareAsset([f({ sync_status: 'pending' })])).toBeNull();
+  });
+});
+
+describe('Versions return review', () => {
+  const owner = { role: 'owner', projectId: 'a', state: 'active' } as const;
+  it('requires a current owner row for the displayed project', () => {
+    const roster = { ok: true, collaborators: [owner] };
+    expect(versionReturnAccess('a', roster)).toBe('owner');
+    expect(versionReturnAccess('b', roster)).toBe('unavailable');
+    expect(versionReturnAccess('a', { ok: true, collaborators: [{ ...owner, state: 'revoked' }] })).toBe('unavailable');
+    expect(versionReturnAccess('a', null)).toBe('unavailable');
+    expect(versionReturnAccess('a', { reason: 'stale-session' })).toBe('unavailable');
+  });
+  it('allows only the contributor queue after a hidden roster', () => {
+    expect(versionReturnAccess('a', { reason: 'not-found' })).toBe('contributor');
+  });
+});
+
+describe('versionParentLabel', () => {
+  const v1 = { id: 'owner-v1', label: 'v1', version_type: 'project' };
+  const v2 = { id: 'owner-v2', label: 'v2', version_type: 'project' };
+  const v3 = { id: 'owner-v3', label: 'v3', parent_version_id: v1.id };
+  it('never infers a parent from adjacent rows', () => {
+    expect(versionParentLabel(v2, [v2, v1])).toBeNull();
+    expect(versionParentLabel({ ...v2, parent_version_id: null }, [v2, v1])).toBeNull();
+  });
+  it('resolves a unique explicit parent even across independent versions', () => {
+    expect(versionParentLabel(v3, [v3, v2, v1])).toBe('v1');
+    expect(versionParentLabel(v3, [v3, v2])).toBeNull();
+    expect(versionParentLabel(v3, [v1, v1])).toBeNull();
+    expect(versionParentLabel(v3, [{ ...v1, version_type: 'bounce' }])).toBeNull();
+  });
+});
+
+describe('owner version history', () => {
+  const local = [{ id: 'local2', cloud_version_id: 'two', label: 'v2' }, { id: 'one', label: 'v1' }];
+  const earlier = [{ id: 'two', version_number: 2 }, { id: 'one', version_number: 1 }];
+  const accepted = { id: 'three', version_number: 3, parent_version_id: 'one' };
+  it('reopens an accepted return once without deriving a parent for V2', () => {
+    const history = mergeVersionHistory(local, [accepted, ...earlier]);
+    expect(history.map(row => row.label)).toEqual(['v3', 'v2', 'v1']);
+    expect(versionParentLabel(history[0], history)).toBe('v1');
+    expect(versionParentLabel(history[1], history)).toBeNull();
+    expect(mergeVersionHistory(history, [accepted, ...earlier])).toEqual(history);
+  });
+  it('adds nothing on rejection and never stores a cloud row in local history', () => {
+    mergeVersionHistory(local, [accepted, ...earlier]);
+    expect(mergeVersionHistory(local, earlier).map(row => row.label)).toEqual(['v2', 'v1']);
+    expect(mergeVersionHistory(local, [])).toEqual(local);
+    expect(local).toHaveLength(2);
+  });
+  it('does not infer ancestry from a local id, malformed rows, or duplicate parents', () => {
+    for (const rows of [[accepted, {}, null], [accepted, ...earlier, earlier[1]]]) {
+      const history = mergeVersionHistory(local, rows);
+      expect(versionParentLabel(history[0], history)).toBeNull();
+    }
+  });
+});
+
+it('clears published rows on account changes and ignores stale replies after switching or closing', async () => {
+  const pending: ((result: { versions: unknown[] }) => void)[] = [];
+  let change!: () => Promise<void>;
+  const bridge = {
+    project: {
+      getCloudFiles: (opts: unknown) => {
+        expect(opts).toEqual({ cloudProjectId: 'cloud', historyOnly: true });
+        return new Promise(resolve => pending.push(resolve));
+      },
+    },
+    on: (event: string, listener: typeof change) => { expect(event).toBe('auth:account'); change = listener; },
+    off: () => {},
+  } as unknown as import('./api').WaviAPI;
+  let visible: unknown;
+  const close = watchPublishedHistory('cloud', bridge, value => { visible = value; });
+  const owner = change();
+  pending[1]({ versions: ['owner'] });
+  await owner;
+  expect(visible).toEqual({ projectId: 'cloud', rows: ['owner'] });
+  const switched = change();
+  expect(visible).toBeNull();
+  pending[2]({ versions: [] });
+  await switched;
+  pending[0]({ versions: ['stale'] });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(visible).toEqual({ projectId: 'cloud', rows: [] });
+  const closing = change();
+  close();
+  pending[3]({ versions: ['late'] });
+  await closing;
+  expect(visible).toBeNull();
+});
+
+describe('Overview checkout audition', () => {
+  it.each([
+    [true, false, 0, ['load', 'play']],
+    [true, true, 3, ['load', 'play']],
+    [true, false, 1, ['play']],
+    [false, false, 0, ['play']],
+  ] as const)('adopted %s, ended %s, position %s', async (adopted, ended, currentTime, expected) => {
+    const calls: string[] = [];
+    await playOverviewAudio({
+      ended, currentTime,
+      get src() { return 'wavi-media://asset/project/file?audition=previous'; },
+      set src(value) {
+        expect(value).toMatch(/^wavi-media:\/\/asset\/project\/file\?audition=[a-f0-9-]{36}$/);
+        calls.push('load');
+      },
+      play: async () => { calls.push('play'); },
+    }, adopted);
+    expect(calls).toEqual(expected);
   });
 });
