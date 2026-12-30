@@ -66,7 +66,7 @@ import {
   toSafeInviteTarget, MULTIPLAYER_FAILURE_MESSAGE, INVITE_TARGET_UNRESOLVED_MESSAGE,
 } from './multiplayerRefs';
 import type { AssistantLinkFailure } from './copilotTools/localTools';
-import { RestoreDestinations, isSafeRestorePath, validateArchiveEntries } from './restoreArchive';
+import { RestoreStage, RestoreDestinations, isSafeRestorePath, validateArchiveEntries } from './restoreArchive';
 import { buildRecipientHandoff, checkRecipientArchive, recipientPath, reserveRestoreDirectory, resolveRecipientFile, type RecipientFile } from './recipientHandoff';
 import { planRestoreAdoption } from './restoreAdoption';
 import { resolveApplication } from './adapters/index';
@@ -3100,10 +3100,11 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
 
   // Sanitize project name for use as directory name
   const safeName = projectName.replace(/[^\w\s\-().]/g, '').trim().replace(/^[.]+$/, '') || 'Restored-Project';
+  let stage: RestoreStage;
   let finalDir: string;
   try {
-    finalDir = portable ? fs.mkdtempSync(path.join(app.getPath('temp'), 'wavi-portable-source-'))
-      : reserveRestoreDirectory(destinationFolder, safeName);
+    stage = new RestoreStage(app.getPath('temp'));
+    finalDir = stage.source;
   } catch (e: any) {
     return { error: 'extraction_failure', detail: `Could not create project directory: ${e.message}` };
   }
@@ -3177,7 +3178,7 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
       });
     });
 
-    sendRestoreProgress('extract_complete', { destDir: finalDir });
+    sendRestoreProgress('extract_complete', {});
   } catch (e: any) {
     return { error: 'extraction_failure', detail: e?.message ?? 'Extraction failed' };
   }
@@ -3237,10 +3238,10 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
   }
 
   if (missing.length > 0) {
-    return { error: 'missing_required_file', detail: `Required project file(s) missing: ${missing.join(', ')}`, partialDir: finalDir };
+    return { error: 'missing_required_file', detail: `Required project file(s) missing: ${missing.join(', ')}` };
   }
   if (mismatches.length > 0) {
-    return { error: 'hash_mismatch', detail: `Hash mismatch for: ${mismatches.join(', ')}`, partialDir: finalDir };
+    return { error: 'hash_mismatch', detail: `Hash mismatch for: ${mismatches.join(', ')}` };
   }
 
   sendRestoreProgress('verify_complete', { verified: verifiedCount });
@@ -3248,7 +3249,7 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
   if (portable) {
     try {
       const isFlHandoff = portableTarget === 'fl-studio';
-      const handoffRoot = reserveRestoreDirectory(destinationFolder, `${safeName} — portable${isFlHandoff ? ' for FL Studio' : ''}`);
+      const handoffRoot = stage.handoff;
       const result = buildRecipientHandoff({
         handoffRoot,
         sourceProjectDir: finalDir,
@@ -3262,7 +3263,10 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
         generatedAt: new Date().toISOString(),
       }, files);
       if (!result.ok) return { error: 'extraction_failure', detail: result.error ?? 'Could not verify the portable handoff.' };
-      return { ok: true, projectDir: handoffRoot, portable: true };
+      if (!stillSelected()) return { error: 'permission_denied', detail: 'The restore destination changed.' };
+      const portableName = `${safeName} — portable${isFlHandoff ? ' for FL Studio' : ''}`;
+      const projectDir = stage.publish(handoffRoot, () => reserveRestoreDirectory(destinationFolder, portableName));
+      return { ok: true, projectDir, portable: true };
     } catch (error) {
       return { error: 'extraction_failure', detail: (error as Error).message };
     }
@@ -3278,7 +3282,16 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
   }
   dawProjectPath ??= getAdapterForProject(dawType ?? null, null).locateProjectFile(finalDir);
   if (!dawProjectPath) {
-    return { error: 'missing_required_file', detail: 'No DAW project file found in archive', partialDir: finalDir };
+    return { error: 'missing_required_file', detail: 'No DAW project file found in archive' };
+  }
+
+  if (!stillSelected()) return { error: 'permission_denied', detail: 'The restore destination changed.' };
+  try {
+    const relative = path.relative(finalDir, dawProjectPath);
+    finalDir = stage.publish(finalDir, () => reserveRestoreDirectory(destinationFolder, safeName));
+    dawProjectPath = path.join(finalDir, relative);
+  } catch (error) {
+    return { error: 'extraction_failure', detail: (error as Error).message };
   }
 
   // Persist restore record
@@ -3374,7 +3387,7 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
     canPublishChildVersion,
   };
   } finally {
-    if (portable) fs.rmSync(finalDir, { recursive: true, force: true });
+    stage.dispose();
   }
 });
 
