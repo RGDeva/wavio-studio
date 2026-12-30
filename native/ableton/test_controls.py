@@ -36,7 +36,8 @@ def reaper():
     api.RPR_CountTracks.return_value = 1
     api.RPR_GetTrack.return_value = "track"
     api.RPR_GetTrackName.return_value = (True, "track", "A", 1024)
-    mixer = dict(D_VOL=.75, B_MUTE=0, D_PAN=0, I_SOLO=0, I_RECARM=0)
+    api.RPR_GetGlobalAutomationOverride.return_value = -1
+    mixer = dict(D_VOL=.75, B_MUTE=0, D_PAN=0, I_SOLO=0, I_RECARM=0, I_AUTOMODE=0)
 
     def write(track, field, value):
         mixer[field] = value
@@ -101,6 +102,34 @@ class ControlsTest(unittest.TestCase):
             host.write(0, "volume", .4)
             self.assertEqual(self.preview(host, op="undo", editId=edit["editId"])["status"], "rejected")
             self.assertEqual(host.read(0, "volume"), .4)
+
+    def test_db_requires_unique_positive_unautomated_reaper_trim(self):
+        action = dict(op="adjustVolumeDb", trackName="A", deltaDb=-1)
+        self.assertEqual(self.preview(live(), **action)["status"], "rejected")
+        host = reaper()
+        for invalid in (dict(trackName="Missing"), dict(deltaDb=1), dict(deltaDb=-2)):
+            self.assertEqual(self.preview(host, **{**action, **invalid})["status"], "rejected")
+        plan = self.preview(host, **action)
+        host.api.RPR_CountTracks.return_value = 2
+        self.assertEqual(self.execute(host, plan)["status"], "rejected")
+        self.assertEqual(self.preview(host, **action)["status"], "rejected")
+        host.api.RPR_CountTracks.return_value = 1
+        host.api.RPR_GetGlobalAutomationOverride.return_value = 3
+        self.assertEqual(self.preview(host, **action)["status"], "rejected")
+        host.api.RPR_SetMediaTrackInfo_Value.assert_not_called()
+        host.api.RPR_GetGlobalAutomationOverride.return_value = -1
+        host.write(0, "volume", 0)
+        self.assertEqual(self.preview(host, **action)["status"], "rejected")
+
+    def test_db_compares_observed_decibels_not_absolute_linear_error(self):
+        host = reaper()
+        host.write(0, "volume", 1e-7)
+        plan = self.preview(host, op="adjustVolumeDb", trackName="A", deltaDb=-1)
+        host.api.RPR_SetMediaTrackInfo_Value.side_effect = lambda *_: True
+        receipt = self.execute(host, plan)
+        self.assertEqual(receipt["status"], "unconfirmed")
+        self.assertAlmostEqual(receipt["actual"], -140)
+        self.assertFalse(receipt["canUndo"])
 
     def test_play_stop_and_stopped_seek(self):
         host = live()

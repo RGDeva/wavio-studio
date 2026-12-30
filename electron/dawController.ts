@@ -9,6 +9,7 @@ type Value = number | boolean;
 type Read = { op: 'state' } | { op: 'listTracks'; offset?: number } |
   { op: 'get'; track: number; field: Field };
 type Write = { op: 'play' | 'stop' | 'addMarker' } |
+  { op: 'adjustVolumeDb'; trackName: string; deltaDb: -1 } |
   { op: 'undo'; editId: string } |
   { op: 'seek'; position: number } |
   { op: 'set'; track: number } & (
@@ -18,6 +19,7 @@ type Write = { op: 'play' | 'stop' | 'addMarker' } |
 export type DawCommand = Read | Write;
 
 interface Change {
+  unit?: 'dB';
   field: Field | 'play' | 'stop' | 'seek' | 'marker';
   track: number;
   name: string;
@@ -51,7 +53,7 @@ const operations: readonly DawCommand['op'][] = Object.freeze([
   'state', 'listTracks', 'get', 'set', 'play', 'stop', 'seek', 'addMarker', 'undo',
 ] as const);
 const supported: Record<Host, readonly DawCommand['op'][]> = {
-  ableton: operations, reaper: operations, 'fl-studio': ['state'], logic: [], 'pro-tools': [],
+  ableton: operations, reaper: [...operations, 'adjustVolumeDb'], 'fl-studio': ['state'], logic: [], 'pro-tools': [],
 };
 const extensions = { ableton: '.als', reaper: '.rpp', 'fl-studio': '.flp', logic: '.logicx', 'pro-tools': '.ptx' };
 const index = (v: number) => Number.isSafeInteger(v) && v >= 0;
@@ -60,6 +62,9 @@ const fields = ['volume', 'pan', 'mute', 'solo', 'arm'];
 
 function valid(cmd: DawCommand) {
   switch (cmd.op) {
+    case 'adjustVolumeDb':
+      return cmd.deltaDb === -1 && typeof cmd.trackName === 'string' && cmd.trackName.length <= 128 &&
+        !!cmd.trackName.trim() && !/[\x00-\x1f\x7f]/.test(cmd.trackName);
     case 'listTracks': return cmd.offset === undefined || index(cmd.offset);
     case 'get': return index(cmd.track) && fields.includes(cmd.field);
     case 'set':
@@ -121,6 +126,12 @@ export function createDawController(
           return failed('Missing preview');
         }
         const change = Object.freeze(result.change);
+        if (action.op === 'adjustVolumeDb' && (change.field !== 'volume' || change.unit !== 'dB' ||
+            change.name !== action.trackName || !index(change.track) ||
+            typeof change.before !== 'number' || typeof change.after !== 'number' ||
+            Math.abs(change.after - change.before - action.deltaDb) > 1e-6)) {
+          return failed('Volume preview does not match the requested track or dB change');
+        }
         if (change.undo !== (action.op === 'undo') || (action.op === 'undo' && result.undoOf !== action.editId)) {
           return failed('Undo does not match this receipt');
         }

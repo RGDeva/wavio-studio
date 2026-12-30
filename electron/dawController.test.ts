@@ -37,6 +37,22 @@ describe('DAW control', () => {
     }
   });
 
+  it('requires REAPER and a matching one-decibel preview before approving', async () => {
+    const approve = vi.fn();
+    const request = vi.fn();
+    const db = { op: 'adjustVolumeDb', trackName: 'Lead Vocal', deltaDb: -1 } as const;
+    const reaper = createDawController({ ...context, host: 'reaper', filePath: '/tmp/test.rpp', approve }, request);
+    expect((await createDawController(context, request).run(db)).status).toBe('failed');
+    expect((await reaper.run({ ...db, trackName: ' ' })).status).toBe('failed');
+    expect(request).not.toHaveBeenCalled();
+    const expected = { ...change, name: db.trackName, field: 'volume', before: -6, after: -7, unit: 'dB' };
+    for (const wrong of [{ name: 'Bass' }, { unit: undefined }, { after: -5 }]) {
+      request.mockResolvedValueOnce({ ...preview, change: { ...expected, ...wrong } });
+      expect((await reaper.run(db)).status).toBe('failed');
+    }
+    expect(approve).not.toHaveBeenCalled();
+  });
+
   it('rejects an unbound or mismatched undo before approval', async () => {
     const approve = vi.fn();
     const request = vi.fn().mockResolvedValue({

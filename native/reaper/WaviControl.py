@@ -46,6 +46,15 @@ class ReaperHost:
         require(value in (0, 1))  # Do not flatten other solo or arm modes.
         return bool(value)
 
+    def trim_track(self, name):
+        matches = [i for i in range(self.count()) if self.track(i)[1] == name]
+        require(len(matches) == 1)
+        index = matches[0]
+        track, _ = self.track(index)
+        require(self.api.RPR_GetGlobalAutomationOverride() in (-1, 0)
+                and self.api.RPR_GetMediaTrackInfo_Value(track, "I_AUTOMODE") == 0)
+        return index, track
+
     def write(self, index, field, value):
         require(self.api.RPR_SetMediaTrackInfo_Value(self.track(index)[0], FIELDS[field], float(value)))
         self.api.RPR_UpdateArrange()

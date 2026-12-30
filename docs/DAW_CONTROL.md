@@ -6,12 +6,18 @@ The reads and writes below are API capabilities, not evidence that an installed 
 | Adapter ID | Reads | Changes (each requires approval) | Units |
 |---|---|---|---|
 | ableton | state, listTracks, get | play, stop, seek, set, addMarker, undo | Live beats, native fader |
-| reaper | state, listTracks, get | play, stop, seek, set, addMarker, undo | seconds, linear gain |
+| reaper | state, listTracks, get | play, stop, seek, set, adjustVolumeDb, addMarker, undo | seconds, linear gain or explicit dB |
 | fl-studio | mapped state only | none | ticks, BPM |
 | logic / pro-tools | none | none | — |
 
 Track indices start at zero. List pages contain up to four tracks; use the returned next offset.
 Mixer fields: volume (write 0–1, **not dB**), pan (−1 to 1), mute, solo and arm (booleans).
+For REAPER only, `run({op:'adjustVolumeDb', trackName:'Lead Vocal', deltaDb:-1})` lowers
+the exact unique named track's trim by 1 dB. Requires positive gain, trim/off automation
+and no conflicting global override. The [ReaScript D_VOL API](https://www.reaper.fm/sdk/reascript/reascripthelp.html#GetMediaTrackInfo_Value)
+uses linear amplitude: multiply by 10^(-1/20), then read back and compare in dB.
+Show `change.unit` ('dB') for before, after and receipt.actual, including Undo. The ordinary
+get command still returns linear gain. Do not round before verifying or restoring the original gain.
 Don't translate a dB instruction to a Live fader delta. Disabled/automated Live parameters,
 non-armable tracks and non-binary REAPER solo/arm modes may reject. Seek and marker require
 stopped transport. Markers use the current cursor, not a requested timestamp.

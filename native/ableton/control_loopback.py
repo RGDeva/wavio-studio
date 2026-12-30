@@ -53,7 +53,8 @@ const get = async field => (await controller.run({ op: 'get', track: 0, field })
 
 (async () => {
   assert.equal((await controller.run({ op: 'state' })).status, 'read');
-  assert.equal((await controller.run({ op: 'listTracks' })).value.tracks[0].name, 'A');
+  const name = host === 'reaper' ? 'Lead Vocal' : 'A';
+  assert.equal((await controller.run({ op: 'listTracks' })).value.tracks[0].name, name);
   assert.equal(approvals, 0);
   duringApproval = 'switch';
   assert.equal((await controller.run(volume)).status, 'failed');
@@ -62,6 +63,23 @@ const get = async field => (await controller.run({ op: 'get', track: 0, field })
   await fixture('return');
   assert.equal(await get('volume'), .75);
   duringApproval = undefined;
+  const db = { op: 'adjustVolumeDb', trackName: 'Lead Vocal', deltaDb: -1 };
+  const adjusted = await controller.run(db);
+  if (host === 'reaper') {
+    assert.equal(adjusted.status, 'confirmed');
+    assert.equal(adjusted.change.unit, 'dB');
+    assert.equal(adjusted.change.name, db.trackName);
+    assert.ok(Math.abs(adjusted.actual - 20 * Math.log10(.75) + 1) < 1e-6);
+    assert.ok(Math.abs(await get('volume') - .75 * 10 ** (-1/20)) < 1e-9);
+    const restored = await controller.run({ op: 'undo', editId: adjusted.editId });
+    assert.equal(restored.status, 'confirmed');
+    assert.equal(restored.change.unit, 'dB');
+    assert.equal(await get('volume'), .75);
+    console.log('fixture', host, db.trackName, adjusted.actual, 'dB undo', restored.actual);
+  } else {
+    assert.equal(adjusted.status, 'failed');
+    assert.equal(approvals, 1);
+  }
   for (const action of [
     volume,
     { op: 'set', track: 0, field: 'mute', value: true },
@@ -110,4 +128,6 @@ const get = async field => (await controller.run({ op: 'get', track: 0, field })
 
 if __name__ == "__main__":
     exercise("ableton", live(), script.PROTOCOL)
-    exercise("reaper", reaper(), "wavi-reaper-control/1")
+    fixture = reaper()
+    fixture.api.RPR_GetTrackName.return_value = (True, "track", "Lead Vocal", 1024)
+    exercise("reaper", fixture, "wavi-reaper-control/1")
