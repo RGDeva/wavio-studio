@@ -1,7 +1,7 @@
 import { registerAudition } from './sampleScout/registerAudition';
 import { checkpointStatus, inviteDraft, saveCheckpoint, type InviteDraft } from './checkpoints';
 import { getDb } from './db';
-import { checkoutMediaPaths, checkoutPins, eligibleEdits, pinCheckout, safeCheckoutFile, stopCheckoutEdits, watchCheckoutEdits } from './checkoutEdits';
+import { checkoutMediaPaths, checkoutPins, eligibleEdits, pinCheckout, resumeCheckoutAccount, safeCheckoutFile, stopCheckoutEdits, watchCheckoutEdits } from './checkoutEdits';
 import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
 import path from 'path';
 import fs from 'fs';
@@ -567,11 +567,18 @@ app.whenReady().then(async () => {
     mainLog(`[brain] local model not installed: ${e?.message}`);
   }
 
-  // Secure local bounce playback (wavi-media://asset/{projectId}/{assetId}).
-  // Authorization source is the local files table; approved roots are the
-  // user's watched folders. Works in dev and packaged builds.
+  // Reverify pinned checkouts before the first media read, without blocking window creation.
+  const checkoutReady = resumeCheckoutAccount({
+    owner: () => boundProfileOwner(profileSession.getOwner()),
+    token: getDecryptedToken,
+    epoch: () => plCoordinator.generation(),
+    verify: verifyDesktopAccount,
+    handle: toRendererAccountHandle,
+    capture: captureAccountId,
+  }).catch(() => { mainLog('[checkout] Could not resume verified session'); });
   const readMediaBuffer = registerWaviMediaProtocol({
     db,
+    checkoutReady,
     getApprovedRoots: () => [...store.get('watchedFolders', []) as string[], ...checkoutMediaPaths(rendererAccountHandle())],
     log: (event, data) => authLog(event, data),
   });

@@ -52,6 +52,7 @@ type MediaLog = (event: string, data: Record<string, unknown>) => void;
 
 export interface MediaProtocolDeps {
   db: Database.Database;
+  checkoutReady: Promise<void>;
   /** Returns the user's approved (watched) folder roots. */
   getApprovedRoots: () => string[];
   log?: MediaLog;
@@ -81,6 +82,7 @@ export function registerWaviMediaProtocol(deps: MediaProtocolDeps) {
     }
     const { projectId, assetId } = parsed;
 
+    await deps.checkoutReady;
     const authz = authorizeAsset(projectId, assetId, lookup, getApprovedRoots(), realFs);
     if (!authz.ok) {
       log('media-denied', { projectId, assetId, status: authz.status, reason: authz.reason });
@@ -125,5 +127,8 @@ export function registerWaviMediaProtocol(deps: MediaProtocolDeps) {
     });
   });
 
-  return (mediaUrl: unknown) => readAuthorizedMediaBuffer(mediaUrl, lookup, getApprovedRoots(), realFs);
+  return async (mediaUrl: unknown) => {
+    await deps.checkoutReady;
+    return readAuthorizedMediaBuffer(mediaUrl, lookup, getApprovedRoots(), realFs);
+  };
 }

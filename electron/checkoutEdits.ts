@@ -79,6 +79,24 @@ export function watchCheckoutEdits(account: string, notify: (projectId: string) 
   }
 }
 
+export async function resumeCheckoutAccount(session: {
+  owner: () => string | null;
+  token: () => string | null;
+  epoch: () => number;
+  verify: (token: string) => Promise<string | null>;
+  handle: (did: string) => string;
+  capture: (did: string, token: string) => void;
+}) {
+  const owner = session.owner();
+  if (!owner || !getDb().prepare('SELECT 1 FROM checkout_pins WHERE account=? LIMIT 1').get(owner)) return;
+  const token = session.token();
+  if (!token) return;
+  const epoch = session.epoch();
+  const did = await session.verify(token);
+  if (did && session.handle(did) === owner && epoch === session.epoch() &&
+      token === session.token() && owner === session.owner()) session.capture(did, token);
+}
+
 export function checkoutMediaPaths(account: string | null) {
   if (!account) return [];
   const rows = getDb().prepare('SELECT file_path FROM checkout_pins WHERE account=?').all(account) as { file_path: string }[];

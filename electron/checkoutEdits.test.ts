@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { getDb, getFileById, getSyncQueue, initDatabaseForTesting, upsertFile, upsertProject } from './db';
-import { checkoutMediaPaths, checkoutPins, eligibleEdits, pinCheckout, stopCheckoutEdits, watchCheckoutEdits } from './checkoutEdits';
+import { checkoutMediaPaths, checkoutPins, eligibleEdits, pinCheckout, resumeCheckoutAccount, stopCheckoutEdits, watchCheckoutEdits } from './checkoutEdits';
 
 vi.mock('electron', () => ({ app: {} }));
 vi.mock('better-sqlite3', async () => {
@@ -64,3 +64,32 @@ it.each(['symlink','hardlink','logout','other'])('does not queue %s', async mode
   expect(notify).not.toHaveBeenCalled();
   expect(getFileById('voice')).toMatchObject({ checksum: hash('owner') });
 });
+
+it.each(['verified','different','offline','logout','relogin','profile','no pins'] as const)(
+  'resumes only a verified, unchanged pinned session: %s', async mode => {
+    let token: string | null = 'session';
+    let owner = mode === 'no pins' ? 'other' : 'maya';
+    let epoch = 1;
+    let active: string | null = null;
+    const verify = vi.fn(async () => mode === 'offline' ? null : mode === 'different' ? 'other' : 'maya');
+    const ready = resumeCheckoutAccount({
+      owner: () => owner, token: () => token, epoch: () => epoch, verify, handle: did => did,
+      capture: did => { active = did; watchCheckoutEdits(did, notify); },
+    });
+    expect(checkoutMediaPaths(active)).toEqual([]);
+    if (mode === 'logout') token = null;
+    if (mode === 'relogin') epoch++;
+    if (mode === 'profile') owner = 'other';
+    await ready;
+    expect(verify).toHaveBeenCalledTimes(mode === 'no pins' ? 0 : 1);
+    expect(checkoutMediaPaths(active)).toEqual(mode === 'verified' ? [file] : []);
+    if (mode !== 'verified') return;
+    fs.writeFileSync(path.join(root, 'private.wav'), 'private');
+    await new Promise(resolve => setTimeout(resolve, 1050));
+    expect(getSyncQueue()).toHaveLength(0);
+    fs.writeFileSync(file + '.part', 'second edit');
+    fs.renameSync(file + '.part', file);
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith('project'), { timeout: 5000 });
+    expect(getSyncQueue()).toMatchObject([{ file_id: 'voice', type: 'dependency_upload' }]);
+    expect(getFileById('voice')).toMatchObject({ checksum: hash('second edit') });
+  });
