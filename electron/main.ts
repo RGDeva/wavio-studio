@@ -22,6 +22,7 @@ import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createFlRoomSeek } from './flRoomSeek';
 import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
+import { withLocalRecipe, restoreReaper } from './linkHandoff';
 import { createRecipeService } from './pluginRecipes/recipeService';
 import type { MixFileRow } from './mixCheck/mixCheck';
 import { createWorkflowRunner } from './workflows/workflows';
@@ -3013,7 +3014,10 @@ async function resolveRestoreLink(token: string): Promise<Record<string, unknown
     return { error: e?.message ?? 'Network error' };
   }
 }
-ipcMain.handle('restore:resolve', (_e, token: string) => resolveRestoreLink(token));
+ipcMain.handle('restore:resolve', async (_e, token: string) => {
+  const resolved = await resolveRestoreLink(token);
+  return resolved.error ? resolved : withLocalRecipe(resolved, scanMacPluginFolders);
+});
 
 // Check if this share token has already been restored locally.
 ipcMain.handle('restore:checkExisting', (_e, shareId: string) => {
@@ -3055,7 +3059,7 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
   token: string;
   destinationFolder: string;
   portable?: boolean;
-  portableTarget?: 'fl-studio';
+  portableTarget?: 'fl-studio' | 'reaper';
 }) => {
   const { token, destinationFolder, portable, portableTarget } = opts;
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+$/.test(token)) {
@@ -3071,6 +3075,14 @@ ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
   }
   if (!stillSelected()) {
     return { error: 'permission_denied', detail: 'The restore destination changed.' };
+  }
+  if (portable === true && portableTarget === 'reaper') {
+    const result = await restoreReaper(authorized, destinationFolder, API_BASE, token);
+    if (result.ok && result.projectDir) {
+      const watched = store.get('watchedFolders', []) as string[];
+      if (!watched.includes(result.projectDir)) store.set('watchedFolders', [...watched, result.projectDir]);
+    }
+    return result;
   }
   const manifest = authorized as {
     shareId: string; projectId: string; versionId: string; ownerUserId?: string;
