@@ -65,7 +65,7 @@ import {
   toSafeInviteTarget, MULTIPLAYER_FAILURE_MESSAGE, INVITE_TARGET_UNRESOLVED_MESSAGE,
 } from './multiplayerRefs';
 import type { AssistantLinkFailure } from './copilotTools/localTools';
-import { isSafeRestorePath, validateArchiveEntries } from './restoreArchive';
+import { RestoreDestinations, isSafeRestorePath, validateArchiveEntries } from './restoreArchive';
 import { buildRecipientHandoff, checkRecipientArchive, recipientPath, reserveRestoreDirectory, resolveRecipientFile, type RecipientFile } from './recipientHandoff';
 import { planRestoreAdoption } from './restoreAdoption';
 import { resolveApplication } from './adapters/index';
@@ -3020,9 +3020,12 @@ ipcMain.handle('restore:checkExisting', (_e, shareId: string) => {
   return getRestoredProjectByShare(shareId);
 });
 
+const restoreDestinations = new RestoreDestinations();
+
 // Let the user pick a destination folder for the restored project.
-ipcMain.handle('restore:pickDestination', async (_e, defaultName: string) => {
-  if (!mainWindow) return null;
+ipcMain.handle('restore:pickDestination', async ({ senderFrame }, defaultName: string) => {
+  if (!mainWindow || !senderFrame) return null;
+  restoreDestinations.clear(senderFrame);
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose restore location',
     message: `Where should "${defaultName}" be saved?`,
@@ -3030,7 +3033,7 @@ ipcMain.handle('restore:pickDestination', async (_e, defaultName: string) => {
     buttonLabel: 'Restore Here',
   });
   if (canceled || !filePaths[0]) return null;
-  return filePaths[0];
+  return restoreDestinations.select(senderFrame, filePaths[0]);
 });
 
 // ── restore:start ────────────────────────────────────────────────────────────
@@ -3048,7 +3051,7 @@ function sendRestoreProgress(evt: string, payload: Record<string, unknown>) {
 }
 
 
-ipcMain.handle('restore:start', async (_e, opts: {
+ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
   token: string;
   destinationFolder: string;
   portable?: boolean;
@@ -3058,9 +3061,16 @@ ipcMain.handle('restore:start', async (_e, opts: {
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+$/.test(token)) {
     return { error: 'permission_denied', detail: 'Invalid Project Link.' };
   }
+  const stillSelected = senderFrame && restoreDestinations.consume(senderFrame, destinationFolder);
+  if (!stillSelected) {
+    return { error: 'permission_denied', detail: 'Choose the restore destination again.' };
+  }
   const authorized = await resolveRestoreLink(token);
   if (authorized.error) {
     return { error: authorized.status === 403 ? 'permission_denied' : authorized.status === 410 ? 'expired_link' : 'network', detail: authorized.error };
+  }
+  if (!stillSelected()) {
+    return { error: 'permission_denied', detail: 'The restore destination changed.' };
   }
   const manifest = authorized as {
     shareId: string; projectId: string; versionId: string; ownerUserId?: string;
