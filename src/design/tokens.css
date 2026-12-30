@@ -99,9 +99,21 @@
   --shadow-lg: 0 12px 32px -8px hsl(0 0% 0% / 0.55);
 
   /* ── Motion ─────────────────────────────────────────────────────── */
-  --dur-fast: 120ms;
-  --dur: 180ms;
+  --target: 44px;
+  --dur-fast: 150ms;
+  --dur: 200ms;
+  --dur-slow: 250ms;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur: 0ms; --dur-slow: 0ms; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Light scaffold (not shipped; desktop is dark). Kept for future theming. */

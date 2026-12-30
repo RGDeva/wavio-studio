@@ -2,6 +2,16 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { PublishedReviewNotes } from './PublishedReviewNotes';
 
+it('announces loading and distinguishes missing access from a connection problem', () => {
+  expect(renderToStaticMarkup(<PublishedReviewNotes review={null} />)).toContain('role="status"');
+  const denied = renderToStaticMarkup(<PublishedReviewNotes review={{ status: 'denied' }} />);
+  expect(denied).toContain('role="alert"');
+  expect(denied).toContain('account');
+  const unavailable = renderToStaticMarkup(<PublishedReviewNotes review={{ status: 'unavailable' }} />);
+  expect(unavailable).toContain('connection');
+  expect(unavailable).not.toContain('No published versions');
+});
+
 it('keeps Maya’s note under v1 when the newly published v2 appears first', () => {
   const v1 = {
     versionId: 'published-v1',

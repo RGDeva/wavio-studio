@@ -7,6 +7,17 @@
 @tailwind components;
 @tailwind utilities;
 
+.room-window :is(button, input:not([type="hidden"]), select, audio, a[href]) {
+  min-height: var(--target);
+  min-width: var(--target);
+}
+.room-window a[href] { display: inline-flex; align-items: center; }
+.room-window :focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+.room-window :is(input, select) { border: 1px solid hsl(var(--fg-tertiary)); }
+
 @layer base {
   * {
     box-sizing: border-box;
