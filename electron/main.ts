@@ -16,7 +16,8 @@ import crypto from 'crypto';
 import { roomRequest } from './roomRequest';
 import { WatcherManager, fileChecksum } from './watcher';
 import { SyncAgent } from './syncAgent';
-import { initCopilot, unregisterCopilot, toggleOverlay } from './copilot';
+import { overlayDaw, type OverlayProject } from './overlayDaw';
+import { notifyOverlaySelection, initCopilot, unregisterCopilot, toggleOverlay } from './copilot';
 import { registerAbletonHandlers } from './ableton';
 import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createFlRoomSeek } from './flRoomSeek';
@@ -98,6 +99,32 @@ import { planLegacyMemoryMigration } from './brain/legacyMemoryMigration';
 // Project Link cache. Set on any authenticated PL response, cleared on logout.
 let currentAccountId: string | null = null;
 let agentSelectedProjectId: string | null = null;
+function selectAgentProject(id: string | null) {
+  if (agentSelectedProjectId === id) return;
+  agentSelectedProjectId = id;
+  dawOverlay.invalidate();
+  notifyOverlaySelection();
+}
+
+const dawOverlay = overlayDaw({
+  session: () => agentSession(),
+  project: () => agentSelectedProjectId
+    ? getProjectById(agentSelectedProjectId) as OverlayProject | undefined
+    : undefined,
+  permitted: access => !app.isPackaged && process.env.WAVI_LOCAL_DAW === '1' &&
+    (access === 'read' || process.env.WAVI_LOCAL_DAW_WRITES === '1'),
+  approve: async (project, change) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const clean = (text: string) => text.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ');
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question', buttons: ['Cancel', 'Approve once'], defaultId: 0, cancelId: 0,
+      message: (change.undo ? 'Undo ' : 'Apply ') + change.field + ': ' + change.before + (change.unit ? ' dB' : '') + ' → ' + change.after + (change.unit ? ' dB' : ''),
+      detail: [project.daw_type, clean(project.project_name), clean(project.file_path),
+        change.track >= 0 ? 'Track ' + (change.track + 1) : '', clean(change.name)].filter(Boolean).join('\n'),
+    });
+    return response === 1;
+  },
+});
 
 // P3-3b: session-scoped assistant link references. The model receives `plink_…`
 // handles instead of canonical trackingIds/DIDs; cleared on logout/switch.
@@ -483,6 +510,8 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null;
     agentSelectedProjectId = null;
+    dawOverlay.invalidate();
+    notifyOverlaySelection();
   });
 }
 
@@ -931,7 +960,7 @@ app.whenReady().then(async () => {
     mainWindow.show();
     mainWindow.focus();
     mainWindow.webContents.send('agent:focus');
-  }, () => agentSelectedProjectId);
+  }, () => agentSelectedProjectId, dawOverlay);
   registerAbletonHandlers();
   startBridgeServer(executeStudioAction, () => getDecryptedToken()
     ? (getProjects() as Array<{ id: string; project_name: string }>)
@@ -1495,7 +1524,7 @@ function clearDesktopSession() {
   // and is discarded, never persisted), and tell the renderer to reset its
   // account-context resolver + epoch. Only the null handle crosses the IPC.
   currentAccountId = null;
-  agentSelectedProjectId = null;
+  selectAgentProject(null);
   plCoordinator.bumpGeneration();
   savedSkills.invalidate();
   assistantLinkRefs.clear(); // every assistant link ref dies with the session
@@ -2355,8 +2384,16 @@ ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
   const contents = mainWindow?.webContents;
   if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
   if (projectId === null || (typeof projectId === 'string' && projectId.length <= 128 && getProjectById(projectId))) {
-    agentSelectedProjectId = projectId;
+    selectAgentProject(projectId);
+    return dawOverlay.capture();
   }
+});
+ipcMain.handle('agent:reviewedDaw', async (event, text: unknown, id: unknown, revision: unknown) => {
+  const contents = mainWindow?.webContents;
+  if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame ||
+      !getDecryptedToken() || typeof text !== 'string' || text.length > 256 ||
+      typeof id !== 'string' || !dawOverlay.matches(id, revision)) return 'Select the project again in Studio.';
+  return dawOverlay.run(text, id, revision);
 });
 // A quiet, one-line sample suggestion for the composer. Read-only: Studio's index and the
 // project file only. Returns null rather than guessing; the renderer never runs it on its own.
@@ -2423,7 +2460,7 @@ function captureAccountId(did: string, token: string) {
     const account = toRendererAccountHandle(did);
     if (!rememberVerifiedProfileOwner(profileSession, { token, owner: account })) return;
     const initial = currentAccountId === null;
-    if (!initial) agentSelectedProjectId = null;
+    if (!initial) selectAgentProject(null);
     if (currentAccountId) { plCoordinator.bumpGeneration(); savedSkills.invalidate(); } // account switch mid-session
     if (currentAccountId) assistantLinkRefs.clear();
     if (currentAccountId) { multiplayerRefs.clear(); contributionOps.clear(); }
