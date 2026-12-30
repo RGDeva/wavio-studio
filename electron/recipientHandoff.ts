@@ -62,7 +62,7 @@ export function reserveRestoreDirectory(parent: string, name: string): string {
 }
 
 export function buildRecipientHandoff(
-  input: Omit<HandoffInput, 'assets' | 'targetDawId'> & { targetDawId?: 'fl-studio' },
+  input: Omit<HandoffInput, 'assets' | 'targetDawId'> & { targetDawId?: 'fl-studio' | 'reaper' },
   files: RecipientFile[],
 ) {
   const plan = planPortableHandoff({
