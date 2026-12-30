@@ -2,6 +2,7 @@
 // Kept in electron/ so it stays within tsconfig.electron.json rootDir.
 
 export interface ProjectContext {
+  selectionRevision?: number;
   projectId: string | null;
   /** Immutable version currently selected in the renderer, when applicable. */
   versionId?: string | null;

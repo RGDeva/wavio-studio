@@ -25,6 +25,7 @@ export default defineConfig({
       'electron/remoteReceiver.test.ts',
       'electron/remoteDelivery.test.ts',
       'electron/abletonNoteSeek.test.ts',
+      'electron/dawController.test.ts',
       'electron/savedSkills.test.ts',
       'src/components/PublishedReviewNotes.test.tsx',
       'electron/launchSecurity.test.ts',

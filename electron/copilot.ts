@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { getProjects, getFilesByProject, logActivity } from './db';
 import { getToolByName, runAgentChat } from './agentLoop';
 import { sanitizeToolResult, sanitizeArgs } from './copilotTools/envelope';
+import type { overlayDaw } from './overlayDaw';
 import type { ProjectContext } from './copilotTypes';
 import { formatNavigateToComment, formatPlayLatestMix, type NavigateToCommentResult, type PlayLatestMixResult } from './reviewNotes';
 import { formatSavedSkill, type SavedSkillResult } from './savedSkills';
@@ -18,10 +19,14 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 // ── Window management ─────────────────────────────────────────────────────────
 
-export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction, focusAgent: () => void, selectedProject: () => string | null = () => null) {
+export function notifyOverlaySelection() {
+  if (overlayWindow && !overlayWindow.isDestroyed()) overlayWindow.webContents.send('context:updated');
+}
+
+export function initCopilot(store: any, answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>, executeStudioAction: ExecuteStudioAction, focusAgent: () => void, selectedProject: () => string | null = () => null, daw?: ReturnType<typeof overlayDaw>) {
   _store = store;
   registerHotkey(focusAgent);
-  registerIpcHandlers(answerMixQuestion, executeStudioAction, selectedProject);
+  registerIpcHandlers(answerMixQuestion, executeStudioAction, selectedProject, daw);
 }
 
 function createOverlayWindow() {
@@ -137,7 +142,7 @@ function getAuthToken(): string | null {
  * second context builder would drift from this, and the tools' behaviour
  * depends on the difference.
  */
-export async function buildProjectContext(requestedProjectId?: string | null): Promise<ProjectContext> {
+export async function buildProjectContext(requestedProjectId?: string | null, localOnly = false): Promise<ProjectContext> {
   const projects = getProjects() as any[];
   // Explicit project context (P3-3 hardening): resolve ONLY the project the
   // caller explicitly named. There is NO implicit "most-recently-modified"
@@ -159,6 +164,7 @@ export async function buildProjectContext(requestedProjectId?: string | null): P
     cloudProject: null,
   };
 
+  if (localOnly) return { ...baseCtx, filePath: null };
   if (activeProject) {
     const rawFiles = getFilesByProject(activeProject.id) as any[];
     baseCtx.files = rawFiles.map((f) => ({
@@ -227,15 +233,23 @@ function registerIpcHandlers(
   answerMixQuestion: (question: string, projectId: string | null) => Promise<string | null>,
   executeStudioAction: ExecuteStudioAction,
   selectedProject: () => string | null,
+  daw?: ReturnType<typeof overlayDaw>,
 ) {
   if (_ipcRegistered) return;
   _ipcRegistered = true;
+  let displayed: ProjectContext | undefined;
   const wavReceipts = new Map<string, string>();
   ipcMain.handle('copilot:close', () => {
     overlayWindow?.hide();
   });
 
   ipcMain.handle('copilot:getContext', async (_e, requestedProjectId?: string | null) => {
+    if (daw && overlayWindow && _e.sender === overlayWindow.webContents && _e.senderFrame === _e.sender.mainFrame) {
+      const selectionRevision = daw.capture();
+      const context = await buildProjectContext(getAuthToken() ? selectedProject() : null, true);
+      displayed = { ...context, selectionRevision };
+      return displayed;
+    }
     return buildProjectContext(requestedProjectId ?? null);
   });
 
@@ -275,7 +289,20 @@ function registerIpcHandlers(
     const token = getAuthToken();
     const latest = messages.at(-1);
     if (latest?.role === 'user' && typeof latest.content === 'string') {
-      const action = await executeTypedStudioAction(latest.content, selectedProject() ?? context?.projectId ?? null, {
+      const overlay = overlayWindow && _e?.sender === overlayWindow.webContents && _e.senderFrame === _e.sender.mainFrame;
+      const local = (content: string) => ({ localOnly: true, content });
+      const id = context?.projectId;
+      const revision = context?.selectionRevision;
+      if (overlay && daw && (!token || !daw.matches(id, revision) || !displayed ||
+          displayed.selectionRevision !== revision || displayed.projectId !== id ||
+          displayed.projectName !== context?.projectName || displayed.dawType !== context?.dawType)) {
+        return local('Select a project in Studio and refresh the overlay.');
+      }
+      if (/^(?:daw\b|lower )/i.test(latest.content.trim())) {
+        if (!overlay || !token || !daw) return local('DAW control unavailable.');
+        return local(await daw.run(latest.content, id, revision));
+      }
+      const action = await executeTypedStudioAction(latest.content, overlay && daw ? id! : selectedProject() ?? id ?? null, {
         projects: () => token ? (getProjects() as Array<{ id: string; project_name: string }>)
           .map(project => ({ id: project.id, name: project.project_name })) : [],
         execute: executeStudioAction,

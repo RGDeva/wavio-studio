@@ -11,7 +11,7 @@ import { deriveHint, nextReviewAt, pickSuggestion, recordEvent, type HintEvent }
 import { AgentSuggestionLine } from './AgentSuggestionLine';
 import type { ActionProposalV1 } from '../../electron/brain/actionSchema';
 
-type Stage = 'Requested' | 'Needs choice' | 'Needs detail' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Not found' | 'Not available' | 'Failed' | 'Unsupported' | 'Cancelled';
+type Stage = 'Requested' | 'DAW response' | 'Needs choice' | 'Needs detail' | 'Proposed' | 'Awaiting approval' | 'Running' | 'Sent to browser' | 'Verified' | 'Not found' | 'Not available' | 'Failed' | 'Unsupported' | 'Cancelled';
 type Receipt = {
   scout?: ScoutQuery;
   id: number; text: string; stages: Stage[]; message?: string; evidence?: string[]; approval?: ActionProposalV1;
@@ -132,9 +132,15 @@ export function AgentComposer() {
     };
   }, []);
 
+  const selection = useRef<{ id: string; revision: number }>();
   useEffect(() => {
-    void api.agent.selectProject(target || null).catch(() => {});
-  }, [target]);
+    let current = true;
+    selection.current = undefined;
+    void api.agent.selectProject(shownProject || null).then(revision => {
+      if (current && shownProject && revision !== undefined) selection.current = { id: shownProject, revision };
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [shownProject]);
 
   useEffect(() => {
     let current = true;
@@ -274,6 +280,25 @@ export function AgentComposer() {
     }
     const id = ++sequence.current;
     setReceipts(rows => [{ id, text, stages: ['Requested'], caveat }, ...rows.map(row => ({ ...row, choices: undefined })).slice(0, 9)]);
+    if (/^(?:daw\b|lower )/i.test(text)) {
+      const selected = selection.current;
+      if (!selected || selected.id !== shownProject) {
+        update(id, 'Needs detail', 'Select the project again in Studio.');
+        return;
+      }
+      running.current = true;
+      setBusy(true);
+      setInput('');
+      const generation = epoch.current;
+      void api.agent.reviewedDaw(text, selected.id, selected.revision).then(message => {
+        if (generation === epoch.current) update(id, 'DAW response', message);
+      }).catch(() => {
+        if (generation === epoch.current) update(id, 'Failed', 'Check the DAW before retrying.');
+      }).finally(() => {
+        if (generation === epoch.current) { running.current = false; setBusy(false); }
+      });
+      return;
+    }
     const intent = matchAgentIntent(text, !!roomProject && target === roomProject);
     if (intent && 'chooseMeaning' in intent) {
       setInput('');

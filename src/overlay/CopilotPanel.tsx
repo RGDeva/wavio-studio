@@ -153,7 +153,7 @@ export function CopilotPanel() {
           ? reply
           : `${reply.content}\n\nOpen the Copilot page in Wavi Studio to confirm this action.`;
       };
-      if (typedStudioAction(trimmed, context?.projectId ?? null)) {
+      if (/^daw\b/i.test(trimmed) || typedStudioAction(trimmed, context?.projectId ?? null)) {
         responseText = await chat();
       } else if (lower.includes('melody') || lower.includes('generate') && lower.includes('mel')) {
         const params = extractMidiParams(trimmed, 'melody');
@@ -353,7 +353,7 @@ export function CopilotPanel() {
           </button>
         </div>
         <p className="text-meta text-fg-quaternary mt-1.5 text-center">
-          ⌘⇧W to hide · Act mode coming soon
+          ⌘⇧W to hide · DAW edits require approval
         </p>
       </div>
     </div>

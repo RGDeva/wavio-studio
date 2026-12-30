@@ -22,7 +22,7 @@ guard (args.count == 3 || args.count == 4),
 else { fail("Expected an IAC destination and a command") }
 let command = UInt8(args[2])
 let room = args[2].split(separator: ":")
-let roomRequest = command == nil && room.count == 6 && ["arm", "go", "state"].contains(String(room[0])) &&
+let roomRequest = command == nil && room.count == 6 && ["arm", "go", "state", "inspect"].contains(String(room[0])) &&
     args[2].utf8.count <= 96 && args[2].utf8.allSatisfy { $0 >= 32 && $0 < 127 }
 let waitsForReply = args.count == 4
 guard waitsForReply

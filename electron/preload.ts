@@ -282,6 +282,7 @@ contextBridge.exposeInMainWorld('waviBridge', {
     splice: (role: string) => ipcRenderer.invoke('scout:splice', role),
   },
   agent: {
+    reviewedDaw: (text: string, id: string, revision: number) => ipcRenderer.invoke('agent:reviewedDaw', text, id, revision),
     selectProject: (projectId: string | null) => ipcRenderer.invoke('agent:selectProject', projectId),
     sampleSuggestion: (projectId: string) => ipcRenderer.invoke('agent:sampleSuggestion', projectId),
     transcribe: (pcm: Uint8Array) => ipcRenderer.invoke('agent:transcribe', pcm),
