@@ -1,3 +1,4 @@
+import { registerAudition } from './sampleScout/registerAudition';
 import { checkpointStatus, inviteDraft, saveCheckpoint, type InviteDraft } from './checkpoints';
 import { getDb } from './db';
 import { net, app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Tray, Menu, nativeImage } from 'electron';
@@ -5,7 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import { execFile } from 'child_process';
 import os from 'os';
-import { initDatabase, getProjects, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
+import { initDatabase, getProjects, hasLocalProjectPath, getProjectById, getFilesByProject, getAllFiles, searchFiles, getFileStats, getActivityLog, upsertStandaloneFile, upsertFile, logActivity, enqueueSyncItem, getPendingBounceCandidates, resolveBounceCandidate, getBounceCandidateById, createVersion, getVersionsByProject, hasBounceRevision, getPendingAssociations, resolveAssociationQueue, confirmAssociation, undoAssociation, updateFileClassificationByPath, getFileByPath, insertRestoredProject, getRestoredProjectByLocalPath, getBrainRecordRows, getProjectFactRows, getBelievedFactRow, insertProjectFact, supersedeProjectFact, getActivityInRange, getRecentProjects as getRecentProjectRowsDb, getRecentFiles, getFilesChangedSinceVersion, getActivityForProject, listMemory, getBelievedMemoryRow, insertMemoryFact, supersedeMemoryFact, listMemoryRowsForMigration, listMemoryWithProvenance, getRestoredProjectByShare, touchRestoredProject, classifyFailedRowsForProject, upsertProject, updateProjectSyncStatus } from './db';
 import { classifyFile as classifyFileV1 } from './projectAssociation/fileClassifier';
 import { confirmQueueItem } from './projectAssociation/projectAssociationEngine';
 import { analyzeImportedAudio, needsAudioMetadata } from './audioMetadata';
@@ -21,11 +22,13 @@ import { createAbletonNoteSeek } from './abletonNoteSeek';
 import { createFlRoomSeek } from './flRoomSeek';
 import { findRoomContribution, type BoundRoom } from './roomContributionLookup';
 import { buildManifestFromDisk, scanMacPluginFolders } from './projectManifest/readProject';
+import { withLocalRecipe, restoreReaper } from './linkHandoff';
 import { createRecipeService } from './pluginRecipes/recipeService';
 import type { MixFileRow } from './mixCheck/mixCheck';
 import { createWorkflowRunner } from './workflows/workflows';
 import { startBridgeServer, stopBridgeServer } from './bridgeServer';
 import { initMuseSdk, finalizeMuseSdk, startMuseHubSession, checkAndIncrementUsage, getCachedEntitlement, isMuseHubSession, getMuseHubUserInfo } from './musehub';
+import { RemoteDelivery } from './remoteDelivery';
 import { StudioRemoteReceiver } from './remoteReceiver';
 import Store from 'electron-store';
 import { API_BASE, WEB_BASE, IS_DEV_API, logApiEnvironment, CHANNEL, PROTOCOL_SCHEME, BUNDLE_ID } from './config';
@@ -63,7 +66,7 @@ import {
   toSafeInviteTarget, MULTIPLAYER_FAILURE_MESSAGE, INVITE_TARGET_UNRESOLVED_MESSAGE,
 } from './multiplayerRefs';
 import type { AssistantLinkFailure } from './copilotTools/localTools';
-import { isSafeRestorePath, validateArchiveEntries } from './restoreArchive';
+import { RestoreStage, RestoreDestinations, isSafeRestorePath, validateArchiveEntries } from './restoreArchive';
 import { buildRecipientHandoff, checkRecipientArchive, recipientPath, reserveRestoreDirectory, resolveRecipientFile, type RecipientFile } from './recipientHandoff';
 import { planRestoreAdoption } from './restoreAdoption';
 import { resolveApplication } from './adapters/index';
@@ -74,7 +77,7 @@ import {
 } from './portablePackage';
 import { materializeHandoff } from './portableMaterialize';
 import { validateLaunchApplication } from './appLaunchGuard';
-import { ALL_DAW_ADAPTERS } from './adapters';
+import { ALL_DAW_ADAPTERS, KNOWN_DAW_PROJECT_EXTENSIONS } from './adapters';
 import { isExecutableExtension } from './bridgeGuard';
 import { createBrainService } from './brain/service';
 import { createBrainRefresher } from './brain/liveRefresh';
@@ -1277,8 +1280,8 @@ function queueImportedAnalysis(filePath: string, id: string, checksum: string, r
   if (pendingImportedAnalysis.get(id) === checksum) return;
   pendingImportedAnalysis.set(id, checksum);
   const fileName = path.basename(filePath);
-  void analyzeImportedAudio(filePath, checksum).then(({ bpm, key_note: key, duration }) => {
-    if ((bpm || key || duration) && updateImportedAudioMetadata(id, checksum, bpm, key, duration)) {
+  void analyzeImportedAudio(filePath, checksum).then(({ bpm, key_note: key, duration, facts }) => {
+    if ((bpm || key || duration || facts) && updateImportedAudioMetadata(id, checksum, bpm, key, duration, facts)) {
       const parts: string[] = [];
       if (bpm) parts.push(`${bpm} BPM`);
       if (key) parts.push(key);
@@ -2342,6 +2345,12 @@ executeStudioAction = createStudioActionExecutor({
 ipcMain.handle('skills:list', () => savedSkills.list());
 ipcMain.handle('skills:create', (_e, input: unknown) => savedSkills.create(input));
 ipcMain.handle('actions:execute', (_e, input: unknown) => executeStudioAction(input));
+registerAudition({
+  contents: () => mainWindow?.webContents,
+  session: agentSession,
+  roots: () => store.get('watchedFolders', []) as string[],
+  manifest: agentManifest,
+});
 ipcMain.handle('agent:selectProject', (event, projectId: unknown) => {
   const contents = mainWindow?.webContents;
   if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame || !getDecryptedToken()) return;
@@ -3005,16 +3014,22 @@ async function resolveRestoreLink(token: string): Promise<Record<string, unknown
     return { error: e?.message ?? 'Network error' };
   }
 }
-ipcMain.handle('restore:resolve', (_e, token: string) => resolveRestoreLink(token));
+ipcMain.handle('restore:resolve', async (_e, token: string) => {
+  const resolved = await resolveRestoreLink(token);
+  return resolved.error ? resolved : withLocalRecipe(resolved, scanMacPluginFolders);
+});
 
 // Check if this share token has already been restored locally.
 ipcMain.handle('restore:checkExisting', (_e, shareId: string) => {
   return getRestoredProjectByShare(shareId);
 });
 
+const restoreDestinations = new RestoreDestinations();
+
 // Let the user pick a destination folder for the restored project.
-ipcMain.handle('restore:pickDestination', async (_e, defaultName: string) => {
-  if (!mainWindow) return null;
+ipcMain.handle('restore:pickDestination', async ({ senderFrame }, defaultName: string) => {
+  if (!mainWindow || !senderFrame) return null;
+  restoreDestinations.clear(senderFrame);
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
     title: 'Choose restore location',
     message: `Where should "${defaultName}" be saved?`,
@@ -3022,7 +3037,7 @@ ipcMain.handle('restore:pickDestination', async (_e, defaultName: string) => {
     buttonLabel: 'Restore Here',
   });
   if (canceled || !filePaths[0]) return null;
-  return filePaths[0];
+  return restoreDestinations.select(senderFrame, filePaths[0]);
 });
 
 // ── restore:start ────────────────────────────────────────────────────────────
@@ -3040,19 +3055,34 @@ function sendRestoreProgress(evt: string, payload: Record<string, unknown>) {
 }
 
 
-ipcMain.handle('restore:start', async (_e, opts: {
+ipcMain.handle('restore:start', async ({ senderFrame }, opts: {
   token: string;
   destinationFolder: string;
   portable?: boolean;
-  portableTarget?: 'fl-studio';
+  portableTarget?: 'fl-studio' | 'reaper';
 }) => {
   const { token, destinationFolder, portable, portableTarget } = opts;
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]+$/.test(token)) {
     return { error: 'permission_denied', detail: 'Invalid Project Link.' };
   }
+  const stillSelected = senderFrame && restoreDestinations.consume(senderFrame, destinationFolder);
+  if (!stillSelected) {
+    return { error: 'permission_denied', detail: 'Choose the restore destination again.' };
+  }
   const authorized = await resolveRestoreLink(token);
   if (authorized.error) {
     return { error: authorized.status === 403 ? 'permission_denied' : authorized.status === 410 ? 'expired_link' : 'network', detail: authorized.error };
+  }
+  if (!stillSelected()) {
+    return { error: 'permission_denied', detail: 'The restore destination changed.' };
+  }
+  if (portable === true && portableTarget === 'reaper') {
+    const result = await restoreReaper(authorized, destinationFolder, API_BASE, token);
+    if (result.ok && result.projectDir) {
+      const watched = store.get('watchedFolders', []) as string[];
+      if (!watched.includes(result.projectDir)) store.set('watchedFolders', [...watched, result.projectDir]);
+    }
+    return result;
   }
   const manifest = authorized as {
     shareId: string; projectId: string; versionId: string; ownerUserId?: string;
@@ -3070,10 +3100,11 @@ ipcMain.handle('restore:start', async (_e, opts: {
 
   // Sanitize project name for use as directory name
   const safeName = projectName.replace(/[^\w\s\-().]/g, '').trim().replace(/^[.]+$/, '') || 'Restored-Project';
+  let stage: RestoreStage;
   let finalDir: string;
   try {
-    finalDir = portable ? fs.mkdtempSync(path.join(app.getPath('temp'), 'wavi-portable-source-'))
-      : reserveRestoreDirectory(destinationFolder, safeName);
+    stage = new RestoreStage(app.getPath('temp'));
+    finalDir = stage.source;
   } catch (e: any) {
     return { error: 'extraction_failure', detail: `Could not create project directory: ${e.message}` };
   }
@@ -3147,7 +3178,7 @@ ipcMain.handle('restore:start', async (_e, opts: {
       });
     });
 
-    sendRestoreProgress('extract_complete', { destDir: finalDir });
+    sendRestoreProgress('extract_complete', {});
   } catch (e: any) {
     return { error: 'extraction_failure', detail: e?.message ?? 'Extraction failed' };
   }
@@ -3207,10 +3238,10 @@ ipcMain.handle('restore:start', async (_e, opts: {
   }
 
   if (missing.length > 0) {
-    return { error: 'missing_required_file', detail: `Required project file(s) missing: ${missing.join(', ')}`, partialDir: finalDir };
+    return { error: 'missing_required_file', detail: `Required project file(s) missing: ${missing.join(', ')}` };
   }
   if (mismatches.length > 0) {
-    return { error: 'hash_mismatch', detail: `Hash mismatch for: ${mismatches.join(', ')}`, partialDir: finalDir };
+    return { error: 'hash_mismatch', detail: `Hash mismatch for: ${mismatches.join(', ')}` };
   }
 
   sendRestoreProgress('verify_complete', { verified: verifiedCount });
@@ -3218,7 +3249,7 @@ ipcMain.handle('restore:start', async (_e, opts: {
   if (portable) {
     try {
       const isFlHandoff = portableTarget === 'fl-studio';
-      const handoffRoot = reserveRestoreDirectory(destinationFolder, `${safeName} — portable${isFlHandoff ? ' for FL Studio' : ''}`);
+      const handoffRoot = stage.handoff;
       const result = buildRecipientHandoff({
         handoffRoot,
         sourceProjectDir: finalDir,
@@ -3232,7 +3263,10 @@ ipcMain.handle('restore:start', async (_e, opts: {
         generatedAt: new Date().toISOString(),
       }, files);
       if (!result.ok) return { error: 'extraction_failure', detail: result.error ?? 'Could not verify the portable handoff.' };
-      return { ok: true, projectDir: handoffRoot, portable: true };
+      if (!stillSelected()) return { error: 'permission_denied', detail: 'The restore destination changed.' };
+      const portableName = `${safeName} — portable${isFlHandoff ? ' for FL Studio' : ''}`;
+      const projectDir = stage.publish(handoffRoot, () => reserveRestoreDirectory(destinationFolder, portableName));
+      return { ok: true, projectDir, portable: true };
     } catch (error) {
       return { error: 'extraction_failure', detail: (error as Error).message };
     }
@@ -3248,7 +3282,16 @@ ipcMain.handle('restore:start', async (_e, opts: {
   }
   dawProjectPath ??= getAdapterForProject(dawType ?? null, null).locateProjectFile(finalDir);
   if (!dawProjectPath) {
-    return { error: 'missing_required_file', detail: 'No DAW project file found in archive', partialDir: finalDir };
+    return { error: 'missing_required_file', detail: 'No DAW project file found in archive' };
+  }
+
+  if (!stillSelected()) return { error: 'permission_denied', detail: 'The restore destination changed.' };
+  try {
+    const relative = path.relative(finalDir, dawProjectPath);
+    finalDir = stage.publish(finalDir, () => reserveRestoreDirectory(destinationFolder, safeName));
+    dawProjectPath = path.join(finalDir, relative);
+  } catch (error) {
+    return { error: 'extraction_failure', detail: (error as Error).message };
   }
 
   // Persist restore record
@@ -3344,7 +3387,7 @@ ipcMain.handle('restore:start', async (_e, opts: {
     canPublishChildVersion,
   };
   } finally {
-    if (portable) fs.rmSync(finalDir, { recursive: true, force: true });
+    stage.dispose();
   }
 });
 
@@ -4465,7 +4508,16 @@ const remoteReceiver = new StudioRemoteReceiver({
   getServerUrl: () => WEB_BASE,
 });
 
-ipcMain.handle('remote:createPairing', (_e, ttlHours?: number) => remoteReceiver.createPairing(ttlHours));
+const remoteDelivery = new RemoteDelivery(
+  () => getDecryptedToken() ? plCoordinator.generation() : null,
+  current => remoteReceiver.pollAndExecute(current),
+);
+app.on('before-quit', () => remoteDelivery.setEnabled(false));
+ipcMain.handle('remote:automaticDelivery', (_e, enabled?: boolean) =>
+  typeof enabled === 'boolean' ? remoteDelivery.setEnabled(enabled) : remoteDelivery.enabled());
+
+ipcMain.handle('remote:createPairing', (_e, ttlHours?: number, assistantRead = false) =>
+  remoteReceiver.createPairing(ttlHours, assistantRead));
 ipcMain.handle('remote:listSessions', () => remoteReceiver.listSessions());
 ipcMain.handle('remote:revokeSession', (_e, sessionId: string) => remoteReceiver.revokeSession(sessionId));
 ipcMain.handle('remote:pollNow', () => remoteReceiver.pollAndExecute());
@@ -4508,7 +4560,7 @@ const USER_SAFE_PREFIXES = () => [
  */
 function validateSafePath(
   p: unknown,
-  opts: { requireFile?: boolean; requireIndexed?: boolean } = {}
+  opts: { requireFile?: boolean; requireIndexed?: boolean; allowWatchedProject?: boolean } = {}
 ): { ok: true; resolved: string } | { ok: false; error: string } {
   if (typeof p !== 'string' || p.trim() === '') return { ok: false, error: 'Path must be a non-empty string' };
   if (p.startsWith('http://') || p.startsWith('https://') || p.startsWith('file://')) {
@@ -4535,6 +4587,15 @@ function validateSafePath(
 
   if (opts.requireIndexed) {
     const indexed = getFileByPath(resolved);
+    if (!indexed && opts.allowWatchedProject && stat.isFile()
+        && KNOWN_DAW_PROJECT_EXTENSIONS.has(path.extname(resolved).toLowerCase())
+        && canonicalPathOrNull(resolved) === resolved && hasLocalProjectPath(resolved)) {
+      const folders = store.get('watchedFolders', []) as string[];
+      if (folders.some(folder => {
+        const root = canonicalPathOrNull(folder);
+        return root && resolved.startsWith(root + path.sep);
+      })) return { ok: true, resolved };
+    }
     if (!indexed) {
       return { ok: false, error: `File is not in the Wavi library. Add it first before opening.` };
     }
@@ -4578,7 +4639,7 @@ function resolvedDawApplications(): string[] {
 ipcMain.handle('shell:openPath', (_e, p: string) => {
   // requireIndexed: opening was previously allowed for ANY file under the safe
   // roots, so a script sitting anywhere in the user's home qualified.
-  const v = validateSafePath(p, { requireFile: true, requireIndexed: true });
+  const v = validateSafePath(p, { requireFile: true, requireIndexed: true, allowWatchedProject: true });
   if (!v.ok) { console.warn('[shell:openPath]', v.error); return; }
   // shell.openPath RUNS a .command, .sh, .scpt or .jar. requireFile blocks an
   // .app (a directory) but not these, so the type check is not redundant.

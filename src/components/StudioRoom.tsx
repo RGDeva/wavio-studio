@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { ChevronDown, ChevronUp, MessageCircle, Share2, X, Zap } from 'lucide-react';
 import { api } from '../lib/api';
@@ -40,6 +40,9 @@ function Workspace({local}: {local?: Props}) {
   const [checkpoint,setCheckpoint] = useState<Checkpoint>();
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState('');
+  const opener = useRef<HTMLButtonElement>(null);
+  const invite = useRef<HTMLInputElement>(null);
+  const status = useRef<HTMLParagraphElement>(null);
   const companion = mode !== 'studio';
   const connected = connection === 'Connected';
   const expand = mode === 'expanded';
@@ -64,7 +67,7 @@ function Workspace({local}: {local?: Props}) {
     void refresh();
     const timer = setInterval(refresh,2000);
     return () => { active = false; clearInterval(timer); };
-  }, [project?.id]);
+  }, [project?.id, local?.files]);
   async function sync() {
     if (!project || !local) return;
     if (!checkpoints.saveCheckpoint) return local.fallbackSync();
@@ -88,7 +91,7 @@ function Workspace({local}: {local?: Props}) {
         if (e instanceof RoomError && (!e.status || e.status >= 500)) setConnection('Waiting for connection');
         else {
           setRoom(null); setBound(false); setRoomId('');
-          setConnection(e instanceof Error ? e.message : 'Cannot join'); return;
+          setConnection(e instanceof RoomError ? e.message : 'Cannot join. Check your link and try again.'); return;
         }
       }
       timer = setTimeout(poll,500);
@@ -96,6 +99,12 @@ function Workspace({local}: {local?: Props}) {
     void poll();
     return () => { active = false; clearTimeout(timer); };
   }, [roomId]);
+  useEffect(() => {
+    if (!expand) return;
+    if (!roomId) invite.current?.focus();
+    else status.current?.focus();
+  }, [expand, roomId, !!room, bound]);
+
   function join(id:string) {
     setRoom(null); setBound(false); setRoomId(id); setCode(''); setConnection(id ? 'Connecting…' : 'Not joined');
   }
@@ -109,35 +118,58 @@ function Workspace({local}: {local?: Props}) {
   return <>
     {local && <Button onClick={sync} loading={saving || local.syncing} title="Save a private checkpoint. This does not render a mix."><Zap/>Sync changes</Button>}
     {checkpoint && <span className="text-xs text-fg-secondary">{{none:'No checkpoint',saved:'Saved locally',queued:'Queued',syncing:'Syncing',synced:'Synced',retry:'Retry'}[checkpoint.state]}
-      {checkpoint.render === 'stale' ? ' · Render out of date' : checkpoint.render === 'missing' ? ' · No render' : ''}</span>}
-    <Button onClick={() => resize('expanded')}><MessageCircle/>{local ? 'Room' : roomId ? 'Resume Room' : 'Join Room'}</Button>
+      {checkpoint.render === 'stale' ? ' · Local render out of date' : checkpoint.render === 'missing' ? ' · Local render unverified' : ' · Local render detected'}</span>}
+    <Button ref={opener} className="min-h-[var(--target)]" onClick={() => resize('expanded')}><MessageCircle/>{local ? 'Room' : roomId ? 'Resume Room' : 'Join Room'}</Button>
     {local && <Button onClick={() => setShare(true)}><Share2/>Share</Button>}
-    {error && <span role="alert" className="text-xs">{error}</span>}
+    {!companion && error && <span role="alert" className="text-xs">{error}</span>}
     <Dialog.Root open={companion} onOpenChange={open => { if (!open) void resize('studio'); }}>
       <Dialog.Portal>
-        <Dialog.Content aria-describedby={undefined} className="fixed inset-0 z-[80] flex flex-col bg-surface pt-7 text-fg" onOpenAutoFocus={e => e.preventDefault()}>
+        <Dialog.Content aria-describedby={undefined} className="room-window fixed inset-0 z-[80] flex flex-col bg-surface pt-7 text-fg"
+          onOpenAutoFocus={event => {
+            event.preventDefault();
+            (invite.current ?? status.current)?.focus();
+          }}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            opener.current?.focus();
+          }}>
           <div className="titlebar-drag absolute inset-x-0 top-0 h-7"/>
           <header className="titlebar-drag flex h-14 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
             <div className="min-w-0 flex-1"><Dialog.Title className="truncate text-sm font-semibold">{project?.project_name ?? (room ? 'Shared mix · v' + room.versionNumber : 'Join Room')}</Dialog.Title>
-              <p role="status" className={connected ? 'text-meta text-primary' : 'text-meta text-fg-tertiary'}>{connection}</p></div>
-            <Button className="titlebar-no-drag" onClick={() => resize(expand ? 'compact' : 'expanded')}>Room {expand ? <ChevronDown/> : <ChevronUp/>}</Button>
+              <p ref={status} tabIndex={-1} role="status" className={connected ? 'text-meta text-primary' : 'text-meta text-fg-tertiary'}>{connection}</p></div>
+            <Button aria-label={expand ? "Collapse Room" : "Expand Room"} aria-expanded={expand} className="titlebar-no-drag" onClick={() => resize(expand ? 'compact' : 'expanded')}>Room {expand ? <ChevronDown/> : <ChevronUp/>}</Button>
             {expand && <>{local && <Button size="icon" variant="ghost" aria-label="Share" className="titlebar-no-drag" onClick={() => setShare(true)}><Share2/></Button>}
               <Button size="icon" variant="ghost" className="titlebar-no-drag" aria-label="Return to Studio" onClick={() => resize('studio')}><X/></Button></>}
           </header>
-          <div className={expand ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
-            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} connected={connected}/> :
-              <section className="m-4 space-y-3 text-sm">
-                {!roomId ? <><p>Join with an invite</p><Input aria-label="Room link" className="w-full" placeholder="Paste Room link or ID" value={code} onChange={e => setCode(e.target.value)}/>
-                  <Button variant="primary" disabled={!roomCode(code)} onClick={() => join(roomCode(code)!)}>Join Room</Button>
-                  {local && <Button variant="ghost" onClick={() => setShare(true)}>Share a mix</Button>}</> : room && project && <>
-                  <p>Bind mix v{room.versionNumber} to this local session?</p>
+          {error && <p role="alert" className="px-4 text-body text-warning">{error}</p>}
+          <div className={expand ? 'flex min-h-0 flex-1 flex-col overflow-y-auto' : 'hidden'}>
+            {room && (!project || bound) ? <RoomThread key={roomId} room={room} project={project} files={local?.files} connected={connected} expanded={expand}/> :
+              <section className="mx-auto w-full max-w-lg space-y-3 p-4 text-sm">
+                {!roomId ? <form className="space-y-3" onSubmit={event => {
+                  event.preventDefault();
+                  const id = roomCode(code);
+                  if (id) join(id);
+                }}>
+                  <label htmlFor="room-invite" className="block text-heading font-semibold">Join with an invite</label>
+                  <Input ref={invite} id="room-invite" aria-label="Room link" className="w-full border-fg-tertiary" placeholder="Paste Room link or ID"
+                    value={code} onChange={event => setCode(event.target.value)}
+                    aria-invalid={!!code && !roomCode(code)} aria-describedby="room-help" />
+                  <p id="room-help" className="text-body text-fg-secondary">{code && !roomCode(code)
+                    ? 'Check the link or ID. Copy the full invite from the host.'
+                    : 'Ask the host for a Room link or ID to listen together.'}</p>
+                  <Button type="submit" variant="primary" disabled={!roomCode(code)}>Join Room</Button>
+                  {local && <Button type="button" variant="ghost" onClick={() => setShare(true)}>Share a mix</Button>}
+                </form> : !room ? <p className="text-fg-secondary">{connection === 'Waiting for connection'
+                  ? 'Check your connection. Studio will keep trying until you leave.'
+                  : 'Opening the shared mix and notes…'}</p> : project && <>
+                  <p>Connect mix v{room.versionNumber} to this local session?</p>
                   <p className="break-all text-xs text-fg-secondary">{project.file_path}</p>
                   <p className="text-xs">{room.participants.map(p => p.name + (p.isHost ? ' · host' : '')).join(', ')}</p>
                   {room.isHost && room.projectId !== project.cloud_id ? <p>Open the matching project in Studio.</p> :
                     <Button variant="primary" disabled={!connected} onClick={() => setBound(true)}>Bind this session</Button>}
                 </>}
               </section>}
-            {roomId && <button className="py-1 text-meta text-fg-tertiary" onClick={() => join('')}>Leave Room</button>}
+            {roomId && <button className="shrink-0 py-1 text-body text-fg-secondary" onClick={() => join('')}>Leave Room</button>}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

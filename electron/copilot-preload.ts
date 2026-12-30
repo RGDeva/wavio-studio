@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('waviCopilot', {
   chat: (messages: Array<{ role: string; content: string }>, context: unknown) =>
     ipcRenderer.invoke('copilot:chat', messages, context),
 
+  revealRoomWav: (filePath: string) => ipcRenderer.invoke('copilot:revealRoomWav', filePath),
+
   on: (channel: string, listener: (...args: unknown[]) => void) => {
     const SAFE = new Set(['context:updated', 'copilot:tool:done']);
     if (!SAFE.has(channel)) return;

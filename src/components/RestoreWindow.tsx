@@ -24,6 +24,8 @@ interface CompatibilityMeta {
 }
 
 interface ResolvedLink {
+  reports?: Record<string, string>;
+  aligned?: boolean;
   shareId: string;
   token: string;
   projectId: string;
@@ -80,8 +82,10 @@ const ERROR_LABELS: Record<string, string> = {
 
 export default function RestoreWindow({ token, onClose }: { token: string; onClose: () => void }) {
   const lastMode = useRef(false);
-  const portableTarget = useRef<'fl-studio' | undefined>(undefined);
+  const portableTarget = useRef<'fl-studio' | 'reaper' | undefined>(undefined);
+  const [target, setTarget] = useState('reaper');
   const [phase, setPhase] = useState<Phase>('resolving');
+  const [attempt, setAttempt] = useState(0);
   const [link, setLink] = useState<ResolvedLink | null>(null);
   const [existing, setExisting] = useState<Record<string, unknown> | null>(null);
   const [destination, setDestination] = useState<string | null>(null);
@@ -94,10 +98,21 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
 
   // Step 1: resolve the share token
   useEffect(() => {
-    api.restore.resolve(token).then((data) => {
+    let active = true;
+    setPhase('resolving');
+    setError(null);
+    setLink(null);
+    setExisting(null);
+    setProgress({});
+    // Let StrictMode retire the first effect before issuing its network request.
+    async function resolveLink() {
+      await Promise.resolve();
+      if (!active) return;
+      const data = await api.restore.resolve(token);
+      if (!active) return;
       if (data.error) {
-        const code = String(data.error).includes('expired') ? 'expired_link'
-          : String(data.error).includes('ermission') ? 'permission_denied'
+        const code = data.status === 410 || String(data.error).includes('expired') ? 'expired_link'
+          : data.status === 403 || String(data.error).includes('ermission') ? 'permission_denied'
           : 'network';
         setError({ code, detail: data.error as string });
         setPhase('error');
@@ -107,20 +122,22 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
       setLink(resolved);
 
       // Step 2: check if already restored
-      api.restore.checkExisting(resolved.shareId).then((ex) => {
-        if (ex) {
-          setExisting(ex);
-          setPhase('existing_found');
-        } else {
-          setPhase('confirm');
-        }
-      });
+      const ex = await api.restore.checkExisting(resolved.shareId);
+      if (!active) return;
+      setExisting(ex);
+      setPhase(ex ? 'existing_found' : 'confirm');
+    }
+    resolveLink().catch(() => {
+      if (!active) return;
+      setError({ code: 'network', detail: 'Could not load the project link.' });
+      setPhase('error');
     });
-  }, [token]);
+    return () => { active = false; };
+  }, [token, attempt]);
 
   // Listen for restore progress events
   useEffect(() => {
-    api.restore.onProgress((data) => {
+    const onProgress = (data: Record<string, unknown>) => {
       const evt = data.evt as string;
       if (evt === 'download_start') setPhase('downloading');
       if (evt === 'download_complete') setProgress(p => ({ ...p, downloadedBytes: data.downloadedBytes as number }));
@@ -128,10 +145,13 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
       if (evt === 'verify_start') setPhase('verifying');
       if (evt === 'verify_progress') setProgress(p => ({ ...p, verified: data.verified as number, total: data.total as number }));
       if (evt === 'restore_complete') setProgress(p => ({ ...p, destDir: data.dawProjectPath as string }));
-    });
+    };
+    api.restore.onProgress(onProgress);
+    return () => api.restore.offProgress?.(onProgress);
+
   }, []);
 
-  async function handlePickDestination(portable = false, target?: 'fl-studio') {
+  async function handlePickDestination(portable = false, target?: 'fl-studio' | 'reaper') {
     const projectName = link?.project?.name ?? 'Wavi Project';
     const dest = await api.restore.pickDestination(projectName);
     if (!dest) return;
@@ -197,7 +217,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm">
-      <div className="w-full max-w-md bg-[#0f0f0f] border border-hairline-strong rounded-2xl shadow-2xl overflow-hidden">
+      <div className="w-full max-w-md max-h-[95vh] bg-[#0f0f0f] border border-hairline-strong rounded-2xl shadow-2xl overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-hairline-strong">
           <div className="flex items-center gap-2.5">
@@ -221,6 +241,20 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 {link.totalSize != null && <span>{formatBytes(link.totalSize)}</span>}
                 {compat?.bpm && <span>{compat.bpm} BPM</span>}
               </div>
+              {link?.aligned && <section className="space-y-2 rounded-xl bg-layer-3 p-3 text-xs">
+                <label>Check on this computer
+                  <select className="ml-2 rounded bg-layer-4 p-1" value={target} onChange={e => setTarget(e.target.value)}>
+                    <option value="reaper">REAPER</option><option value="ableton">Ableton Live</option>
+                    <option value="fl-studio">FL Studio</option><option value="logic">Logic</option>
+                    <option value="pro-tools">Pro Tools</option>
+                  </select>
+                </label>
+                <p className="max-h-36 overflow-y-auto break-words text-fg-secondary">{link.reports?.[target] ?? 'No plugin recipe attached.'}</p>
+                {target === 'reaper' && phase === 'confirm' && <>
+                  <p>Creates and indexes a local project with WAV stems at zero, version tempo and supplied markers. No device state or automation. {link.collaboratorMode === 'comment' ? 'Returns require collaborator access.' : 'View only. Returns are disabled.'}</p>
+                  <button onClick={() => handlePickDestination(true, 'reaper')} className="w-full rounded-lg bg-primary p-2 text-white">Prepare and index REAPER project</button>
+                </>}
+              </section>}
               {compat?.plugins?.length ? (
                 <div className="mt-2 flex flex-wrap gap-1">
                   {compat.plugins.slice(0, 5).map((p, i) => (
@@ -408,6 +442,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
                 <div>
                   <p className="text-sm font-semibold text-white">{lastMode.current ? 'Portable Handoff Ready' : 'Project Restored'}</p>
                   <p className="text-xs text-fg-quaternary mt-0.5 font-mono break-all">{result.projectDir}</p>
+                  {portableTarget.current === 'reaper' && <p className="text-xs mt-2">Open Handoff.rpp manually in REAPER. Check timing before recording.</p>}
                   {portableTarget.current === 'fl-studio' && (
                     <p className="text-xs text-fg-secondary mt-2">Read wavi/PORTABLE.md, then manually import the WAV stems into the FL Studio Playlist. A mixdown is not a stem. No FL Studio project was created.</p>
                   )}
@@ -448,7 +483,7 @@ export default function RestoreWindow({ token, onClose }: { token: string; onClo
               </div>
               {error.code !== 'expired_link' && error.code !== 'permission_denied' && (
                 <button
-                  onClick={() => { setError(null); setPhase('confirm'); }}
+                  onClick={() => setAttempt(n => n + 1)}
                   className="text-xs text-primary hover:text-primary transition-colors flex items-center gap-1"
                 >
                   <RefreshCw className="w-3 h-3" /> Try again

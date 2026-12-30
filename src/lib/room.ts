@@ -1,11 +1,13 @@
 export interface RoomEvent {
+  take?:import('./roomTake').Take;
   seq: number; id: string; type: string; author: string; createdAt: string;
   text?: string; timestampSeconds?: number; track?: string; stemId?: string; targetId?: string;
   versionNumber?: number; origin?: string; sampleRate?: number; durationSeconds?: number; sha256?: string;
+  contributed?: boolean; fileName?: string; versionId?: string;
 }
 export interface Room {
   roomId: string; projectId: string; versionId: string; versionNumber: number; isHost: boolean;
-  canAccept?: boolean; canResolve?: boolean;
+  canAccept?: boolean; canResolve?: boolean; canContribute?: boolean;
   mix: {assetId: string; sha256: string}; participants: {name: string; isHost: boolean}[];
   events: RoomEvent[]; nextAfter: number;
 }

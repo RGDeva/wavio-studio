@@ -335,3 +335,14 @@ describe('Mix Check intents', () => {
     expect(matchAgentIntent('Share the vocal chain')).toMatchObject({ tool: 'export_plugin_recipe' });
   });
 });
+
+describe('share and insights phrasing', () => {
+  it.each([
+    ['Make a private review link for this version.', 'create_private_link'],
+    ['create a private link', 'create_private_link'],
+    ['Show me how this link performed.', 'link_listener_analytics'],
+    ['how is my share link doing', 'link_listener_analytics'],
+  ])('%s routes to %s', (input, tool) => {
+    expect(matchAgentIntent(input)).toMatchObject({ tool });
+  });
+});

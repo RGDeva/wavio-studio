@@ -1,4 +1,5 @@
-import { BrowserWindow, globalShortcut, ipcMain, screen, app } from 'electron';
+import { BrowserWindow, globalShortcut, ipcMain, screen, app, shell } from 'electron';
+import { lstat } from 'node:fs/promises';
 import path from 'path';
 import crypto from 'crypto';
 import { getProjects, getFilesByProject, logActivity } from './db';
@@ -229,6 +230,7 @@ function registerIpcHandlers(
 ) {
   if (_ipcRegistered) return;
   _ipcRegistered = true;
+  const wavReceipts = new Map<string, string>();
   ipcMain.handle('copilot:close', () => {
     overlayWindow?.hide();
   });
@@ -280,6 +282,14 @@ function registerIpcHandlers(
       });
       if (action) {
         if (action.tool === 'find_room_contribution') {
+          if (action.result.status === 'verified' && action.result.receipt.filePath &&
+              token && getAuthToken() === token) {
+            if (wavReceipts.size >= 16) {
+              const first = wavReceipts.keys().next().value;
+              if (first) wavReceipts.delete(first);
+            }
+            wavReceipts.set(action.result.receipt.filePath, token);
+          }
           return action.result.status === 'verified' ? {
             localOnly: true, content: action.result.receipt.summary, filePath: action.result.receipt.filePath,
           } : {
@@ -300,6 +310,17 @@ function registerIpcHandlers(
     }
     if (getAuthToken() !== token) return 'The Studio session changed.';
     return runAgentChat(messages, context, token);
+  });
+
+  ipcMain.handle('copilot:revealRoomWav', async (event, filePath: unknown) => {
+    const contents = overlayWindow?.webContents;
+    const token = getAuthToken();
+    if (!contents || event.sender !== contents || event.senderFrame !== contents.mainFrame ||
+        typeof filePath !== 'string' || !token || wavReceipts.get(filePath) !== token) return false;
+    const info = await lstat(filePath).catch(() => null);
+    if (!info?.isFile() || getAuthToken() !== token || wavReceipts.get(filePath) !== token) return false;
+    shell.showItemInFolder(filePath);
+    return true;
   });
 
   // Confirmation card path (Phase H). This is the ONLY caller that passes

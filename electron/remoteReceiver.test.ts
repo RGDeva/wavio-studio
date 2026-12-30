@@ -7,13 +7,15 @@ vi.mock('./db', () => ({ getProjects: vi.fn(), logActivity: vi.fn() }));
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 const projectId = crypto.randomUUID();
+const versionId = crypto.randomUUID();
 const commentId = crypto.randomUUID();
 const local = { id: 'local', cloud_id: projectId };
 
-function setup(session = {}, payload: object = { projectId, commentId }, action = 'play_comment') {
+function setup(session = {}, payload: object = { projectId, commentId }, action = 'play_comment', ageMs = 0) {
   let epoch = 1;
   let device: string;
-  const command = { id: 'cmd', session_id: 'pair', status: 'queued', action_type: action, payload };
+  const command = { id: 'cmd', session_id: 'pair', status: 'queued', action_type: action, payload,
+    created_at: new Date(Date.now() - ageMs).toISOString() };
   const acks: Array<{ status: string; receipt?: unknown }> = [];
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -34,7 +36,7 @@ function setup(session = {}, payload: object = { projectId, commentId }, action 
   const seekAbleton = vi.fn().mockResolvedValue({ modifiedAtMs: null });
   const openExternal = vi.fn().mockResolvedValue(undefined);
   const list = vi.fn().mockResolvedValue({ status: 'ok', versions: [{
-    versionNumber: 3, versionId: 'v3', playerUrl: 'https://example.org/project-link/abc',
+    versionNumber: 3, versionId, playerUrl: 'https://example.org/project-link/abc',
     notes: [{ commentId, timestampSeconds: 14, text: 'private', author: 'Maya' }],
   }] });
   const service = createReviewNotesService({ ...auth, source: { list }, webBase: 'https://example.org',
@@ -44,6 +46,19 @@ function setup(session = {}, payload: object = { projectId, commentId }, action 
 }
 
 describe('paired Remote command processing', () => {
+  it('offers assistant access only for the explicitly selected pairing', async () => {
+    const { receiver } = setup();
+    await receiver.createPairing();
+    await receiver.createPairing(8, true);
+    await receiver.createPairing(8, false);
+    const bodies = vi.mocked(fetch).mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(bodies[0]).not.toHaveProperty('scopes');
+    expect(bodies[1].scopes).toEqual([
+      'transport:control', 'projects:read', 'comments:navigate', 'share:prepare', 'assistant:read',
+    ]);
+    expect(bodies[2]).not.toHaveProperty('scopes');
+  });
+
   it.each(['seek_verified', 'opened_player', 'failed'])('preserves %s across expiry after dispatch', async status => {
     const { receiver, seekAbleton, openExternal, acks } = setup();
     const clock = vi.spyOn(Date, 'now');
@@ -96,6 +111,30 @@ describe('paired Remote command processing', () => {
     await receiver.pollAndExecute();
     expect(openExternal).toHaveBeenCalledTimes(1);
     expect(acks[1].receipt).toEqual({ status: 'opened_player', playbackVerified: false });
+  });
+
+  it('uses the authoritative timestamp from the requested pinned version', async () => {
+    const { receiver, seekAbleton, acks } = setup({}, { projectId, versionId, commentId, timestampSeconds: 100 });
+    await receiver.pollAndExecute();
+    expect(seekAbleton).toHaveBeenCalledTimes(1);
+    expect(seekAbleton).toHaveBeenCalledWith('local', 14, expect.any(Function));
+    expect(acks[1].receipt).toEqual({ status: 'seek_verified', playbackVerified: true });
+  });
+
+  it('fails a valid comment ID paired with the wrong pinned version', async () => {
+    const { receiver, seekAbleton, openExternal, acks } = setup({}, { projectId, versionId: crypto.randomUUID(), commentId });
+    await receiver.pollAndExecute();
+    expect(seekAbleton).not.toHaveBeenCalled();
+    expect(openExternal).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
+  });
+
+  it('does not start playback for an old unclaimed command', async () => {
+    const { receiver, seekAbleton, list, acks } = setup({}, { projectId, versionId, commentId }, 'play_comment', 121000);
+    await receiver.pollAndExecute();
+    expect(list).not.toHaveBeenCalled();
+    expect(seekAbleton).not.toHaveBeenCalled();
+    expect(acks.map(a => a.status)).toEqual(['running', 'failed']);
   });
 
   it.each([{ status: 'revoked' }, { revoked_at: 'now' }, { expires_at: 'invalid' },
@@ -153,7 +192,7 @@ function remote(options: {
 }) {
   let epoch = 1;
   let device: string;
-  const command = { id: 'cmd', session_id: 'pair', status: 'queued', action_type: options.action, payload: options.payload ?? {} };
+  const command = { id: 'cmd', session_id: 'pair', status: 'queued', created_at: new Date().toISOString(), action_type: options.action, payload: options.payload ?? {} };
   const acks: Ack[] = [];
   vi.stubGlobal('fetch', vi.fn(async (_url, init) => {
     const body = JSON.parse(init.body);
@@ -163,7 +202,7 @@ function remote(options: {
     }
     if (body.action === 'list-sessions') return Response.json({ sessions: [{
       id: 'pair', status: 'active', revoked_at: null, desktop_device_id: device,
-      expires_at: new Date(Date.now() + 60000).toISOString(), scopes: ['assistant:read'], ...options.session,
+      expires_at: new Date(Date.now() + 60000).toISOString(), scopes: ['assistant:read', 'projects:read', 'share:prepare'], ...options.session,
     }] });
     acks.push(body);
     return Response.json({ command: { ...command, status: body.status } });
@@ -190,39 +229,39 @@ describe('honest project selection for legacy remote actions', () => {
   ])('find_latest_mix does not fall back to another project for query %j', async (projectQuery, status) => {
     const { receiver, acks } = remote({ action: 'find_latest_mix', payload: { projectQuery }, projects });
     await receiver.pollAndExecute();
-    expect(acks[0]).toMatchObject({ status: 'completed', receipt: { status, found: false, project: null } });
+    expect(acks[acks.length - 1]).toMatchObject({ status: 'completed', receipt: { status, found: false, project: null } });
   });
 
   it('find_latest_mix prefers one exact name over partial matches', async () => {
     const { receiver, acks } = remote({ action: 'find_latest_mix', payload: { projectQuery: 'night drive' }, projects });
     await receiver.pollAndExecute();
-    expect(acks[0].receipt).toEqual({ status: 'found', found: true, project: { id: 'a', name: 'Night Drive', daw: 'ableton' } });
+    expect(acks[acks.length - 1].receipt).toEqual({ status: 'found', found: true, project: { id: 'a', name: 'Night Drive', daw: 'ableton' } });
   });
 
   it('find_latest_mix reports not_found with an empty library', async () => {
     const { receiver, acks } = remote({ action: 'find_latest_mix', payload: { projectQuery: '' }, projects: [] });
     await receiver.pollAndExecute();
-    expect(acks[0].receipt).toMatchObject({ status: 'not_found', found: false });
+    expect(acks[acks.length - 1].receipt).toMatchObject({ status: 'not_found', found: false });
   });
 
   it('prepare_share_link only selects a project and never claims a link exists', async () => {
     const { receiver, acks } = remote({ action: 'prepare_share_link', payload: { projectQuery: 'sun', includeStems: true }, projects });
     await receiver.pollAndExecute();
-    expect(acks[0].receipt).toMatchObject({ status: 'selected_for_share', linkCreated: false, projectId: 'c', includeStems: true });
-    expect(acks[0].receipt).not.toHaveProperty('prepared');
+    expect(acks[acks.length - 1].receipt).toMatchObject({ status: 'selected_for_share', linkCreated: false, projectId: 'c', includeStems: true });
+    expect(acks[acks.length - 1].receipt).not.toHaveProperty('prepared');
   });
 
   it.each([['', 'ambiguous'], ['zzz', 'not_found'], ['night', 'ambiguous']])
   ('prepare_share_link returns %j as %s without selecting anything', async (projectQuery, status) => {
     const { receiver, acks } = remote({ action: 'prepare_share_link', payload: { projectQuery, includeStems: 'yes' }, projects });
     await receiver.pollAndExecute();
-    expect(acks[0].receipt).toMatchObject({ status, linkCreated: false, projectId: null, includeStems: false });
+    expect(acks[acks.length - 1].receipt).toMatchObject({ status, linkCreated: false, projectId: null, includeStems: false });
   });
 
   it('clamps list_recent_projects to a sane limit', async () => {
     const { receiver, acks } = remote({ action: 'list_recent_projects', payload: { limit: -3 }, projects });
     await receiver.pollAndExecute();
-    expect(acks[0].receipt.projects).toHaveLength(1);
+    expect(acks[acks.length - 1].receipt.projects).toHaveLength(1);
   });
 });
 

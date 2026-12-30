@@ -1,3 +1,5 @@
+import { useIndexRefresh } from '../lib/useIndexRefresh';
+import { QueueStatus } from '../components/QueueStatus';
 import { useState, useEffect, useCallback } from 'react';
 import {
   Music2, FolderOpen, RefreshCw, CheckCircle2, AlertCircle,
@@ -37,19 +39,13 @@ export function StudioSyncPage({ syncProgresses, visible }: StudioSyncPageProps)
     } catch { /* non-fatal */ }
   }, []);
 
+  useIndexRefresh(refresh, visible, 800);
   useEffect(() => {
     if (!visible) return;
     setLoading(true);
     refresh();
     const interval = setInterval(refresh, 8000);
-    const handler = () => setTimeout(refresh, 800);
-    api.on('watcher:event', handler);
-    api.on('sync:progress', handler);
-    return () => {
-      clearInterval(interval);
-      api.off('watcher:event', handler);
-      api.off('sync:progress', handler);
-    };
+    return () => clearInterval(interval);
   }, [visible, refresh]);
 
   const handleRetryAll = async () => {
@@ -82,19 +78,7 @@ export function StudioSyncPage({ syncProgresses, visible }: StudioSyncPageProps)
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <div className={`flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#111] border border-[#222] text-xs`}>
-              <div className={`w-1.5 h-1.5 rounded-full ${
-                syncStatus.includes('uploading') ? 'bg-primary animate-pulse'
-                : syncStatus.includes('paused') ? 'bg-warning'
-                : 'bg-success'}`} />
-              <span className="text-fg-tertiary">
-                {syncStatus === 'idle' ? 'Up to date'
-                  : syncStatus === 'paused:auth' ? 'Paused — sign in'
-                  : syncStatus === 'paused:limit' ? 'Plan limit'
-                  : syncStatus.includes('uploading') ? 'Uploading…'
-                  : syncStatus}
-              </span>
-            </div>
+            <QueueStatus status={syncStatus} queue={queue} loading={loading} />
             <button
               onClick={refresh}
               className="p-1.5 rounded-lg bg-[#111] border border-[#222] text-fg-quaternary hover:text-fg-secondary transition-colors"

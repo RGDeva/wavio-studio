@@ -65,11 +65,23 @@ function tool(deps: ProjectToolDeps, name: string) {
 }
 
 describe('project-context resolution', () => {
+  it('counts an adopted mix as audio without inventing a version from the project counter', async () => {
+    const deps = fakeDeps({ getVersions: () => [] });
+    const adopted = ctx({ versionCount: 1, files: [
+      file(), file({ id: 'mix', fileName: 'Mix.wav', role: 'mix', syncStatus: 'pending' }),
+    ] });
+    const summary = await tool(deps, 'inspect_project').handler({}, adopted);
+    expect(summary.data).toMatchObject({ versionCount: 0 });
+    const pkg = await tool(deps, 'inspect_package_completeness').handler({}, adopted);
+    expect(pkg.data).toMatchObject({ hasAudio: true, complete: false, unsyncedCount: 1 });
+  });
+
   it('explicit context: a tool acts on the resolved active project', async () => {
     const r = await tool(fakeDeps(), 'inspect_project').handler({}, ctx());
     expect(r.status).toBe('done');
     expect(r.projectId).toBe('p1');
     expect(r.message).toContain('My Song');
+    expect(r.data).toMatchObject({ versionCount: 1 });
   });
 
   it('stale project-switch: params.projectId ≠ active project → discarded, nothing acted on', async () => {

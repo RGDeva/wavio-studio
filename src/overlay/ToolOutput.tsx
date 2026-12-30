@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { FileMusic, FolderOpen, CheckCircle, XCircle, Loader2, ChevronDown, ChevronUp } from 'lucide-react';
 import type { ToolOutput as ToolOutputType } from './types';
-import { api } from '../lib/api';
 
 interface ToolOutputProps {
   output: ToolOutputType;
@@ -66,7 +65,7 @@ export function ToolOutput({ output }: ToolOutputProps) {
           <span className="text-fg-quaternary">→</span>
           <span className="font-mono text-meta text-primary/70 truncate">{fileName}</span>
           {output.toolName === 'find_room_contribution' && <button type="button" className="ml-auto underline"
-            onClick={() => void api.shell.revealInFinder(output.filePath!)}>Reveal WAV</button>}
+            onClick={() => void window.waviCopilot?.revealRoomWav(output.filePath!)}>Reveal WAV</button>}
         </div>
       )}
 

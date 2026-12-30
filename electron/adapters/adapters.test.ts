@@ -234,6 +234,13 @@ ${filler}    </Tracks>
     expect(findPreviewCandidate([preview, latest], tmp)).toBe(preview);
     expect(findPreviewCandidate([preview, latest], tmp, 'latest-mix')).toBe(latest);
   });
+  it('recognizes project-prefixed local mixes without widening share selection', () => {
+    const render = { file_path: path.join(tmp, 'Bounces/Glass Harbor Mix v2.wav') };
+    expect(findPreviewCandidate([render], tmp, 'latest-mix', 'Glass Harbor')).toBe(render);
+    expect(findPreviewCandidate([render], tmp, 'latest-mix', 'Glass')).toBeNull();
+    expect(findPreviewCandidate([render], tmp, 'latest-mix')).toBeNull();
+    expect(findPreviewCandidate([render], tmp)).toBeNull();
+  });
   it('does not mistake a deleted mix’s deletion timestamp for a new export', () => {
     const deleted = { file_path: path.join(tmp, 'Exports/Mix.wav'), modified_at: '2026-10-03', local_status: 'missing' };
     const latest = { file_path: path.join(tmp, 'Exports/Mix v2.wav'), modified_at: '2026-10-02', local_status: 'present' };
