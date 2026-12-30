@@ -10,6 +10,7 @@ export default defineConfig({
       'electron/sync.test.ts',
       'electron/auth.test.ts',
       'electron/upload.test.ts',
+      'electron/resumeAudio.test.ts',
       'electron/db.integration.test.ts',
       'electron/checkpoints.test.ts',
       'electron/discovery.test.ts',

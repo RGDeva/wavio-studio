@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { constraints } from '../lib/liveRoom';
+import { Arrival } from './Arrival';
 import { takeWav, type Take } from '../lib/roomTake';
 
 export function LocalTake({
@@ -82,7 +83,7 @@ export function LocalTake({
           latencyMs: Number(latency),
           digest: Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join(''),
         });
-        setNotice('Save into your watched project, then select the synced WAV below. Keep this Room open.');
+        setNotice(`Local take at ${position.toFixed(3)} s · manual placement. Save into your watched project, then select the synced WAV below. Keep this Room open.`);
       } catch {
         if (!ended) setNotice('No usable audio. Try again.');
       } finally {
@@ -175,7 +176,8 @@ export function LocalTake({
         <span>{state === 'saving' ? 'Encoding WAV…' : 'Opening mic…'}</span>
       )}
       <p role="status">
-        {notice || 'Headphones recommended. Play the mix before recording. Stops on pause, seek or 64 MiB.'}
+        {url && state === 'idle' ? <Arrival kind="take">{notice}</Arrival>
+          : notice || 'Headphones recommended. Play the mix before recording. Stops on pause, seek or 64 MiB.'}
       </p>
     </div>
   );

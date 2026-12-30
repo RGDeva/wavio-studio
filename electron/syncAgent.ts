@@ -1,4 +1,5 @@
 import { assertExportComplete } from './exportIntegrity';
+import { resumeAudio } from './resumeAudio';
 import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
@@ -69,7 +70,7 @@ async function fetchWithTimeout(
       throw new Error('Upload cancelled');
     }
     if (error.name === 'AbortError') {
-      throw new Error(`Request timeout after ${timeout}ms: ${url}`);
+      throw new Error(`Request timeout after ${timeout}ms`);
     }
     throw error;
   } finally {
@@ -628,19 +629,39 @@ export class SyncAgent {
         itemId: item.id, projectId: item.project_id, type: 'file',
         status: 'uploading', bytesUploaded: 0, bytesTotal: fileSize2, percentage: 0,
       });
-      const fileStream = fs.createReadStream(file.file_path);
-      const uploadRes = await fetchWithTimeout(presignData.uploadUrl, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(fileSize2) },
-        body: fileStream as any,
-        timeout: UPLOAD_TIMEOUT_MS,
-        externalSignal: signal,
-        // @ts-ignore — duplex required in Node 18+
-        duplex: 'half',
+      const uploaded = await resumeAudio(presignData.uploadUrl, presignData.storageKey, presignData.token, {
+        size: fileSize2, signal, identity: checksum,
+        read: async (start, end) => {
+          assertUnchanged();
+          const handle = await fs.promises.open(file.file_path, 'r');
+          try {
+            const bytes = new Uint8Array(end - start);
+            const result = await handle.read(bytes, 0, bytes.length, start);
+            if (result.bytesRead !== bytes.length) throw new Error('Incomplete file read');
+            return bytes;
+          } finally {
+            await handle.close();
+          }
+        },
+        progress: sent => this.onProgress({
+          itemId: item.id, projectId: item.project_id, type: 'file',
+          status: 'uploading', bytesUploaded: sent, bytesTotal: fileSize2,
+          percentage: Math.floor(99 * sent / fileSize2),
+        }),
       });
-
-      if (!uploadRes.ok && uploadRes.status !== 400 && uploadRes.status !== 409) {
-        throw new Error(`Storage upload failed: HTTP ${uploadRes.status}`);
+      if (!uploaded) {
+        const uploadRes = await fetchWithTimeout(presignData.uploadUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(fileSize2) },
+          body: fs.createReadStream(file.file_path) as any,
+          timeout: UPLOAD_TIMEOUT_MS,
+          externalSignal: signal,
+          // @ts-ignore — duplex required in Node 18+
+          duplex: 'half',
+        });
+        if (!uploadRes.ok && uploadRes.status !== 400 && uploadRes.status !== 409) {
+          throw new Error(`Storage upload failed: HTTP ${uploadRes.status}`);
+        }
       }
       this.onProgress({
         itemId: item.id, projectId: item.project_id, type: 'file',
