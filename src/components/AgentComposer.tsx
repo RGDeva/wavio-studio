@@ -1,3 +1,4 @@
+import { Arrival } from './Arrival';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Mic, Square } from 'lucide-react';
 import { SampleAudition } from './SampleAudition';
@@ -404,7 +405,7 @@ export function AgentComposer() {
       <div className="mx-auto max-w-4xl">
         {latest && (
           <div aria-live="polite" className="mb-2 text-xs text-muted-foreground">
-            <strong className="text-foreground">{latest.stages.at(-1)}</strong>{latest.message && ` · ${latest.message}`}
+            <strong className="text-foreground"><Arrival kind="agent" key={latest.id + ":" + latest.stages.length}>{latest.stages.at(-1)}</Arrival></strong>{latest.message && ` · ${latest.message}`}
             {latest.filePath && <button type="button" className="ml-2 underline" onClick={() => void api.shell.revealInFinder(latest.filePath!)}>
               {latest.filePath.toLowerCase().endsWith('.wav') ? 'Reveal WAV' : 'Reveal file'}
             </button>}
@@ -438,7 +439,7 @@ export function AgentComposer() {
           onFill={() => { setInput(line.hint.command); inputRef.current?.focus(); }}
           onDismiss={() => { dismissedSuggestions.current.add(`${line.hint.projectId}:${line.hint.command}`); setSuggestion(null); }} />}
         {(voice !== 'idle' || voiceMessage) && <p role="status" className="mt-1 text-xs text-muted-foreground">
-          {voice === 'recording' ? 'Recording on this device…' : voice === 'transcribing' ? 'Transcribing on this device…' : voice === 'starting' ? 'Waiting for microphone…' : voiceMessage}
+          <Arrival kind="agent" key={voice}>{voice === 'recording' ? 'Recording on this device…' : voice === 'transcribing' ? 'Transcribing on this device…' : voice === 'starting' ? 'Waiting for microphone…' : voiceMessage}</Arrival>
         </p>}
         {choosingPair && <div className="mt-2 flex gap-2">{pair.map((value, index) => (
           <select className={control} key={index} aria-label={`Version ${index + 1}`} value={value} onChange={event => setPair(current => current.map((id, i) => i === index ? event.target.value : id))}>

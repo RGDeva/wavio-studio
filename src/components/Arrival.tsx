@@ -9,8 +9,9 @@ function subscribe(change: () => void) {
 
 export function useQuietMotion() {
   const reduced = useReducedMotion();
+  // Unknown transport state cannot rule out an active recording.
   const recording = useSyncExternalStore(subscribe,
-    () => document.documentElement.dataset.dawRecording === 'true', () => true);
+    () => document.documentElement.dataset.dawRecording !== 'false', () => true);
   return reduced || recording;
 }
 

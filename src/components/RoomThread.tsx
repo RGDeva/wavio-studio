@@ -1,3 +1,4 @@
+import { Arrival } from './Arrival';
 import { useState, useEffect, useRef } from 'react';
 import { Send, Play, Check, Reply } from 'lucide-react';
 import { api } from '../lib/api';
@@ -21,7 +22,7 @@ export function RoomThread({ room, project, files = [], connected, expanded = tr
   const [position,setPosition] = useState(0);
   const [reply,setReply] = useState<RoomEvent>();
   const [busy,setBusy] = useState(false);
-  const [notice,setNotice] = useState('');
+  const [notice,setNotice] = useState<React.ReactNode>('');
   const [bpm,setBpm] = useState<number | null>(null);
   const [tempo,setTempo] = useState('');
   const [mapping,setMapping] = useState(false);
@@ -83,7 +84,7 @@ export function RoomThread({ room, project, files = [], connected, expanded = tr
     player.current?.pause();
     const result = await api.room!.seek(project.id,versionId,id,modified);
     if (result.status === 'changed' && result.changed !== undefined) setConfirm({id,modified:result.changed});
-    else if (result.status === 'seek_verified') setNotice(`${result.target === 'fl_studio' ? 'FL Studio' : 'Live'} confirmed playback`);
+    else if (result.status === 'seek_verified') setNotice(<Arrival kind="note" key={id}>{result.target === 'fl_studio' ? 'FL Studio' : 'Live'} confirmed playback</Arrival>);
     else setNotice(result.status === 'opened_player' ? 'Opened pinned review player' :
       result.status === 'denied' ? 'Review access unavailable' : 'DAW playback unconfirmed. Use Play here for the pinned mix.');
   });
