@@ -11,6 +11,7 @@ import {
   logActivity,
   getSyncQueue,
   getProjectById,
+  getRestoredProjectByLocalPath,
   getFilesByProject,
   getFileById,
   repairStalledQueue,
@@ -25,6 +26,18 @@ import crypto from 'crypto';
 import { API_BASE } from './config';
 import { MIX_EXPORT_RE, PREVIEW_FILENAME_RE } from './adapters/common';
 import { needsAudioMetadata, pendingImportedAudio, readAudioMetadata } from './audioMetadata';
+
+// A checkout is pinned to someone else's published revision. Sync its bytes
+// privately; only the explicit contribution action may associate the edit.
+function isCheckout(project: { file_path?: string; cloud_id?: string; cloud_version_id?: string }) {
+  const checkout = project.file_path && getRestoredProjectByLocalPath(project.file_path);
+  if (!checkout) return false;
+  if (checkout.source_project_id !== project.cloud_id || checkout.source_version_id !== project.cloud_version_id) {
+    throw new Error('Checkout no longer matches its original version');
+  }
+  return true;
+}
+
 function formatSyncError(err: any): string {
   const msg: string = err?.message ?? 'Unknown error';
   // Node native fetch AbortError: cause is DOMException with name 'AbortError'
@@ -436,7 +449,9 @@ export class SyncAgent {
       throw new Error('Project checksum could not be verified');
     }
     signal.throwIfAborted();
-    const { cloudProjectId, cloudVersionId } = await this.syncCloudVersion(project.id, {
+    const { cloudProjectId, cloudVersionId } = isCheckout(project)
+      ? { cloudProjectId: null, cloudVersionId: null }
+      : await this.syncCloudVersion(project.id, {
         projectName: project.project_name,
         fileName: path.basename(project.file_path),   // basename only — no local absolute path
         daw: project.daw_type,
@@ -692,24 +707,16 @@ export class SyncAgent {
 
     // Step 3: ALWAYS register asset (even on dedup) so user gets an asset row in Supabase.
     // Resolve cloud project ID — local IDs do not exist in Supabase, use cloud_id.
-    let daw: string | null = null;
-    let projectName: string | null = null;
-    let cloudProjectId: string | null = null;
-    let cloudVersionId: string | null = null;
-    if (item.project_id && item.project_id !== '__standalone__') {
-      try {
-        const project = getProjectById(item.project_id) as any;
-        if (project) {
-          daw = project.daw_type ?? null;
-          projectName = project.project_name ?? null;
-          cloudProjectId = project.cloud_id ?? null; // use cloud UUID, not local UUID
-          cloudVersionId = project.cloud_version_id ?? null;
-        }
-      } catch {}
-    }
+    const project = item.project_id && item.project_id !== '__standalone__'
+      ? getProjectById(item.project_id) as any : null;
+    const privateCheckout = project && isCheckout(project);
+    const daw = project?.daw_type ?? null;
+    const projectName = project?.project_name ?? null;
+    const cloudProjectId = privateCheckout ? null : project?.cloud_id ?? null;
+    let cloudVersionId = privateCheckout ? null : project?.cloud_version_id ?? null;
 
     // Both an overwritten bounce and a new export filename carry a content-derived revision.
-    if (!cloudProjectId && item.project_id !== '__standalone__') throw new Error('Waiting for the project to sync');
+    if (!privateCheckout && !cloudProjectId && item.project_id !== '__standalone__') throw new Error('Waiting for the project to sync');
     const isBounce = file.role === 'mix' || file.role === 'master' ||
       MIX_EXPORT_RE.test(file.file_name) || PREVIEW_FILENAME_RE.test(file.file_name);
     if (cloudProjectId && isBounce) {
