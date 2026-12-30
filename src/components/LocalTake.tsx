@@ -16,12 +16,12 @@ export function LocalTake({
 }) {
   const [latency, setLatency] = useState('');
   const [url, setUrl] = useState('');
-  const [state, setState] = useState<'idle' | 'starting' | 'recording' | 'saving'>('idle');
+  const [state, setState] = useState<'idle' | 'starting' | 'waiting' | 'recording' | 'saving'>('idle');
   const [notice, setNotice] = useState('');
   const cleanup = useRef<() => void>();
   const stop = useRef<() => void>();
   useEffect(() => {
-    if (!expanded && state === 'recording') stop.current?.();
+    if (!expanded && (state === 'waiting' || state === 'recording')) stop.current?.();
     if (!expanded && state === 'starting') {
       cleanup.current?.();
       onActive(false);
@@ -53,11 +53,16 @@ export function LocalTake({
     let ended = false;
     let stream: MediaStream | undefined, ctx: AudioContext | undefined;
     let node: AudioWorkletNode | undefined;
+    let inputTimeout: number | undefined;
     const chunks: Float32Array[] = [];
     let count = 0,
       position = 0;
     function release() {
+      window.clearTimeout(inputTimeout);
+      stop.current = undefined;
+      if (stream) stream.getAudioTracks().forEach((track) => { track.onended = null; });
       stream?.getTracks().forEach((t) => t.stop());
+      if (node) node.port.onmessage = null;
       node?.port.close();
       node?.disconnect();
       if (ctx && ctx.state !== 'closed') void ctx.close();
@@ -66,9 +71,15 @@ export function LocalTake({
     }
     function finish() {
       if (ended || !ctx) return;
-      stop.current = undefined;
       const rate = ctx.sampleRate;
       release();
+      if (!count) {
+        ended = true;
+        setState('idle');
+        onActive(false);
+        setNotice('Stopped before microphone audio arrived. Wait for Recording before performing.');
+        return;
+      }
       setState('saving');
       void save(rate);
     }
@@ -112,13 +123,17 @@ export function LocalTake({
       if (mix.paused || ctx.state !== 'running') throw new Error();
       node = new AudioWorkletNode(ctx, 'room-capture', { numberOfOutputs: 0 });
       node.port.onmessage = ({ data }: { data: Float32Array }) => {
-        if (ended) return;
-        if (!count) position = mix.currentTime;
+        if (ended || !data.length) return;
         if ((count + data.length) * 4 + 44 > 64 * 1024 * 1024) {
           finish();
           return;
         }
         chunks.push(data);
+        if (!count) {
+          window.clearTimeout(inputTimeout);
+          position = mix.currentTime;
+          setState('recording');
+        }
         count += data.length;
       };
       ctx.createMediaStreamSource(stream).connect(node);
@@ -126,7 +141,8 @@ export function LocalTake({
       mix.addEventListener('seeking', finish);
       stream.getAudioTracks()[0].onended = finish;
       stop.current = finish;
-      setState('recording');
+      inputTimeout = window.setTimeout(finish, 8000);
+      setState('waiting');
     } catch {
       release();
       if (!ended) {
@@ -170,6 +186,8 @@ export function LocalTake({
             Record local mic only
           </button>
         </>
+      ) : state === 'waiting' ? (
+        <span>Waiting for mic audio… <button onClick={() => stop.current?.()}>Cancel</button></span>
       ) : state === 'recording' ? (
         <button onClick={() => stop.current?.()}>Recording · Stop take</button>
       ) : (
