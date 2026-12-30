@@ -41,16 +41,18 @@ class Controls:
 
     def handle(self, host, request):
         try:
+            executing = request.get("phase") == "execute"
+            if executing:
+                pending, self.pending = self.pending, None
             path = request["set_path"]
             require(isinstance(path, str) and os.path.isabs(path) and host.path and os.path.isabs(host.path)
                     and os.path.realpath(path) == os.path.realpath(host.path))
-            if request.get("phase") == "execute":
-                pending, self.pending = self.pending, None
+            if executing:
                 require(pending and request["id"] == pending[0] and time.monotonic() < pending[1])
                 change = self.plan(host, pending[2])
                 require(change == pending[3])
                 self.inverse = None
-                return self.execute(host, change)
+                return self.execute(host, change, pending[0])
             action = request["action"]
             op = action["op"]
             if op == "state":
@@ -70,7 +72,10 @@ class Controls:
             change = self.plan(host, action)
             key = secrets.token_hex(24)
             self.pending = key, time.monotonic() + 30, action, change
-            return dict(status="preview", id=key, change=change.describe())
+            preview = dict(status="preview", id=key, change=change.describe())
+            if change.undo:
+                preview["undoOf"] = action["editId"]
+            return preview
         except Exception:
             return dict(status="rejected")
 
@@ -79,8 +84,9 @@ class Controls:
         require(not state["recording"])
         op = action["op"]
         if op == "undo":
-            previous = self.inverse
-            require(previous and previous.project == host.project and previous.path == host.path)
+            require(self.inverse and action.get("editId") == self.inverse[0])
+            previous = self.inverse[1]
+            require(previous.project == host.project and previous.path == host.path)
             if previous.field == "marker":
                 require(not state["playing"] and state["position"] == previous.position
                         and host.marker(previous.position) == previous.identity)
@@ -111,7 +117,7 @@ class Controls:
         require(op == "addMarker" and host.marker(pos) is None)
         return Change(host.project, host.path, "marker", False, True, position=pos)
 
-    def execute(self, host, change):
+    def execute(self, host, change, edit_id):
         field, target = change.field, change.after
         try:
             if field in FIELDS:
@@ -128,8 +134,9 @@ class Controls:
             confirmed = (number(actual) and math.isclose(actual, target, rel_tol=0, abs_tol=1e-6) if number(target)
                          else actual is target)
             if confirmed and not change.undo and (field in FIELDS or field == "marker"):
-                self.inverse = replace(change, before=actual, after=change.before, undo=True)
+                self.inverse = edit_id, replace(change, before=actual, after=change.before, undo=True)
+                return dict(status="confirmed", actual=actual, canUndo=True, editId=edit_id)
             return dict(status="confirmed" if confirmed else "unconfirmed", actual=actual,
-                        canUndo=self.inverse is not None)
+                        canUndo=False)
         except Exception:
             return dict(status="unconfirmed")

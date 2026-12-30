@@ -37,6 +37,19 @@ describe('DAW control', () => {
     }
   });
 
+  it('rejects an unbound or mismatched undo before approval', async () => {
+    const approve = vi.fn();
+    const request = vi.fn().mockResolvedValue({
+      ...preview, change: { ...change, undo: true }, undoOf: 'a'.repeat(48),
+    });
+    const controller = createDawController({ ...context, approve }, request);
+    for (const editId of ['', 'b'.repeat(48)]) {
+      expect((await controller.run({ op: 'undo', editId })).status).toBe('failed');
+    }
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(approve).not.toHaveBeenCalled();
+  });
+
   it('requires observed values and never retries a lost write', async () => {
     for (const actual of [true, false, null]) {
       const request = vi.fn().mockResolvedValueOnce(preview)

@@ -16,7 +16,9 @@ Don't translate a dB instruction to a Live fader delta. Disabled/automated Live 
 non-armable tracks and non-binary REAPER solo/arm modes may reject. Seek and marker require
 stopped transport. Markers use the current cursor, not a requested timestamp.
 Undo is one guarded compensating edit for the last confirmed mixer change or marker;
-it never invokes the global undo stack. Leave the cursor on the marker. A subsequent write,
+it never invokes the global undo stack. Only offer it when the confirmed receipt has
+`canUndo: true`; issue `{op: "undo", editId: receipt.editId}` with fresh approval.
+Old or missing IDs never fall back to the latest change. Leave the cursor on the marker. A subsequent write,
 host restart or manual change can invalidate undo. Do not automatically retry an uncertain result.
 
 ## Disposable rehearsal
@@ -39,7 +41,9 @@ host restart or manual change can invalidate undo. Do not automatically retry an
    Capture the native mixer/marker and receipt together; actual must match the host after each
    change. Keep local paths and tokens out of shared evidence. Discard the test session afterwards.
 5. Negative checks: open a different project before approval, decline a preview or wait 30 seconds.
-   Verify no edit. If readback is missing, inspect manually before continuing.
+   Verify no edit. In a fresh run move the fader manually while Undo awaits approval; approving
+   must fail and preserve that manual value. A manual change to a different field must survive
+   successful Undo. If readback is missing, inspect manually before continuing.
 6. FL: rebuild [the dedicated IAC helper](../native/fl-studio/README.md) and replace the device
    script. With the pinned title/hash/tempo/PPQ mapping, inspect reads actual ticks, play state and
    tempo only when saved, in Song mode and not recording. This MIDI reply is correlated by nonce,

@@ -33,8 +33,9 @@ try {
     { op: 'set', field: 'mute', track: 0, value: true },
     { op: 'addMarker' },
   ]) {
-    if (!(await run(action)).canUndo) throw new Error('Check session manually: undo unavailable');
-    await run({ op: 'undo' });
+    const receipt = await run(action);
+    if (!receipt.canUndo) throw new Error('Check session manually: undo unavailable');
+    await run({ op: 'undo', editId: receipt.editId });
   }
 } finally {
   terminal.close();

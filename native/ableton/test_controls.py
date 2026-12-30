@@ -77,10 +77,30 @@ class ControlsTest(unittest.TestCase):
                     plan = (self.preview(host, op="addMarker") if field == "marker" else
                             self.preview(host, op="set", track=0, field=field, value=after))
                     self.assertEqual(plan["change"]["before"], before)
-                    self.assertEqual(self.execute(host, plan), dict(status="confirmed", actual=after, canUndo=True))
+                    self.assertEqual(self.execute(host, plan), dict(status="confirmed", actual=after,
+                                                                    canUndo=True, editId=plan["id"]))
                     self.assertEqual(self.execute(host, plan)["status"], "rejected")
-                    undo = self.preview(host, op="undo")
+                    undo = self.preview(host, op="undo", editId=plan["id"])
                     self.assertEqual(self.execute(host, undo), dict(status="confirmed", actual=before, canUndo=False))
+
+    def test_switching_back_does_not_revive_a_rejected_approval(self):
+        for host in (live(), reaper()):
+            plan = self.preview(host, op="set", track=0, field="mute", value=True)
+            original = host.path
+            host.path = "/other/" + Path(original).name
+            attempt = dict(phase="execute", set_path=original, id=plan["id"])
+            self.assertEqual(self.controls.handle(host, attempt)["status"], "rejected")
+            host.path = original
+            self.assertEqual(self.controls.handle(host, attempt)["status"], "rejected")
+            self.assertFalse(host.read(0, "mute"))
+
+    def test_manual_edit_before_undo_preview_is_preserved(self):
+        for host in (live(), reaper()):
+            plan = self.preview(host, op="set", track=0, field="volume", value=.5)
+            edit = self.execute(host, plan)
+            host.write(0, "volume", .4)
+            self.assertEqual(self.preview(host, op="undo", editId=edit["editId"])["status"], "rejected")
+            self.assertEqual(host.read(0, "volume"), .4)
 
     def test_play_stop_and_stopped_seek(self):
         host = live()

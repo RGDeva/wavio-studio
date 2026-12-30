@@ -8,7 +8,8 @@ type Field = 'volume' | 'pan' | 'mute' | 'solo' | 'arm';
 type Value = number | boolean;
 type Read = { op: 'state' } | { op: 'listTracks'; offset?: number } |
   { op: 'get'; track: number; field: Field };
-type Write = { op: 'play' | 'stop' | 'addMarker' | 'undo' } |
+type Write = { op: 'play' | 'stop' | 'addMarker' } |
+  { op: 'undo'; editId: string } |
   { op: 'seek'; position: number } |
   { op: 'set'; track: number } & (
     { field: 'volume' | 'pan'; value: number } |
@@ -29,7 +30,8 @@ interface Change {
 export type DawReceipt =
   | { status: 'failed'; reason: string }
   | { status: 'read'; value: unknown }
-  | { status: 'confirmed'; change: Change; actual: Value; canUndo: boolean }
+  | ({ status: 'confirmed'; change: Change; actual: Value } &
+     ({ canUndo: true; editId: string } | { canUndo: false }))
   | { status: 'unconfirmed'; reason: 'Sent, not confirmed'; change: Change; actual?: Value };
 
 export interface DawController {
@@ -66,6 +68,7 @@ function valid(cmd: DawCommand) {
         ? Number.isFinite(cmd.value) && cmd.value >= (cmd.field === 'volume' ? 0 : -1) && cmd.value <= 1
         : typeof cmd.value === 'boolean';
     case 'seek': return Number.isFinite(cmd.position) && cmd.position >= 0;
+    case 'undo': return typeof cmd.editId === 'string' && /^[a-f0-9]{48}$/.test(cmd.editId);
     default: return true;
   }
 }
@@ -108,7 +111,8 @@ export function createDawController(
           const state = await inspectFl(filePath, current);
           return state ? { status: 'read', value: state } : failed('FL mapping or state unavailable');
         }
-        const result = await request({ ...base, phase: read ? 'read' : 'preview', action: { ...command } }, current);
+        const action = { ...command };
+        const result = await request({ ...base, phase: read ? 'read' : 'preview', action }, current);
         if (!result || !current()) return failed('DAW unavailable or selection changed');
         if (result.status === 'rejected') return failed('Check active project, recording state and target');
         if (read) return result.status === 'read' && result.value != null
@@ -117,6 +121,9 @@ export function createDawController(
           return failed('Missing preview');
         }
         const change = Object.freeze(result.change);
+        if (change.undo !== (action.op === 'undo') || (action.op === 'undo' && result.undoOf !== action.editId)) {
+          return failed('Undo does not match this receipt');
+        }
         if (await approve(change) !== true || !current()) return failed('Not approved or selection changed');
         sent = change;
         const receipt = await request({ ...base, phase: 'execute', id: result.id }, current);
@@ -124,7 +131,10 @@ export function createDawController(
         const actual = receipt?.actual;
         if (receipt?.status === 'confirmed' && value(actual) && (actual === change.after ||
             (typeof actual === 'number' && typeof change.after === 'number' && Math.abs(actual - change.after) <= 1e-6))) {
-          return { status: 'confirmed', change, actual, canUndo: receipt.canUndo === true };
+          if (!change.undo && receipt.canUndo === true && receipt.editId === result.id && /^[a-f0-9]{48}$/.test(result.id)) {
+            return { status: 'confirmed', change, actual, canUndo: true, editId: result.id };
+          }
+          return { status: 'confirmed', change, actual, canUndo: false };
         }
         return { status: 'unconfirmed', reason: 'Sent, not confirmed', change, actual: value(actual) ? actual : undefined };
       } catch {
